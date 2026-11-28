@@ -189,10 +189,11 @@ function canCreateThreadFromMessage(message: Message, channel: Channel): boolean
 	// A parent message whose thread was promoted keeps its portal to the channel; its thread slot is taken. Messages
 	// inside the promoted channel itself (including the materialized starter) are not portals and stay eligible.
 	const portalId = message.promotedChannel?.id;
-	const guildChannels = channel.guildId ? Channels.getGuildChannels(channel.guildId) : undefined;
 	if (
 		(portalId != null && portalId !== message.channelId) ||
-		getPromotedChannelForStarter(message, Channels.getChannel, undefined, guildChannels)
+		getPromotedChannelForStarter(message, Channels.getChannel, {
+			findPromotedIdBySource: Channels.getPromotedChannelIdForSourceMessage,
+		})
 	) {
 		return false;
 	}

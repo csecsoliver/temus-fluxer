@@ -24,7 +24,17 @@ import {observer} from 'mobx-react-lite';
 import {useCallback} from 'react';
 
 const ThreadCreatedName = observer(
-	({thread, promoted, threadName}: {thread?: Channel; promoted?: Channel; threadName: string}) => {
+	({
+		thread,
+		promoted,
+		threadName,
+		'data-flx': dataFlx,
+	}: {
+		thread?: Channel;
+		promoted?: Channel;
+		threadName: string;
+		'data-flx'?: string;
+	}) => {
 		const {i18n} = useLingui();
 		if (promoted) {
 			return (
@@ -32,8 +42,9 @@ const ThreadCreatedName = observer(
 					type="button"
 					className={messageStyles.systemMessageLink}
 					title={i18n._(D.PROMOTED_TO_CHANNEL_DESCRIPTOR, {channel: `#${promoted.name ?? ''}`})}
+					onMouseDown={preventShiftSelection}
 					onClick={() => NavigationCommands.selectChannel(promoted.guildId, promoted.id)}
-					data-flx="threads.thread-created-message.system-message-link.open-promoted"
+					data-flx={dataFlx ?? 'threads.thread-created-message.system-message-link.open-promoted'}
 				>
 					{threadName}
 				</button>
@@ -46,14 +57,14 @@ const ThreadCreatedName = observer(
 					className={messageStyles.systemMessageLink}
 					onMouseDown={preventShiftSelection}
 					onClick={(event) => openThreadFromEvent(thread, event)}
-					data-flx="threads.thread-created-message.system-message-link.open"
+					data-flx={dataFlx ?? 'threads.thread-created-message.system-message-link.open'}
 				>
 					{threadName}
 				</button>
 			);
 		}
 		return (
-			<span className={styles.threadName} data-flx="threads.thread-created-message.thread-name">
+			<span className={styles.threadName} data-flx={dataFlx ?? 'threads.thread-created-message.thread-name'}>
 				{threadName}
 			</span>
 		);

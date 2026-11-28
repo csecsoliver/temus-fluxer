@@ -10,6 +10,7 @@ import {
 } from '@app/features/gateway/transport/BackgroundSnapshotSink';
 import {resolveReadStateMention} from '@app/features/read_state/state/read_states/ReadStateMentionMachine';
 import {compareMessageIds, snowflakeTimestamp} from '@app/features/read_state/state/read_states/shared';
+import {toPromotedChannelRow} from '@app/features/threads/utils/ThreadPromotionUtils';
 import {ME} from '@fluxer/constants/src/AppConstants';
 import {
 	ChannelTypes,
@@ -492,13 +493,22 @@ export class BackgroundReadStateReducer implements BackgroundSnapshotSink {
 					this.storeChannel(entry);
 				}
 				return;
-			case 'THREAD_PROMOTED':
-				if (payload.action === 'upsert') {
-					this.storeChannel(payload.channel);
-				} else if (payload.action === 'remove_thread_view') {
+			case 'THREAD_PROMOTED': {
+				if (payload.action !== 'upsert') {
 					this.applyChannelDelete({id: payload.channel_id});
+					return;
 				}
+				const channel = asRecord(payload.channel);
+				if (channel === null) {
+					return;
+				}
+				const guildId = asString(channel.guild_id) ?? asString(payload.guild_id);
+				this.storeChannel({
+					...toPromotedChannelRow(channel),
+					...(guildId === null ? {} : {guild_id: guildId}),
+				});
 				return;
+			}
 			case 'GUILD_CREATE':
 				this.seedGuild(payload);
 				return;

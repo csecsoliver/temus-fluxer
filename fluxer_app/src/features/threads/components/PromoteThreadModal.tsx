@@ -33,6 +33,9 @@ import {observer} from 'mobx-react-lite';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {Controller, useForm} from 'react-hook-form';
 
+/** A caller-supplied `data-flx` locator replaces the modal root's default one. */
+type WithFlx<T> = T & {'data-flx'?: string};
+
 const NO_CATEGORY = '';
 
 interface PromoteThreadFormInputs {
@@ -40,27 +43,11 @@ interface PromoteThreadFormInputs {
 	category_id: string;
 }
 
-/**
- * Promotions fail closed: a private thread, or a thread under a channel/category hidden from @everyone, always becomes
- * a private channel. The modal only reports this; it is never a toggle.
- */
-export function isPromotionLockedPrivate(thread: Channel, parent: Channel | undefined): boolean {
-	const category = parent?.parentId ? Channels.getChannel(parent.parentId) : undefined;
-	return (
-		resolvePromotionVisibility({
-			isPrivateThread: thread.isPrivateThread(),
-			parent,
-			parentCategory: category,
-			targetCategory: undefined,
-		}) === 'locked-private'
-	);
-}
-
 function channelLabel(channel: Channel | undefined): string {
 	return channel?.name ? `#${channel.name}` : '#';
 }
 
-export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
+export const PromoteThreadModal = observer(({threadId, 'data-flx': dataFlx}: WithFlx<{threadId: string}>) => {
 	const {i18n} = useLingui();
 	const current = Channels.getChannel(threadId);
 	const threadStillThread = current?.isThread() === true;
@@ -105,9 +92,9 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 			idempotencyStateRef.current = {intent, key: crypto.randomUUID()};
 		}
 		submittingRef.current = true;
-		let promoted: Channel | undefined;
+		let result: ThreadCommands.PromoteThreadResult;
 		try {
-			promoted = await ThreadCommands.promoteThread(thread, {
+			result = await ThreadCommands.promoteThread(thread, {
 				idempotency_key: idempotencyStateRef.current.key,
 				...(name.length > 0 ? {name} : {}),
 				category_id: categoryId,
@@ -120,13 +107,20 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 		}
 		setNameSuggestions([]);
 		ModalCommands.pop();
+		const promoted = result.channel;
 		const channelId = promoted?.id ?? thread.id;
-		if (!RouterUtils.getCurrentPath().startsWith(Routes.guildChannel(guildId, channelId))) {
+		const targetPath = Routes.guildChannel(guildId, channelId);
+		const currentPath = RouterUtils.getCurrentPath();
+		if (currentPath !== targetPath && !currentPath.startsWith(`${targetPath}/`)) {
 			NavigationCommands.selectChannel(guildId, channelId);
 		}
-		ToastCommands.success(
-			i18n._(D.THREAD_PROMOTED_TOAST_DESCRIPTOR, {threadName: isolateBidi(promoted?.name ?? thread.name ?? name)}),
-		);
+		// A `THREAD_PROMOTED` dispatch can beat this reply and already toasted the promotion, so the modal only
+		// announces a promotion it applied itself.
+		if (result.applied) {
+			ToastCommands.success(
+				i18n._(D.THREAD_PROMOTED_TOAST_DESCRIPTOR, {threadName: isolateBidi(promoted?.name ?? thread.name ?? name)}),
+			);
+		}
 	};
 	const {handleSubmit} = useFormSubmit({form, onSubmit, defaultErrorField: 'name'});
 	const selectedCategoryId = form.watch('category_id');
@@ -161,7 +155,7 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 		visibilityHint = i18n._(D.PROMOTE_VISIBILITY_PUBLIC_HINT_DESCRIPTOR);
 	}
 	return (
-		<Modal.Root size="small" centered data-flx="threads.promote-thread-modal.modal-root">
+		<Modal.Root size="small" centered data-flx={dataFlx ?? 'threads.promote-thread-modal.modal-root'}>
 			<Form form={form} onSubmit={handleSubmit} data-flx="threads.promote-thread-modal.form.submit">
 				<Modal.Header
 					title={i18n._(D.PROMOTE_THREAD_TITLE_DESCRIPTOR)}
@@ -281,7 +275,7 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 										aria-hidden
 										data-flx="threads.promote-thread-modal.summary-icon"
 									/>
-									<span>{text}</span>
+									<span data-flx="threads.promote-thread-modal.summary-item-text">{text}</span>
 								</li>
 							))}
 						</ul>

@@ -90,16 +90,25 @@ export interface PromoteThreadBody {
 	category_id?: string | null;
 }
 
+export interface PromoteThreadResult {
+	readonly channel: Channel | undefined;
+	/**
+	 * False when the `THREAD_PROMOTED` dispatch applied the promotion (and toasted) before the REST reply landed, so the
+	 * caller must not announce it a second time.
+	 */
+	readonly applied: boolean;
+}
+
 /**
  * Promotes a thread to a regular text channel with the same id. The response goes through the same in-place
  * transition as the `THREAD_PROMOTED` dispatch, so it does not matter which of the two arrives first.
  */
-export async function promoteThread(thread: Channel, body: PromoteThreadBody): Promise<Channel | undefined> {
+export async function promoteThread(thread: Channel, body: PromoteThreadBody): Promise<PromoteThreadResult> {
 	const guildId = thread.guildId;
 	if (!guildId) throw new Error('Cannot promote a thread outside a community');
 	const response = await http.post<PromoteThreadResponse>(Endpoints.CHANNEL_THREAD_PROMOTE(thread.id), {body});
 	const result = response.body;
-	return applyThreadPromotion(
+	const applied = applyThreadPromotion(
 		{
 			guild_id: result.channel.guild_id ?? guildId,
 			channel_id: result.channel_id,
@@ -109,18 +118,31 @@ export async function promoteThread(thread: Channel, body: PromoteThreadBody): P
 		},
 		{notify: false},
 	);
+	return {channel: Channels.getChannel(result.channel_id), applied};
 }
+
+/** How long a promotion source that the server would not serve is left alone before another attempt. */
+const PROMOTION_SOURCE_RETRY_MS = 30_000;
 
 /**
  * Fetches the authenticated single-channel view of a promoted channel, which is the only read that carries
  * `thread_promotion_source` (after the server checked the viewer can see the original parent).
+ *
+ * Only in-flight requests are cached; both maps are evicted once the request settles so a transient failure or a
+ * source the viewer may later gain access to is retried instead of being written off for the session.
  */
 const promotionSourceRequests = new Map<string, Promise<void>>();
+const promotionSourceRetryAt = new Map<string, number>();
 
 export function fetchPromotionSource(channel: Channel): Promise<void> {
 	const key = `${channel.id}:${channel.threadPromotion?.promotion_id ?? ''}`;
 	const pending = promotionSourceRequests.get(key);
 	if (pending) return pending;
+	const retryAt = promotionSourceRetryAt.get(key);
+	if (retryAt != null) {
+		if (retryAt > Date.now()) return Promise.resolve();
+		promotionSourceRetryAt.delete(key);
+	}
 	const request = (async () => {
 		try {
 			const response = await http.get<ChannelWire>(Endpoints.CHANNEL(channel.id));
@@ -132,13 +154,17 @@ export function fetchPromotionSource(channel: Channel): Promise<void> {
 				current.isThread() ||
 				wire.thread_promotion?.promotion_id !== current.threadPromotion.promotion_id
 			) {
+				promotionSourceRetryAt.set(key, Date.now() + PROMOTION_SOURCE_RETRY_MS);
 				return;
 			}
+			// The record now carries the source, so `needsSource` goes false and the banner stops asking.
 			Channels.promoteThread(current.toJSON(), wire.thread_promotion_source);
+			promotionSourceRetryAt.delete(key);
 		} catch (error) {
 			logger.warn(`Failed to load promotion source for ${channel.id}`, error);
+			promotionSourceRetryAt.set(key, Date.now() + PROMOTION_SOURCE_RETRY_MS);
 		}
-	})();
+	})().finally(() => promotionSourceRequests.delete(key));
 	promotionSourceRequests.set(key, request);
 	return request;
 }

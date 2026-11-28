@@ -47,20 +47,20 @@ function isAlreadyApplied(prior: Channel | undefined, data: ThreadPromotionInput
  * response of `POST /channels/:id/promote`, so whichever arrives first does the work and the other is a no-op
  * (apart from attaching a `source` the first one lacked).
  *
+ * Returns whether this call performed the transition. A caller that shows its own success message must skip it when
+ * this returns `false`: the promotion was already applied by the other path, which notified on its own.
+ *
  * Deliberately never calls `cleanupChannelLocalState`, `Drafts.deleteChannelDraft` or `Messages.handleCleanup`:
  * the timeline, draft, pins, slowmode and read cursor all stay keyed by the unchanged id.
  */
-export function applyThreadPromotion(
-	data: ThreadPromotionInput,
-	{notify = true}: {notify?: boolean} = {},
-): Channel | undefined {
+export function applyThreadPromotion(data: ThreadPromotionInput, {notify = true}: {notify?: boolean} = {}): boolean {
 	const channelId = data.channel_id;
 	const prior = Channels.getChannel(channelId);
 	if (prior && isAlreadyApplied(prior, data)) {
 		if (data.source && prior.threadPromotionSource == null) {
-			return Channels.promoteThread(prior.toJSON(), data.source);
+			Channels.promoteThread(prior.toJSON(), data.source);
 		}
-		return prior;
+		return false;
 	}
 	const view = PromotionTransition.capture(channelId);
 	const threadName = (prior?.isThread() ? prior.name : null) ?? data.source?.thread_name ?? null;
@@ -84,7 +84,7 @@ export function applyThreadPromotion(
 	});
 	PromotionTransition.apply(view, {channel_id: channelId, guild_id: data.guild_id}, {threadName, notify});
 	QuickSwitcher.recomputeIfOpen();
-	return promoted;
+	return promoted != null;
 }
 
 /**

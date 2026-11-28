@@ -9,7 +9,11 @@ import {
 	THREAD_PROMOTED_TOAST_DESCRIPTOR,
 	THREAD_VIEW_REMOVED_TOAST_DESCRIPTOR,
 } from '@app/features/threads/utils/ThreadMessageDescriptors';
-import {type PromotionViewCapture, resolvePromotionRedirect} from '@app/features/threads/utils/ThreadPromotionUtils';
+import {
+	type PromotionViewCapture,
+	promotionRedirectPath,
+	resolvePromotionRedirect,
+} from '@app/features/threads/utils/ThreadPromotionUtils';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import {i18n} from '@lingui/core';
 
@@ -41,11 +45,7 @@ export function apply(
 ): void {
 	const redirect = resolvePromotionRedirect(view, payload);
 	if (redirect) {
-		RouterUtils.replaceWith(
-			redirect.messageId
-				? Routes.channelMessage(redirect.guildId, redirect.channelId, redirect.messageId)
-				: Routes.guildChannel(redirect.guildId, redirect.channelId),
-		);
+		RouterUtils.replaceWith(promotionRedirectPath(redirect));
 	}
 	if (notify && (view.panelOpen || view.fullView) && threadName) {
 		ToastCommands.success(i18n._(THREAD_PROMOTED_TOAST_DESCRIPTOR, {threadName: isolateBidi(threadName)}));

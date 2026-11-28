@@ -16,9 +16,10 @@ const canViewChannel = (channel: Channel): boolean => Permission.can(Permissions
 
 /** The visible channel a parent message's thread was promoted to, if any. Reactive when read inside an observer. */
 export function findPromotedChannelForMessage(message: PromotionStarterMessageLike): Channel | undefined {
-	const parent = Channels.getChannel(message.channelId);
-	const guildChannels = parent?.guildId ? Channels.getGuildChannels(parent.guildId) : undefined;
-	return getPromotedChannelForStarter(message, lookupChannel, canViewChannel, guildChannels);
+	return getPromotedChannelForStarter(message, lookupChannel, {
+		canView: canViewChannel,
+		findPromotedIdBySource: Channels.getPromotedChannelIdForSourceMessage,
+	});
 }
 
 /** A promoted channel by id, only when the viewer can see it. */

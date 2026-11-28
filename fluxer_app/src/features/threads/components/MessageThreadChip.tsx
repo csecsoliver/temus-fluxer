@@ -25,22 +25,20 @@ import {ArrowSquareOutIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 
-const PromotedChannelChip = observer(({channel}: {channel: Channel}) => {
+const PromotedChannelChip = observer(({channel, 'data-flx': dataFlx}: {channel: Channel; 'data-flx'?: string}) => {
 	const {i18n} = useLingui();
 	const lastMessage = channel.lastMessageId ? Messages.getMessage(channel.id, channel.lastMessageId) : undefined;
 	const preview = lastMessage
 		? `${NicknameUtils.getNickname(lastMessage.author, channel.guildId, channel.id)}: ${buildMessageNotificationBody(lastMessage, i18n)}`
 		: null;
 	const channelName = `#${channel.name ?? ''}`;
-	const unread = ReadStates.hasUnread(channel.id);
 	const mentions = ReadStates.getMentionCount(channel.id);
 	return (
-		<FocusRing offset={-2} data-flx="threads.message-thread-chip.promoted.focus-ring">
+		<FocusRing offset={-2} data-flx={dataFlx ?? 'threads.message-thread-chip.promoted.focus-ring'}>
 			<button
 				type="button"
 				className={clsx(styles.chip, styles.promoted)}
 				aria-label={i18n._(D.OPEN_PROMOTED_CHANNEL_DESCRIPTOR, {channel: channelName})}
-				data-unread={unread || undefined}
 				onClick={() => NavigationCommands.selectChannel(channel.guildId, channel.id)}
 				onContextMenu={(event) =>
 					ContextMenuCommands.openFromEvent(event, ({onClose}) => (
@@ -91,7 +89,7 @@ export const MessageThreadChip = observer(({message}: {message: Message}) => {
 	}
 	if (!ThreadGuilds.anyActive) return null;
 	const thread = ChannelThreads.getThreadForMessage(message.channelId, message.id);
-	if (!thread || thread.parentId !== message.channelId || !ThreadGuilds.isActive(thread.guildId)) return null;
+	if (!thread || !ThreadGuilds.isActive(thread.guildId)) return null;
 	const lastMessage = thread.lastMessageId ? Messages.getMessage(thread.id, thread.lastMessageId) : undefined;
 	let preview: string | null = null;
 	if (lastMessage) {

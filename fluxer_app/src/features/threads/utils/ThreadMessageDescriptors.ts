@@ -349,10 +349,6 @@ export const PROMOTE_IRREVERSIBLE_DESCRIPTOR = msg({
 	message: 'A promoted channel cannot be turned back into a thread.',
 	comment: 'Warning at the bottom of the promote thread modal.',
 });
-export const PROMOTE_FAILED_DESCRIPTOR = msg({
-	message: 'Could not promote the thread: {detail}',
-	comment: 'Error shown when promoting a thread to a channel fails. {detail} is the server error message.',
-});
 export const THREAD_PROMOTED_TOAST_DESCRIPTOR = msg({
 	message: '{threadName} is now a channel',
 	comment: 'Toast shown when a thread you are viewing was promoted to a channel. {threadName} is the name.',

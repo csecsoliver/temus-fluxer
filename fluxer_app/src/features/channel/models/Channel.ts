@@ -117,7 +117,24 @@ function threadFieldsEqual(a: ThreadChannelFields | null, b: ThreadChannelFields
 function promotionSourceEqual(a: ThreadPromotionSource | null, b: ThreadPromotionSource | null): boolean {
 	if (a === b) return true;
 	if (a == null || b == null) return false;
-	return JSON.stringify(a) === JSON.stringify(b);
+	if (
+		a.parent_id !== b.parent_id ||
+		a.parent_message_id !== b.parent_message_id ||
+		a.thread_type !== b.thread_type ||
+		a.parent_name !== b.parent_name ||
+		a.thread_name !== b.thread_name ||
+		a.promoter_id !== b.promoter_id
+	) {
+		return false;
+	}
+	const aLineage = a.lineage ?? [];
+	const bLineage = b.lineage ?? [];
+	if (aLineage.length !== bLineage.length) return false;
+	for (let i = 0; i < aLineage.length; i++) {
+		if (aLineage[i].channel_id !== bLineage[i].channel_id) return false;
+		if (aLineage[i].name !== bLineage[i].name) return false;
+	}
+	return true;
 }
 
 function promotionInfoEqual(a: ThreadPromotionInfo | null, b: ThreadPromotionInfo | null): boolean {

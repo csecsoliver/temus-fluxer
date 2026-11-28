@@ -11013,11 +11013,6 @@ msgstr "Could not load the instance configuration. Try reloading the page."
 msgid "Could not load this page"
 msgstr "Could not load this page"
 
-#. Error shown when promoting a thread to a channel fails. {detail} is the server error message.
-#: src/features/threads/utils/ThreadMessageDescriptors.ts
-msgid "Could not promote the thread: {detail}"
-msgstr ""
-
 #. Body of the modal shown when a screen share attempt fails. Advises the user to try sharing the full screen.
 #: src/features/voice/components/alerts/ScreenShareFailedModal.tsx
 msgid "Could not start the screen share. The selected source may no longer be available or may have blocked capture. Try sharing your entire screen or monitor instead of a specific window."

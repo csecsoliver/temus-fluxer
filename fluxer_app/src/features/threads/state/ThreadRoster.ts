@@ -109,6 +109,7 @@ class ThreadRoster {
 
 	reset(): void {
 		this.rosters.clear();
+		this.subscriptionCounts.clear();
 	}
 }
 

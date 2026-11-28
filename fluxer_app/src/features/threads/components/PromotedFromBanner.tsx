@@ -23,6 +23,20 @@ import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 import {useEffect} from 'react';
 
+/** Every promoted-from component forwards a caller-supplied `data-flx` locator onto its root element. */
+type WithFlx<T> = T & {'data-flx'?: string};
+
+interface CrumbProps {
+	readonly channel: Channel;
+	readonly onNavigate?: () => void;
+	readonly className?: string;
+}
+
+interface SheetRowProps {
+	readonly channel: Channel;
+	readonly onNavigate?: () => void;
+}
+
 interface PromotionOrigin {
 	/** The original parent channel, only when cached and visible to the viewer. */
 	readonly parent: Channel | undefined;
@@ -60,7 +74,7 @@ function openChannel(channel: Channel, messageId?: string | null): void {
 	NavigationCommands.selectChannel(channel.guildId, channel.id, messageId ?? undefined);
 }
 
-const PromotionLineage = observer(({channel}: {channel: Channel}) => {
+const PromotionLineage = observer(({channel, 'data-flx': dataFlx}: WithFlx<{channel: Channel}>) => {
 	const {i18n} = useLingui();
 	const lineage = getVisiblePromotionLineage(channel);
 	if (lineage.length < 2) return null;
@@ -68,7 +82,7 @@ const PromotionLineage = observer(({channel}: {channel: Channel}) => {
 		<ol
 			className={styles.lineage}
 			aria-label={i18n._(D.PROMOTION_LINEAGE_DESCRIPTOR)}
-			data-flx="threads.promoted-from-banner.lineage"
+			data-flx={dataFlx ?? 'threads.promoted-from-banner.lineage'}
 		>
 			{lineage.map((segment) => {
 				const target = segment.available ? Channels.getChannel(segment.channelId) : undefined;
@@ -110,13 +124,13 @@ const PromotionLineage = observer(({channel}: {channel: Channel}) => {
 	);
 });
 
-export const PromotedFromOriginCard = observer(({channel}: {channel: Channel}) => {
+export const PromotedFromOriginCard = observer(({channel, 'data-flx': dataFlx}: WithFlx<{channel: Channel}>) => {
 	const {i18n} = useLingui();
 	usePromotionSource(channel);
 	const origin = resolveOrigin(channel);
 	const parentLabel = origin.parent ? isolateBidi(`#${origin.parent.name ?? ''}`) : null;
 	return (
-		<section className={styles.card} data-flx="threads.promoted-from-banner.card">
+		<section className={styles.card} data-flx={dataFlx ?? 'threads.promoted-from-banner.card'}>
 			<p className={styles.title} data-flx="threads.promoted-from-banner.title">
 				<ArrowBendUpLeftIcon
 					weight="bold"
@@ -172,10 +186,10 @@ export const PromotedFromOriginCard = observer(({channel}: {channel: Channel}) =
 });
 
 /** Top-of-timeline welcome section for a channel that used to be a thread. */
-export const PromotedChannelWelcomeSection = observer(({channel}: {channel: Channel}) => {
+export const PromotedChannelWelcomeSection = observer(({channel, 'data-flx': dataFlx}: WithFlx<{channel: Channel}>) => {
 	const channelDisplayName = `#${channel.name ?? ''}`;
 	return (
-		<div className={welcomeStyles.container} data-flx="threads.promoted-channel-welcome-section.container">
+		<div className={welcomeStyles.container} data-flx={dataFlx ?? 'threads.promoted-channel-welcome-section.container'}>
 			<div
 				className={clsx('pointer-events-none', welcomeStyles.channelIcon)}
 				data-flx="threads.promoted-channel-welcome-section.icon"
@@ -192,7 +206,7 @@ export const PromotedChannelWelcomeSection = observer(({channel}: {channel: Chan
 
 /** Slim "from #parent" chip for the channel header and the mobile channel details sheet. */
 export const PromotedFromCrumb = observer(
-	({channel, onNavigate, className}: {channel: Channel; onNavigate?: () => void; className?: string}) => {
+	({channel, onNavigate, className, 'data-flx': dataFlx}: WithFlx<CrumbProps>) => {
 		const {i18n} = useLingui();
 		usePromotionSource(channel);
 		if (!channel.isPromotedThread()) return null;
@@ -216,7 +230,7 @@ export const PromotedFromCrumb = observer(
 							onNavigate?.();
 							openChannel(parent, origin.parentMessageId);
 						}}
-						data-flx="threads.promoted-from-crumb.crumb.open-parent"
+						data-flx={dataFlx ?? 'threads.promoted-from-crumb.crumb.open-parent'}
 					>
 						{parent ? (
 							<ArrowBendUpLeftIcon
@@ -243,10 +257,10 @@ export const PromotedFromCrumb = observer(
 	},
 );
 
-export const PromotedFromSheetRow = observer(({channel, onNavigate}: {channel: Channel; onNavigate?: () => void}) => {
+export const PromotedFromSheetRow = observer(({channel, onNavigate, 'data-flx': dataFlx}: WithFlx<SheetRowProps>) => {
 	if (!channel.isPromotedThread()) return null;
 	return (
-		<div className={styles.sheetRow} data-flx="threads.promoted-from-sheet-row.row">
+		<div className={styles.sheetRow} data-flx={dataFlx ?? 'threads.promoted-from-sheet-row.row'}>
 			<PromotedFromCrumb channel={channel} onNavigate={onNavigate} data-flx="threads.promoted-from-sheet-row.crumb" />
 		</div>
 	);

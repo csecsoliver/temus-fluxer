@@ -99,7 +99,9 @@ describe('getPromotedChannelForStarter (parent portal chip lookup)', () => {
 	});
 
 	it('hides the portal when the viewer cannot see the promoted channel', () => {
-		const result = getPromotedChannelForStarter({id: PROMOTED_ID, channelId: PARENT_ID}, lookup(promoted), () => false);
+		const result = getPromotedChannelForStarter({id: PROMOTED_ID, channelId: PARENT_ID}, lookup(promoted), {
+			canView: () => false,
+		});
 		assert.equal(result, undefined);
 	});
 
@@ -227,6 +229,16 @@ describe('suggestPromotedChannelName', () => {
 	it('respects the channel name limit', () => {
 		const result = suggestPromotedChannelName('x'.repeat(250));
 		assert.equal(Array.from(result).length, PROMOTED_CHANNEL_NAME_MAX_LENGTH);
+	});
+
+	it('drops a separator left dangling by the truncation', () => {
+		const result = suggestPromotedChannelName(`${'a'.repeat(PROMOTED_CHANNEL_NAME_MAX_LENGTH - 1)} b`);
+		assert.equal(result, 'a'.repeat(PROMOTED_CHANNEL_NAME_MAX_LENGTH - 1));
+	});
+
+	it('falls back when the name is nothing but separators', () => {
+		assert.equal(suggestPromotedChannelName(`${'-'.repeat(250)}`), 'promoted-thread');
+		assert.equal(suggestPromotedChannelName('\t\n  \n'), 'promoted-thread');
 	});
 });
 
@@ -446,30 +458,72 @@ describe('reconnect / stale-event guards', () => {
 		assert.deepEqual(Object.keys(row).sort(), ['default_auto_archive_duration', 'id', 'permission_overwrites', 'type']);
 	});
 
+	const chainPromoted = () => ({
+		id: OTHER_ID,
+		guildId: GUILD_ID,
+		name: 'nested-promotion',
+		type: ChannelTypes.GUILD_TEXT,
+		parentId: null,
+		threadPromotion: {
+			promotion_id: '1800000000000000999',
+			starter_message_id: OTHER_ID,
+			promoted_at: '2026-11-28T19:00:00.000Z',
+		},
+		threadPromotionSource: {
+			parent_id: PROMOTED_ID,
+			parent_message_id: PROMOTED_ID,
+			thread_type: ChannelTypes.PUBLIC_THREAD,
+		},
+	});
+
+	const chainLookup = (id: string) => (id === OTHER_ID ? chainPromoted() : undefined);
+	const chainIndex = (parentId: string, messageId: string) =>
+		parentId === PROMOTED_ID && messageId === PROMOTED_ID ? OTHER_ID : undefined;
+
 	it('resolves chain-promoted starter whose promoted channel id differs from message id', () => {
-		const chainPromoted = {
-			id: OTHER_ID,
-			guildId: GUILD_ID,
-			name: 'nested-promotion',
-			type: ChannelTypes.GUILD_TEXT,
-			parentId: null,
-			threadPromotion: {
-				promotion_id: '1800000000000000999',
-				starter_message_id: OTHER_ID,
-				promoted_at: '2026-11-28T19:00:00.000Z',
-			},
-			threadPromotionSource: {
-				parent_id: PROMOTED_ID,
-				parent_message_id: PROMOTED_ID,
-				thread_type: ChannelTypes.PUBLIC_THREAD,
-			},
-		};
 		const found = getPromotedChannelForStarter(
 			{id: PROMOTED_ID, channelId: PROMOTED_ID, promotedChannel: null},
-			(id) => (id === OTHER_ID ? chainPromoted : undefined),
-			() => true,
-			[chainPromoted],
+			chainLookup,
+			{findPromotedIdBySource: chainIndex},
 		);
 		assert.equal(found?.id, OTHER_ID);
+	});
+
+	it('source-message index is a single lookup and respects canView', () => {
+		let indexCalls = 0;
+		const countedIndex = (parentId: string, messageId: string) => {
+			indexCalls++;
+			return chainIndex(parentId, messageId);
+		};
+		const message = {id: PROMOTED_ID, channelId: PROMOTED_ID, promotedChannel: null};
+		assert.equal(
+			getPromotedChannelForStarter(message, chainLookup, {canView: () => false, findPromotedIdBySource: countedIndex}),
+			undefined,
+		);
+		assert.equal(indexCalls, 1);
+		assert.equal(
+			getPromotedChannelForStarter(message, chainLookup, {findPromotedIdBySource: countedIndex})?.id,
+			OTHER_ID,
+		);
+	});
+
+	it('ignores a source-message index hit that points at a thread or a non-promoted record', () => {
+		const threadRecord = channel({
+			id: OTHER_ID,
+			type: ChannelTypes.PUBLIC_THREAD,
+			threadPromotion: promotion(),
+			threadPromotionSource: source(PROMOTED_ID, {parent_message_id: PROMOTED_ID}),
+		});
+		const plainRecord = channel({id: OTHER_ID});
+		const asIndex = () => OTHER_ID;
+		const message = {id: PROMOTED_ID, channelId: PROMOTED_ID, promotedChannel: null};
+		assert.equal(
+			getPromotedChannelForStarter(message, lookup(threadRecord), {findPromotedIdBySource: asIndex}),
+			undefined,
+		);
+		assert.equal(
+			getPromotedChannelForStarter(message, lookup(plainRecord), {findPromotedIdBySource: asIndex}),
+			undefined,
+		);
 	});
 });

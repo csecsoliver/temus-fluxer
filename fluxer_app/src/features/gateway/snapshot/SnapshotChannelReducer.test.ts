@@ -208,6 +208,39 @@ describe('SnapshotChannelReducer thread promotion', () => {
 		assert.equal(h.readStates.has(THREAD_ID), false);
 	});
 
+	it('remove_thread_view with a mismatched promotion_id leaves the promoted row and read state alone', () => {
+		h.reducer.applyThreadPromote(h.emit as never, upsertDispatch());
+		h.reducer.applyThreadPromote(h.emit as never, {
+			action: 'remove_thread_view',
+			guild_id: GUILD_ID,
+			channel_id: THREAD_ID,
+			promotion_id: '100000000000000098',
+		});
+		assert.equal(h.channels.get(THREAD_ID)?.type, ChannelTypes.GUILD_TEXT);
+		assert.equal(h.readStates.has(THREAD_ID), true);
+		assert.equal(h.readStates.get(THREAD_ID)?.ackMessageId, ACK_MESSAGE_ID);
+	});
+
+	it('remove_thread_view still deletes a promoted row for the matching promotion_id', () => {
+		h.reducer.applyThreadPromote(h.emit as never, upsertDispatch());
+		h.reducer.applyThreadPromote(h.emit as never, {
+			action: 'remove_thread_view',
+			guild_id: GUILD_ID,
+			channel_id: THREAD_ID,
+			promotion_id: PROMOTION_ID,
+		});
+		assert.equal(h.channels.has(THREAD_ID), false);
+		assert.equal(h.readStates.has(THREAD_ID), false);
+	});
+
+	it('applyThreadPromote falls back to the dispatch guild_id when the channel omits it', () => {
+		h.reducer.applyThreadPromote(h.emit as never, upsertDispatch({guild_id: undefined}));
+		const row = h.channels.get(THREAD_ID) as unknown as Record<string, unknown>;
+		assert.equal(row.guild_id, GUILD_ID);
+		assert.equal(row.type, ChannelTypes.GUILD_TEXT);
+		assert.equal(h.readStates.get(THREAD_ID)?.guildId, GUILD_ID);
+	});
+
 	it('remove_thread_view leaves an unrelated non-thread channel alone', () => {
 		h.reducer.applyThreadPromote(h.emit as never, {
 			action: 'remove_thread_view',

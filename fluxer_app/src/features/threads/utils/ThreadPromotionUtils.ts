@@ -80,14 +80,25 @@ export function isPromotedOrNonThread(channel: {readonly type: number} | null | 
 }
 
 /**
+ * Maps a `thread_promotion_source` pair to the id of the channel that promotion produced. Backed by an index so a
+ * starter message that is not reachable by candidate id stays an O(1) lookup instead of a guild-wide scan.
+ */
+export type PromotionSourceMessageLookup = (parentId: string, messageId: string) => string | undefined;
+
+export interface PromotionStarterLookupOptions<T extends PromotionChannelLike> {
+	readonly canView?: (channel: T) => boolean;
+	/** Index of `parent_id:parent_message_id` to promoted channel id, for promotions of nested threads. */
+	readonly findPromotedIdBySource?: PromotionSourceMessageLookup;
+}
+
+/**
  * Resolves the channel promoted from the thread a parent message started. Prefers the server-provided
  * `promoted_channel` link and falls back to the same-id channel record (promotion keeps the thread id).
  */
 export function getPromotedChannelForStarter<T extends PromotionChannelLike>(
 	message: PromotionStarterMessageLike,
 	getChannel: PromotionChannelLookup<T>,
-	canView: (channel: T) => boolean = () => true,
-	guildChannels?: ReadonlyArray<T>,
+	{canView = () => true, findPromotedIdBySource}: PromotionStarterLookupOptions<T> = {},
 ): T | undefined {
 	const candidateIds = message.promotedChannel?.id ? [message.promotedChannel.id, message.id] : [message.id];
 	for (const candidateId of candidateIds) {
@@ -106,17 +117,13 @@ export function getPromotedChannelForStarter<T extends PromotionChannelLike>(
 		if (!canView(channel)) continue;
 		return channel;
 	}
-	if (guildChannels) {
-		for (const channel of guildChannels) {
-			if (isThreadType(channel.type) || channel.threadPromotion == null) continue;
-			if (channel.id === message.channelId) continue;
-			const src = channel.threadPromotionSource;
-			if (src?.parent_id === message.channelId && src.parent_message_id === message.id && canView(channel)) {
-				return channel;
-			}
-		}
-	}
-	return undefined;
+	const promotedId = findPromotedIdBySource?.(message.channelId, message.id);
+	if (promotedId == null || promotedId === message.channelId) return undefined;
+	const channel = getChannel(promotedId);
+	if (!channel || isThreadType(channel.type) || channel.threadPromotion == null) return undefined;
+	const source = channel.threadPromotionSource;
+	if (source?.parent_id !== message.channelId || source.parent_message_id !== message.id) return undefined;
+	return canView(channel) ? channel : undefined;
 }
 
 export interface PromotionLineageSegment {
