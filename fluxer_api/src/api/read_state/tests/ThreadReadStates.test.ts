@@ -10,8 +10,10 @@ import {type ApiTestHarness, createApiTestHarness} from '@app/api/test/ApiTestHa
 import {createBuilder} from '@app/api/test/TestRequestBuilder';
 import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
 import {ReadStateFlags} from '@fluxer/constants/src/ThreadConstants';
+import type {ChannelResponse} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
 import type {ThreadChannelResponse} from '@fluxer/schema/src/domains/channel/ThreadRequestSchemas';
 import type {MessageResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
+import {snowflakeToDate} from '@fluxer/snowflake/src/Snowflake';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 interface ReadStateWire {
@@ -160,5 +162,35 @@ describe('thread read states', () => {
 		const readState = (await session(s.member, true)).read_states.find((entry) => entry.id === s.channelId);
 		expect(readState).toBeDefined();
 		expect(readState).not.toHaveProperty('flags');
+	});
+
+	it('gives a promoted thread no read-state row for non-followers, but ships the data that caps their unread floor', async () => {
+		// Verified client behaviour (ReadStateEntry): with no ack cursor the floor is the guild joinedAt, so a message
+		// newer than joinedAt reads as unread. Promotion must therefore not seed rows (it would be unbounded across
+		// the guild); instead the channel exposes last_message_id plus thread_promotion.promoted_at, and every
+		// pre-promotion message is older than promoted_at, so the client can treat that history as read.
+		const s = await activeSetup();
+		const sent = await threadsRequest<MessageResponse>(harness, s.owner.token)
+			.post(`/channels/${s.thread.id}/messages`)
+			.body({content: 'before promotion'})
+			.expect(200)
+			.execute();
+		await threadsRequest(harness, s.owner.token)
+			.post(`/channels/${s.thread.id}/promote`)
+			.body({idempotency_key: '6f1d2c0e-8a43-4b7b-9d6e-0c1f2a3b4c5d'})
+			.expect(200)
+			.execute();
+		const bystander = await session(s.member, true);
+		expect(bystander.read_states.some((readState) => readState.id === s.thread.id)).toBe(false);
+		const follower = await session(s.owner, true);
+		expect(follower.read_states.find((readState) => readState.id === s.thread.id)).toMatchObject({
+			last_message_id: sent.id,
+		});
+		expect(follower.read_states.find((readState) => readState.id === s.thread.id)?.flags ?? 0).not.toBe(THREAD_FLAGS);
+		const channel = await threadsRequest<ChannelResponse>(harness, s.member.token).get(`/channels/${s.thread.id}`).expect(200).execute();
+		expect(channel.last_message_id).toBe(sent.id);
+		const promotedAt = channel.thread_promotion?.promoted_at;
+		expect(promotedAt).toBeDefined();
+		expect(snowflakeToDate(BigInt(sent.id)).getTime()).toBeLessThanOrEqual(new Date(promotedAt as string).getTime());
 	});
 });

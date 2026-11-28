@@ -17,6 +17,7 @@ import {SYSTEM_USER_ID} from '@app/api/constants/Core';
 import type {MessageEmbed, MessageRow} from '@app/api/database/types/MessageTypes';
 import type {ThreadPromotionRow} from '@app/api/database/types/ThreadTypes';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
+import type {GuildAuditLogChange} from '@app/api/guild/GuildAuditLogTypes';
 import {ChannelHelpers} from '@app/api/guild/services/channel/ChannelHelpers';
 import {contentModerationService} from '@app/api/infrastructure/ContentModerationService';
 import {createLimitMatchContext} from '@app/api/limits/LimitMatchContextBuilder';
@@ -346,10 +347,9 @@ export class ThreadPromotionService {
 		await this.ctx.guildAuditLogService.createLog({
 			guildId, userId: journal.actor_id, actionType: AuditLogActionType.THREAD_PROMOTE,
 			logId: journal.promotion_id, targetId: channel.id.toString(), auditLogReason: journal.reason,
-			changes: this.ctx.guildAuditLogService.computeChanges(
-				{type: threadType, name: channel.promotionSourceThreadName, parent_id: parentId.toString()},
-				{type: response.type, name: response.name, parent_id: response.parent_id},
-			),
+			changes: this.promotionAuditChanges({
+				threadType, threadName: channel.promotionSourceThreadName, parentId, response,
+			}),
 			metadata: {
 				promotion_id: journal.promotion_id.toString(),
 				source_parent_id: parentId.toString(),
@@ -358,6 +358,23 @@ export class ThreadPromotionService {
 			threadScoped: true,
 		});
 		await this.promotions.setPhase(channel.id, 'published');
+	}
+
+	// computeChanges drops unchanged keys; an unrenamed promotion must still record the channel name so the entry
+	// keeps naming the channel after a later rename or delete.
+	private promotionAuditChanges(params: {
+		threadType: number;
+		threadName: string | null | undefined;
+		parentId: ChannelID;
+		response: {type: number; name?: string | null; parent_id?: string | null};
+	}): GuildAuditLogChange {
+		const {threadType, threadName, parentId, response} = params;
+		const changes = this.ctx.guildAuditLogService.computeChanges(
+			{type: threadType, name: threadName, parent_id: parentId.toString()},
+			{type: response.type, name: response.name, parent_id: response.parent_id},
+		);
+		if (changes.some((change) => change.key === 'name') || response.name == null) return changes;
+		return [...changes, {key: 'name', new_value: response.name}];
 	}
 
 	private async stageStarter(channelId: ChannelID, parentId: ChannelID, sourceMessageId: MessageID): Promise<Buffer> {

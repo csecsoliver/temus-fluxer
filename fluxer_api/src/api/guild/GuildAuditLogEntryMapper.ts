@@ -4,6 +4,7 @@ import {createUserID, type UserID} from '@app/api/BrandedTypes';
 import type {AuditLogChange, GuildAuditLogChange} from '@app/api/guild/GuildAuditLogTypes';
 import {GuildAuditLog} from '@app/api/models/GuildAuditLog';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
+import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_FEATURE_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import {THREAD_PERMISSIONS, ThreadPermissionFlags} from '@fluxer/constants/src/ThreadPermissionUtils';
 import type {AuditLogOptions, GuildAuditLogEntryResponse} from '@fluxer/schema/src/domains/guild/GuildAuditLogSchemas';
@@ -190,6 +191,32 @@ export function maskThreadAuditLog(log: GuildAuditLog): GuildAuditLog {
 	}
 	if (!changed) return log;
 	return new GuildAuditLog({...log.toRow(), changes: masked.length > 0 ? JSON.stringify(masked) : null});
+}
+
+/**
+ * The promoted target is an ordinary text channel, so viewers without thread support still get an audit trail for
+ * it: a public-thread promotion is shown to them as a plain CHANNEL_CREATE carrying only the channel's own name,
+ * type and category. Thread-only facts (action type, source parent, source message, promotion id) stay hidden, and
+ * private-thread promotions stay hidden entirely. Returns null when the entry has no safe legacy projection.
+ */
+export function projectPromotionForLegacyViewer(log: GuildAuditLog): GuildAuditLog | null {
+	if (log.actionType !== AuditLogActionType.THREAD_PROMOTE || !log.targetId) return null;
+	if (findChange(log.changes, 'type')?.old_value === ChannelTypes.PRIVATE_THREAD) return null;
+	const name = findChange(log.changes, 'name')?.new_value;
+	const type = findChange(log.changes, 'type')?.new_value;
+	const parentId = findChange(log.changes, 'parent_id')?.new_value;
+	if (typeof name !== 'string' || typeof type !== 'number') return null;
+	const changes: GuildAuditLogChange = [
+		{key: 'name', new_value: name},
+		{key: 'type', new_value: type},
+		...(typeof parentId === 'string' ? [{key: 'parent_id', new_value: parentId}] : []),
+	];
+	return new GuildAuditLog({
+		...log.toRow(),
+		action_type: AuditLogActionType.CHANNEL_CREATE,
+		options: new Map([['type', type.toString()]]),
+		changes: JSON.stringify(changes),
+	});
 }
 
 const SNOWFLAKE_PATTERN = /^\d{1,20}$/;

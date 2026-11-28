@@ -134,4 +134,53 @@ describe('thread promotion routes', () => {
 			expect(result.channel.thread_promotion.starter_message_id).toBe(forum ? thread.id : null);
 		},
 	);
+
+	describe('audit trail', () => {
+		function auditLogs(token: string, guildId: string, query: string, capable = true) {
+			return threadsRequest<GuildAuditLogListResponse>(harness, token, {capable})
+				.get(`/guilds/${guildId}/audit-logs${query}`).expect(200).execute();
+		}
+
+		it('records the channel name even when promotion keeps the thread name, and keeps it across renames', async () => {
+			const {owner, guild, parent} = await setup();
+			const thread = await start(owner.token, parent.id, ChannelTypes.PUBLIC_THREAD, {name: 'project-updates'});
+			await promote(owner.token, thread.id, {idempotency_key: randomUUID()}).expect(200).execute();
+			await threadsRequest(harness, owner.token).patch(`/channels/${thread.id}`).body({name: 'renamed-later'}).expect(200).execute();
+			const audit = await auditLogs(owner.token, guild.id, `?action_type=${AuditLogActionType.THREAD_PROMOTE}`);
+			expect(audit.audit_log_entries).toHaveLength(1);
+			const changes = audit.audit_log_entries[0]!.changes ?? [];
+			expect(changes).toContainEqual({key: 'name', new_value: 'project-updates'});
+			expect(changes).toContainEqual(expect.objectContaining({key: 'type', new_value: ChannelTypes.GUILD_TEXT}));
+		});
+
+		it('shows legacy audit viewers a plain channel creation without thread-only source details', async () => {
+			const {owner, guild, parent} = await setup();
+			const thread = await start(owner.token, parent.id, ChannelTypes.PUBLIC_THREAD);
+			await promote(owner.token, thread.id, {idempotency_key: randomUUID()}).header('X-Audit-Log-Reason', 'graduated').expect(200).execute();
+			const legacy = await auditLogs(owner.token, guild.id, '', false);
+			const created = legacy.audit_log_entries.find((entry) => entry.target_id === thread.id);
+			expect(created).toMatchObject({
+				action_type: AuditLogActionType.CHANNEL_CREATE, user_id: owner.userId, reason: 'graduated',
+				options: {type: ChannelTypes.GUILD_TEXT},
+				changes: expect.arrayContaining([
+					{key: 'name', new_value: 'project-updates'},
+					{key: 'type', new_value: ChannelTypes.GUILD_TEXT},
+				]),
+			});
+			expect(JSON.stringify(created)).not.toContain(parent.id);
+			expect(created?.options).not.toHaveProperty('promotion_id');
+			expect(created?.options).not.toHaveProperty('source_parent_id');
+			expect(legacy.audit_log_entries.some((entry) => entry.action_type === AuditLogActionType.THREAD_PROMOTE)).toBe(false);
+			const capable = await auditLogs(owner.token, guild.id, '');
+			expect(capable.audit_log_entries.find((entry) => entry.target_id === thread.id)?.action_type).toBe(AuditLogActionType.THREAD_PROMOTE);
+		});
+
+		it('keeps private-thread promotions out of legacy audit views', async () => {
+			const {owner, guild, parent} = await setup();
+			const thread = await start(owner.token, parent.id, ChannelTypes.PRIVATE_THREAD);
+			await promote(owner.token, thread.id, {idempotency_key: randomUUID()}).expect(200).execute();
+			const legacy = await auditLogs(owner.token, guild.id, '', false);
+			expect(legacy.audit_log_entries.some((entry) => entry.target_id === thread.id)).toBe(false);
+		});
+	});
 });
