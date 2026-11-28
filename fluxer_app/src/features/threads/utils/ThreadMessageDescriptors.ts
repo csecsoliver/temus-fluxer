@@ -300,6 +300,27 @@ export const PROMOTE_VISIBILITY_PRIVATE_HINT_DESCRIPTOR = msg({
 	message: 'Only current thread members and moderators will be able to see the new channel.',
 	comment: 'Help text under the locked private visibility row in the promote thread modal.',
 });
+export const PROMOTE_VISIBILITY_CATEGORY_DESCRIPTOR = msg({
+	message: 'Same as {category}',
+	comment:
+		'Visibility of a channel promoted from a public thread into a category narrower than the parent channel: it follows the selected category. {category} is a category name such as Staff.',
+});
+export const PROMOTE_VISIBILITY_CATEGORY_HINT_DESCRIPTOR = msg({
+	message:
+		'Only members who can see the {category} category will be able to see the new channel; everyone else will lose access.',
+	comment:
+		'Help text under the category visibility row in the promote thread modal. {category} is a category name such as Staff.',
+});
+export const PROMOTE_NAME_SUGGESTIONS_DESCRIPTOR = msg({
+	message: 'That name is already taken. Try one of these:',
+	comment:
+		'Label above the clickable name suggestions shown in the promote thread modal after the server rejects the chosen channel name.',
+});
+export const PROMOTE_NAME_SUGGESTION_USE_DESCRIPTOR = msg({
+	message: 'Use {name}',
+	comment:
+		'Accessible label of a clickable name suggestion pill in the promote thread modal. {name} is the suggested channel name.',
+});
 export const PROMOTE_SUMMARY_TITLE_DESCRIPTOR = msg({
 	message: 'What carries over',
 	comment: 'Heading of the list explaining what moves into the promoted channel.',

@@ -26073,6 +26073,11 @@ msgstr "只有好友可以给你打电话（推荐）"
 msgid "Only letters, numbers, and underscores"
 msgstr "只能包含字母、数字和下划线"
 
+#. Help text under the category visibility row in the promote thread modal. {category} is a category name such as Staff.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Only members who can see the {category} category will be able to see the new channel; everyone else will lose access."
+msgstr ""
+
 #: src/features/guild/components/modals/guild_tabs/CloneAllowedToggle.tsx
 msgid "Only members with the \"{manageCommunityPermissionLabel}\" permission can change this."
 msgstr "只有拥有“{manageCommunityPermissionLabel}”权限的成员才能更改此项。"
@@ -31610,6 +31615,11 @@ msgstr "俄语"
 #: src/features/user/components/settings_utils/section_registry/PrivacySafetySections.ts
 msgid "Safety"
 msgstr "安全"
+
+#. Visibility of a channel promoted from a public thread into a category narrower than the parent channel: it follows the selected category. {category} is a category name such as Staff.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Same as {category}"
+msgstr ""
 
 #. Visibility of a channel promoted from a public thread: it is visible to the same people as the parent channel. {parent} is a channel name such as #general.
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
@@ -37168,6 +37178,11 @@ msgstr "消息删除失败"
 msgid "That message is gone, or you lost access to the conversation."
 msgstr "该消息已不存在，或你已无法访问该对话。"
 
+#. Label above the clickable name suggestions shown in the promote thread modal after the server rejects the chosen channel name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "That name is already taken. Try one of these:"
+msgstr ""
+
 #. Error under the setup token field when the token is wrong.
 #: src/features/app/components/setup/SetupTokenStep.tsx
 msgid "That setup token doesn't match. Check that you copied all of it."
@@ -41346,6 +41361,11 @@ msgstr "网址预览"
 #: src/features/permissions/utils/PermissionLabelDescriptors.ts
 msgid "Use {everyoneMention}/{hereMention} and {rolesMention}"
 msgstr "使用 {everyoneMention}/{hereMention} 和 {rolesMention}"
+
+#. Accessible label of a clickable name suggestion pill in the promote thread modal. {name} is the suggested channel name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Use {name}"
+msgstr ""
 
 #. Accessible label for a known authentication instance option. Preserve {name} and {domain}. Code inserts them.
 #: src/features/auth/flow/instance_selector/InstancePickerRows.tsx

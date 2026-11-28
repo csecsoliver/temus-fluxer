@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
+import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {
 	ThreadPromotionInfo,
@@ -183,6 +185,71 @@ export function suggestPromotedChannelName(threadName: string | null | undefined
 		.replace(/^-+|-+$/g, '');
 	const truncated = Array.from(slug).slice(0, PROMOTED_CHANNEL_NAME_MAX_LENGTH).join('').replace(/-+$/g, '');
 	return truncated.length > 0 ? truncated : 'promoted-thread';
+}
+
+/**
+ * Extracts the alternative channel names from a rejected `promoteThread` call. The API answers a name conflict
+ * with a 409 whose JSON body carries a top-level `suggestions` array next to `code` and `message`; the transport
+ * surfaces that body on the thrown `HttpError` as `error.body`.
+ */
+export function extractPromotionNameSuggestions(error: unknown): Array<string> {
+	if (error == null || typeof error !== 'object' || !('body' in error)) return [];
+	const body: unknown = (error as {body?: unknown}).body;
+	if (body == null || typeof body !== 'object') return [];
+	const record = body as Record<string, unknown>;
+	if (record.code !== APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT) return [];
+	if (!Array.isArray(record.suggestions)) return [];
+	const seen = new Set<string>();
+	const suggestions: Array<string> = [];
+	for (const entry of record.suggestions) {
+		if (typeof entry !== 'string') continue;
+		const trimmed = entry.trim();
+		if (trimmed.length === 0 || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		suggestions.push(trimmed);
+	}
+	return suggestions;
+}
+
+export interface PromotionVisibilityChannelLike {
+	readonly guildId?: string;
+	readonly parentId: string | null;
+	readonly permissionOverwrites: Readonly<Record<string, {readonly deny: bigint}>>;
+}
+
+/**
+ * Whether the @everyone role overwrite of a channel denies VIEW_CHANNEL, i.e. the channel is hidden from everyone
+ * by default and only explicitly allowed roles/members can see it.
+ */
+export function channelDeniesEveryoneView(channel: PromotionVisibilityChannelLike | null | undefined): boolean {
+	if (channel?.guildId == null) return false;
+	const overwrite = channel.permissionOverwrites[channel.guildId];
+	return overwrite != null && (overwrite.deny & Permissions.VIEW_CHANNEL) === Permissions.VIEW_CHANNEL;
+}
+
+export type PromotionVisibility = 'locked-private' | 'category-restricted' | 'inherits-parent';
+
+export interface PromotionVisibilityInput {
+	readonly isPrivateThread: boolean;
+	readonly parent: PromotionVisibilityChannelLike | undefined;
+	/** The category the parent channel sits in, when any. */
+	readonly parentCategory: PromotionVisibilityChannelLike | undefined;
+	/** The category selected as the promotion target, when any. */
+	readonly targetCategory: PromotionVisibilityChannelLike | undefined;
+}
+
+/**
+ * Promotions fail closed: a private thread, or a thread under a channel/category hidden from @everyone, always
+ * becomes a private channel. A public thread promoted into a category narrower than its parent follows the
+ * category instead of the parent, so members who cannot see that category lose access.
+ */
+export function resolvePromotionVisibility(input: PromotionVisibilityInput): PromotionVisibility {
+	if (input.isPrivateThread) return 'locked-private';
+	if (channelDeniesEveryoneView(input.parent) || channelDeniesEveryoneView(input.parentCategory)) {
+		return 'locked-private';
+	}
+	if (channelDeniesEveryoneView(input.targetCategory)) return 'category-restricted';
+	return 'inherits-parent';
 }
 
 export interface PromotionViewCapture {

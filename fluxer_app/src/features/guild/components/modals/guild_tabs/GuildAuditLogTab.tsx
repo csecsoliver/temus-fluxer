@@ -8,6 +8,7 @@ import {
 	getTranslatedAuditLogActions,
 	THREAD_AUDIT_LOG_ACTIONS,
 } from '@app/features/app/config/AuditLogConstants';
+import Channels from '@app/features/channel/state/Channels';
 import Emoji from '@app/features/emoji/state/Emoji';
 import EmojiSticker from '@app/features/emoji/state/EmojiSticker';
 import * as GuildCommands from '@app/features/guild/commands/GuildCommands';
@@ -235,6 +236,7 @@ const GuildAuditLogTab: React.FC<{guildId: string}> = observer(({guildId}) => {
 			getWebhookName: (id) => webhookNames.get(id) ?? null,
 			getEmojiName: (id) => Emoji.getEmojiById(id)?.name ?? null,
 			getStickerName: (id) => EmojiSticker.getStickerById(id)?.name ?? null,
+			getChannelName: (id) => Channels.getChannel(id)?.name ?? null,
 		}),
 		[guildId, webhookNames],
 	);

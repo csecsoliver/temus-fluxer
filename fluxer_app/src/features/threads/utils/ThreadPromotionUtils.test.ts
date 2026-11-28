@@ -4,19 +4,24 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import {
+	channelDeniesEveryoneView,
+	extractPromotionNameSuggestions,
 	getPromotedChannelForStarter,
 	getPromotionLineage,
 	isPromotedOrNonThread,
 	PROMOTED_CHANNEL_NAME_MAX_LENGTH,
 	type PromotionChannelLike,
 	type PromotionViewCapture,
+	type PromotionVisibilityChannelLike,
 	promotionRedirectPath,
 	resolvePromotionRedirect,
+	resolvePromotionVisibility,
 	shouldRemoveChannelRecord,
 	suggestPromotedChannelName,
 	toPromotedChannelRow,
 } from '@app/features/threads/utils/ThreadPromotionUtils';
-import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
+import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
+import {ChannelTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import type {ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
 
 const GUILD_ID = '200000000000000001';
@@ -222,6 +227,153 @@ describe('suggestPromotedChannelName', () => {
 	it('respects the channel name limit', () => {
 		const result = suggestPromotedChannelName('x'.repeat(250));
 		assert.equal(Array.from(result).length, PROMOTED_CHANNEL_NAME_MAX_LENGTH);
+	});
+});
+
+describe('extractPromotionNameSuggestions', () => {
+	function httpError(body: unknown) {
+		return {name: 'HttpError', status: 409, body};
+	}
+
+	it('returns the suggestions from a THREAD_PROMOTION_NAME_CONFLICT 409 body', () => {
+		const error = httpError({
+			code: APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT,
+			message: 'THREAD_PROMOTION_NAME_CONFLICT',
+			suggestions: ['ideas-2', 'ideas-3'],
+		});
+		assert.deepEqual(extractPromotionNameSuggestions(error), ['ideas-2', 'ideas-3']);
+	});
+
+	it('trims, drops non-strings and duplicates', () => {
+		const error = httpError({
+			code: APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT,
+			message: 'conflict',
+			suggestions: [' ideas-2 ', '', 42, null, 'ideas-2', 'ideas-3'],
+		});
+		assert.deepEqual(extractPromotionNameSuggestions(error), ['ideas-2', 'ideas-3']);
+	});
+
+	it('returns nothing for other codes, missing suggestions, or non-HTTP errors', () => {
+		assert.deepEqual(
+			extractPromotionNameSuggestions(httpError({code: 'INVALID_FORM_BODY', message: 'nope', suggestions: ['x']})),
+			[],
+		);
+		assert.deepEqual(
+			extractPromotionNameSuggestions(httpError({code: APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT})),
+			[],
+		);
+		assert.deepEqual(
+			extractPromotionNameSuggestions(
+				httpError({code: APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT, suggestions: 'ideas-2'}),
+			),
+			[],
+		);
+		assert.deepEqual(extractPromotionNameSuggestions(httpError(undefined)), []);
+		assert.deepEqual(extractPromotionNameSuggestions(httpError('conflict')), []);
+		assert.deepEqual(extractPromotionNameSuggestions(new Error('boom')), []);
+		assert.deepEqual(extractPromotionNameSuggestions(null), []);
+	});
+});
+
+describe('resolvePromotionVisibility', () => {
+	function guildChannel(
+		overrides: Partial<PromotionVisibilityChannelLike> & {id: string},
+	): PromotionVisibilityChannelLike {
+		return {...channel(overrides), guildId: GUILD_ID, permissionOverwrites: overrides.permissionOverwrites ?? {}};
+	}
+
+	function withEveryoneDenyView(channelLike: PromotionVisibilityChannelLike): PromotionVisibilityChannelLike {
+		return {
+			...channelLike,
+			permissionOverwrites: {[GUILD_ID]: {deny: Permissions.VIEW_CHANNEL}},
+		};
+	}
+
+	it('locks private for a private thread even when the parent is public', () => {
+		const parent = guildChannel({id: PARENT_ID});
+		assert.equal(
+			resolvePromotionVisibility({isPrivateThread: true, parent, parentCategory: undefined, targetCategory: undefined}),
+			'locked-private',
+		);
+	});
+
+	it('locks private when the parent or its category hides @everyone', () => {
+		const parent = withEveryoneDenyView(guildChannel({id: PARENT_ID}));
+		assert.equal(
+			resolvePromotionVisibility({
+				isPrivateThread: false,
+				parent,
+				parentCategory: undefined,
+				targetCategory: undefined,
+			}),
+			'locked-private',
+		);
+		const category = withEveryoneDenyView(guildChannel({id: ROOT_ID}));
+		assert.equal(
+			resolvePromotionVisibility({
+				isPrivateThread: false,
+				parent: guildChannel({id: PARENT_ID, parentId: ROOT_ID}),
+				parentCategory: category,
+				targetCategory: undefined,
+			}),
+			'locked-private',
+		);
+	});
+
+	it('follows a narrower target category instead of the parent', () => {
+		const parent = guildChannel({id: PARENT_ID, parentId: ROOT_ID});
+		const parentCategory = guildChannel({id: ROOT_ID});
+		const targetCategory = withEveryoneDenyView(guildChannel({id: OTHER_ID}));
+		assert.equal(
+			resolvePromotionVisibility({isPrivateThread: false, parent, parentCategory, targetCategory}),
+			'category-restricted',
+		);
+	});
+
+	it('inherits the parent when no narrower category is selected', () => {
+		const parent = guildChannel({id: PARENT_ID, parentId: ROOT_ID});
+		assert.equal(
+			resolvePromotionVisibility({
+				isPrivateThread: false,
+				parent,
+				parentCategory: guildChannel({id: ROOT_ID}),
+				targetCategory: undefined,
+			}),
+			'inherits-parent',
+		);
+		assert.equal(
+			resolvePromotionVisibility({
+				isPrivateThread: false,
+				parent,
+				parentCategory: guildChannel({id: ROOT_ID}),
+				targetCategory: guildChannel({id: OTHER_ID}),
+			}),
+			'inherits-parent',
+		);
+	});
+
+	it('channelDeniesEveryoneView only reacts to the @everyone deny flag', () => {
+		assert.equal(channelDeniesEveryoneView(undefined), false);
+		assert.equal(channelDeniesEveryoneView(guildChannel({id: PARENT_ID})), false);
+		assert.equal(
+			channelDeniesEveryoneView({...guildChannel({id: PARENT_ID}), permissionOverwrites: {[GUILD_ID]: {deny: 0n}}}),
+			false,
+		);
+		assert.equal(
+			channelDeniesEveryoneView({
+				...guildChannel({id: PARENT_ID}),
+				permissionOverwrites: {[GUILD_ID]: {deny: Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES}},
+			}),
+			true,
+		);
+		// An overwrite for another principal must not hide the channel.
+		assert.equal(
+			channelDeniesEveryoneView({
+				...guildChannel({id: PARENT_ID}),
+				permissionOverwrites: {['999999999999999999']: {deny: Permissions.VIEW_CHANNEL}},
+			}),
+			false,
+		);
 	});
 });
 

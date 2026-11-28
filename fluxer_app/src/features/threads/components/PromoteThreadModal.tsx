@@ -15,7 +15,9 @@ import * as ThreadCommands from '@app/features/threads/commands/ThreadCommands';
 import styles from '@app/features/threads/components/PromoteThreadModal.module.css';
 import * as D from '@app/features/threads/utils/ThreadMessageDescriptors';
 import {
+	extractPromotionNameSuggestions,
 	PROMOTED_CHANNEL_NAME_MAX_LENGTH,
+	resolvePromotionVisibility,
 	suggestPromotedChannelName,
 } from '@app/features/threads/utils/ThreadPromotionUtils';
 import {Button} from '@app/features/ui/button/Button';
@@ -28,7 +30,7 @@ import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {useLingui} from '@lingui/react/macro';
 import {CheckCircleIcon, GlobeSimpleIcon, LockSimpleIcon} from '@phosphor-icons/react';
 import {observer} from 'mobx-react-lite';
-import {useEffect, useMemo, useRef} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {Controller, useForm} from 'react-hook-form';
 
 const NO_CATEGORY = '';
@@ -38,21 +40,20 @@ interface PromoteThreadFormInputs {
 	category_id: string;
 }
 
-function deniesEveryoneView(channel: Channel | undefined): boolean {
-	if (!channel?.guildId) return false;
-	const overwrite = channel.permissionOverwrites[channel.guildId];
-	return overwrite != null && (overwrite.deny & Permissions.VIEW_CHANNEL) === Permissions.VIEW_CHANNEL;
-}
-
 /**
  * Promotions fail closed: a private thread, or a thread under a channel/category hidden from @everyone, always becomes
  * a private channel. The modal only reports this; it is never a toggle.
  */
 export function isPromotionLockedPrivate(thread: Channel, parent: Channel | undefined): boolean {
-	if (thread.isPrivateThread()) return true;
-	if (deniesEveryoneView(parent)) return true;
 	const category = parent?.parentId ? Channels.getChannel(parent.parentId) : undefined;
-	return deniesEveryoneView(category);
+	return (
+		resolvePromotionVisibility({
+			isPrivateThread: thread.isPrivateThread(),
+			parent,
+			parentCategory: category,
+			targetCategory: undefined,
+		}) === 'locked-private'
+	);
 }
 
 function channelLabel(channel: Channel | undefined): string {
@@ -79,6 +80,7 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 			category_id: defaultCategoryId,
 		},
 	});
+	const [nameSuggestions, setNameSuggestions] = useState<Array<string>>([]);
 	const guildChannels = guildId ? Channels.getGuildChannels(guildId) : [];
 	const categoryOptions = useMemo(() => {
 		const options: Array<{value: string; label: string}> = [
@@ -113,8 +115,10 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 		} catch (error) {
 			submittingRef.current = false;
 			if (Channels.getChannel(threadId)?.isThread() === false) ModalCommands.pop();
+			setNameSuggestions(extractPromotionNameSuggestions(error));
 			throw error;
 		}
+		setNameSuggestions([]);
 		ModalCommands.pop();
 		const channelId = promoted?.id ?? thread.id;
 		if (!RouterUtils.getCurrentPath().startsWith(Routes.guildChannel(guildId, channelId))) {
@@ -125,9 +129,37 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 		);
 	};
 	const {handleSubmit} = useFormSubmit({form, onSubmit, defaultErrorField: 'name'});
+	const selectedCategoryId = form.watch('category_id');
+	const applyNameSuggestion = (suggestion: string) => {
+		form.setValue('name', suggestion, {shouldDirty: true, shouldValidate: true});
+		form.clearErrors('name');
+		setNameSuggestions([]);
+	};
 	if (!thread) return null;
-	const lockedPrivate = isPromotionLockedPrivate(thread, parent);
+	const parentCategory = parent?.parentId ? Channels.getChannel(parent.parentId) : undefined;
+	const targetCategory = selectedCategoryId !== NO_CATEGORY ? Channels.getChannel(selectedCategoryId) : undefined;
+	const visibility = resolvePromotionVisibility({
+		isPrivateThread: thread.isPrivateThread(),
+		parent,
+		parentCategory,
+		targetCategory,
+	});
+	const lockedPrivate = visibility === 'locked-private';
+	const categoryRestricted = visibility === 'category-restricted';
 	const parentLabel = isolateBidi(channelLabel(parent));
+	const categoryLabel = targetCategory?.name != null ? isolateBidi(targetCategory.name) : '';
+	let visibilityValue: string;
+	let visibilityHint: string;
+	if (lockedPrivate) {
+		visibilityValue = i18n._(D.PROMOTE_VISIBILITY_PRIVATE_DESCRIPTOR);
+		visibilityHint = i18n._(D.PROMOTE_VISIBILITY_PRIVATE_HINT_DESCRIPTOR);
+	} else if (categoryRestricted) {
+		visibilityValue = i18n._(D.PROMOTE_VISIBILITY_CATEGORY_DESCRIPTOR, {category: categoryLabel});
+		visibilityHint = i18n._(D.PROMOTE_VISIBILITY_CATEGORY_HINT_DESCRIPTOR, {category: categoryLabel});
+	} else {
+		visibilityValue = i18n._(D.PROMOTE_VISIBILITY_PUBLIC_DESCRIPTOR, {parent: parentLabel});
+		visibilityHint = i18n._(D.PROMOTE_VISIBILITY_PUBLIC_HINT_DESCRIPTOR);
+	}
 	return (
 		<Modal.Root size="small" centered data-flx="threads.promote-thread-modal.modal-root">
 			<Form form={form} onSubmit={handleSubmit} data-flx="threads.promote-thread-modal.form.submit">
@@ -141,7 +173,12 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 					</p>
 					<Input
 						data-flx="threads.promote-thread-modal.input.name"
-						{...form.register('name')}
+						{...form.register('name', {
+							onChange: () => {
+								setNameSuggestions([]);
+								form.clearErrors('name');
+							},
+						})}
 						autoComplete="off"
 						autoFocus={true}
 						error={form.formState.errors.name?.message}
@@ -150,6 +187,27 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 						minLength={1}
 						required={true}
 					/>
+					{nameSuggestions.length > 0 && (
+						<div className={styles.suggestions} data-flx="threads.promote-thread-modal.suggestions">
+							<span className={styles.suggestionsLabel} data-flx="threads.promote-thread-modal.suggestions-label">
+								{i18n._(D.PROMOTE_NAME_SUGGESTIONS_DESCRIPTOR)}
+							</span>
+							<div className={styles.suggestionPills} data-flx="threads.promote-thread-modal.suggestion-pills">
+								{nameSuggestions.map((suggestion) => (
+									<button
+										key={suggestion}
+										type="button"
+										className={styles.suggestionPill}
+										onClick={() => applyNameSuggestion(suggestion)}
+										aria-label={i18n._(D.PROMOTE_NAME_SUGGESTION_USE_DESCRIPTOR, {name: suggestion})}
+										data-flx="threads.promote-thread-modal.suggestion-pill"
+									>
+										#{suggestion}
+									</button>
+								))}
+							</div>
+						</div>
+					)}
 					<Controller
 						name="category_id"
 						control={form.control}
@@ -173,14 +231,19 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 						<div
 							className={styles.visibilityRow}
 							data-locked-private={lockedPrivate}
+							data-visibility={visibility}
 							data-flx="threads.promote-thread-modal.visibility-row"
 						>
-							{lockedPrivate ? (
+							{lockedPrivate || categoryRestricted ? (
 								<LockSimpleIcon
 									weight="fill"
 									className={styles.visibilityIcon}
 									aria-hidden
-									data-flx="threads.promote-thread-modal.lock-icon"
+									data-flx={
+										lockedPrivate
+											? 'threads.promote-thread-modal.lock-icon'
+											: 'threads.promote-thread-modal.category-lock-icon'
+									}
 								/>
 							) : (
 								<GlobeSimpleIcon
@@ -191,14 +254,10 @@ export const PromoteThreadModal = observer(({threadId}: {threadId: string}) => {
 							)}
 							<span className={styles.visibilityText} data-flx="threads.promote-thread-modal.visibility-text">
 								<span className={styles.visibilityValue} data-flx="threads.promote-thread-modal.visibility-value">
-									{lockedPrivate
-										? i18n._(D.PROMOTE_VISIBILITY_PRIVATE_DESCRIPTOR)
-										: i18n._(D.PROMOTE_VISIBILITY_PUBLIC_DESCRIPTOR, {parent: parentLabel})}
+									{visibilityValue}
 								</span>
 								<span className={styles.visibilityHint} data-flx="threads.promote-thread-modal.visibility-hint">
-									{lockedPrivate
-										? i18n._(D.PROMOTE_VISIBILITY_PRIVATE_HINT_DESCRIPTOR)
-										: i18n._(D.PROMOTE_VISIBILITY_PUBLIC_HINT_DESCRIPTOR)}
+									{visibilityHint}
 								</span>
 							</span>
 						</div>

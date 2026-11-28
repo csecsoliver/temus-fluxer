@@ -4,6 +4,7 @@ import type {
 	AuditLogDetailRow,
 	AuditLogDomainResult,
 	AuditLogPlaceholder,
+	AuditLogPresentationContext,
 } from '@app/features/guild/utils/guild_tabs/audit_log/AuditLogPresentationTypes';
 import {
 	actorPlaceholder,
@@ -71,11 +72,21 @@ const THREAD_SLOWMODE_CHANGED_ROW = msg({
 		'Activity log detail row under an updated thread whose slowmode changed. {duration} is a formatted duration such as "30 seconds". Past tense record, never an instruction.',
 });
 
-function threadPlaceholder(entry: GuildAuditLogEntryResponse, key: 'newValue' | 'oldValue'): AuditLogPlaceholder {
+function threadPlaceholder(
+	entry: GuildAuditLogEntryResponse,
+	key: 'newValue' | 'oldValue',
+	context: AuditLogPresentationContext,
+): AuditLogPlaceholder {
+	const id = readSnowflake(entry.target_id) ?? '';
+	// A promote entry only records a `name` change when the channel was renamed; otherwise resolve the live
+	// channel name so the summary never renders a blank chip. Deleted/unknown targets fall back to the
+	// renderer's deleted-channel label via a null recordedName.
+	const recordedName =
+		readString(readChange(entry, 'name')?.[key]) ?? (id === '' ? null : readString(context.getChannelName(id)));
 	return {
 		kind: 'channel',
-		id: readSnowflake(entry.target_id) ?? '',
-		recordedName: readString(readChange(entry, 'name')?.[key]),
+		id,
+		recordedName,
 		fallback: 'channel',
 	};
 }
@@ -127,18 +138,24 @@ function nameRow(entry: GuildAuditLogEntryResponse): AuditLogDetailRow | null {
 	};
 }
 
-export function presentThreadCreate(entry: GuildAuditLogEntryResponse): AuditLogDomainResult {
+export function presentThreadCreate(
+	entry: GuildAuditLogEntryResponse,
+	context: AuditLogPresentationContext,
+): AuditLogDomainResult {
 	return {
 		summary: {
 			descriptor: THREAD_CREATE_SUMMARY,
-			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue')},
+			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue', context)},
 		},
 		rows: [],
 		blocks: [],
 	};
 }
 
-export function presentThreadUpdate(entry: GuildAuditLogEntryResponse): AuditLogDomainResult {
+export function presentThreadUpdate(
+	entry: GuildAuditLogEntryResponse,
+	context: AuditLogPresentationContext,
+): AuditLogDomainResult {
 	const rows = [
 		nameRow(entry),
 		booleanRow(entry, 'archived', THREAD_ARCHIVED_ROW, THREAD_UNARCHIVED_ROW),
@@ -149,29 +166,35 @@ export function presentThreadUpdate(entry: GuildAuditLogEntryResponse): AuditLog
 	return {
 		summary: {
 			descriptor: THREAD_UPDATE_SUMMARY,
-			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue')},
+			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue', context)},
 		},
 		rows,
 		blocks: [],
 	};
 }
 
-export function presentThreadPromote(entry: GuildAuditLogEntryResponse): AuditLogDomainResult {
+export function presentThreadPromote(
+	entry: GuildAuditLogEntryResponse,
+	context: AuditLogPresentationContext,
+): AuditLogDomainResult {
 	return {
 		summary: {
 			descriptor: THREAD_PROMOTE_SUMMARY,
-			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue')},
+			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue', context)},
 		},
 		rows: [nameRow(entry)].filter((row): row is AuditLogDetailRow => row !== null),
 		blocks: [],
 	};
 }
 
-export function presentThreadDelete(entry: GuildAuditLogEntryResponse): AuditLogDomainResult {
+export function presentThreadDelete(
+	entry: GuildAuditLogEntryResponse,
+	context: AuditLogPresentationContext,
+): AuditLogDomainResult {
 	return {
 		summary: {
 			descriptor: THREAD_DELETE_SUMMARY,
-			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'oldValue')},
+			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'oldValue', context)},
 		},
 		rows: [],
 		blocks: [],
