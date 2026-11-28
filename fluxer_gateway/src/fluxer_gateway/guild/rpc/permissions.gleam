@@ -45,7 +45,9 @@ fn user_permissions(params: Params) -> Result(Json, RpcError) {
   use guild <- result.try(rpc_params.guild(params))
   use user <- result.try(rpc_params.user(params, "user_id"))
   use channel <- result.try(rpc_params.permission_channel(params))
-  use view <- result.try(infra.view(guild))
+  use view <- on_live_view(guild, RpcFailed("permissions_error"), fn(error) {
+    error
+  })
   case unknown_channel(view, channel) {
     Some(thread) ->
       thread_bits(guild, user, thread)
@@ -56,14 +58,40 @@ fn user_permissions(params: Params) -> Result(Json, RpcError) {
       perms.reply_json(view.reader, perms_query.UserPermissions(user, channel))
       |> result.map(raw_json.to_json)
       |> result.replace_error(RpcFailed("permissions_error"))
-      |> checked_view(view, RpcFailed("permissions_error"))
   }
 }
 
-fn checked_view(answer: Result(a, e), view: View, failure: e) -> Result(a, e) {
-  case read_model.is_live(view) {
-    True -> answer
-    False -> Error(failure)
+const live_attempts = 3
+
+/// Answer from a published view, retrying while the view is replaced under
+/// the read, the same bounded retry `infra.answer_live` gives queries.
+fn on_live_view(
+  guild: GuildId,
+  stale: e,
+  view_error: fn(RpcError) -> e,
+  answer: fn(View) -> Result(a, e),
+) -> Result(a, e) {
+  live_view_attempt(guild, stale, view_error, answer, live_attempts)
+}
+
+fn live_view_attempt(
+  guild: GuildId,
+  stale: e,
+  view_error: fn(RpcError) -> e,
+  answer: fn(View) -> Result(a, e),
+  left: Int,
+) -> Result(a, e) {
+  use view <- result.try(infra.view(guild) |> result.map_error(view_error))
+  let reply = answer(view)
+  case read_model.is_live(view), left <= 1 {
+    True, _ -> reply
+    False, True ->
+      case read_model.is_owned(view) {
+        True -> reply
+        False -> Error(stale)
+      }
+    False, False ->
+      live_view_attempt(guild, stale, view_error, answer, left - 1)
   }
 }
 
@@ -92,7 +120,11 @@ fn check(params: Params) -> Result(Json, RpcError) {
   use user <- result.try(rpc_params.user(params, "user_id"))
   use required <- result.try(rpc_params.permission_bits(params))
   use channel <- result.try(rpc_params.permission_channel(params))
-  use view <- result.try(infra.view(guild))
+  use view <- on_live_view(
+    guild,
+    RpcFailed("permission_check_error"),
+    fn(error) { error },
+  )
   case unknown_channel(view, channel) {
     Some(thread) ->
       thread_bits(guild, user, thread)
@@ -113,7 +145,6 @@ fn check(params: Params) -> Result(Json, RpcError) {
       )
       |> result.map(raw_json.to_json)
       |> result.replace_error(RpcFailed("permission_check_error"))
-      |> checked_view(view, RpcFailed("permission_check_error"))
   }
 }
 
@@ -193,7 +224,7 @@ fn local_bits(
   user: UserId,
   channel: Option(ChannelId),
 ) -> Result(Int, Nil) {
-  use view <- result.try(infra.view(guild) |> result.replace_error(Nil))
+  use view <- on_live_view(guild, Nil, fn(_) { Nil })
   case unknown_channel(view, channel) {
     Some(thread) ->
       thread_bits(guild, user, thread) |> result.replace_error(Nil)
@@ -205,7 +236,6 @@ fn local_bits(
       perms.permissions(view.reader, user, scope)
       |> result.map(core_permissions.to_int)
       |> result.replace_error(Nil)
-      |> checked_view(view, Nil)
     }
   }
 }

@@ -40,6 +40,33 @@ pub fn apply_perms(
   }
 }
 
+/// Like `apply_perms`, but a rebuild fallback returns its member-list
+/// dispatches instead of sending them, so the caller decides when (and
+/// whether) they reach sessions.
+pub fn apply_perms_deferred(
+  state: GuildState,
+  name: String,
+  events: List(perm_event.Event),
+) -> #(GuildState, Option(Effects), List(effects.Dispatch)) {
+  case events {
+    [] -> #(state, None, [])
+    _ ->
+      case perms.apply(guild_state.perms_handle(state), events) {
+        Ok(effects) -> #(state, Some(effects), [])
+        Error(_) -> {
+          logging.log(
+            logging.Error,
+            "guild permission apply failed for event "
+              <> name
+              <> ", rebuilding from guild data",
+          )
+          let #(state, dispatches) = rebuild_perms_deferred(state)
+          #(state, None, dispatches)
+        }
+      }
+  }
+}
+
 pub fn apply_member_list(
   state: GuildState,
   events: List(list_event.Event),
@@ -72,6 +99,17 @@ pub fn apply_member_list(
 }
 
 fn rebuild_perms(state: GuildState) -> GuildState {
+  let #(state, dispatches) = rebuild_perms_deferred(state)
+  case member_list_updates_enabled(state) {
+    True -> send.list_dispatches(state, dispatches)
+    False -> Nil
+  }
+  state
+}
+
+fn rebuild_perms_deferred(
+  state: GuildState,
+) -> #(GuildState, List(effects.Dispatch)) {
   let #(fresh, reader) = perms.new(guild_state.guild_id(state), process.self())
   let snapshot =
     init.reload_snapshot(
@@ -84,17 +122,14 @@ fn rebuild_perms(state: GuildState) -> GuildState {
     Error(_) -> Error(Nil)
   }
   case rebuilt {
-    Ok(#(state, dispatches)) -> {
-      case member_list_updates_enabled(state) {
-        True -> send.list_dispatches(state, dispatches)
-        False -> Nil
-      }
-      guild_state.replace_perms(state, fresh, reader)
-    }
+    Ok(#(state, dispatches)) -> #(
+      guild_state.replace_perms(state, fresh, reader),
+      dispatches,
+    )
     Error(Nil) -> {
       logging.log(logging.Error, "guild permission rebuild failed")
       perms.release(fresh)
-      guild_state.mark_unrepairable(state)
+      #(guild_state.mark_unrepairable(state), [])
     }
   }
 }

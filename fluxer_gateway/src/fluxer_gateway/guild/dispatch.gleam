@@ -86,9 +86,8 @@ fn handle(
       )
       state
     }
-    Ok(name) if name == promotion.operation || name == promotion.dispatch ->
-      state
     Ok(name) -> {
+      use <- bool.guard(promotion.reserved(name), state)
       let features = core_guild.features(guild_state.facts(state))
       let full =
         name == "GUILD_UPDATE" || !list.any(features, event.unavailable_feature)
@@ -180,7 +179,7 @@ fn run_regular(
   }
   let state = forget_removed(applied.state, applied.member)
   let state = case name {
-    "CHANNEL_CREATE" -> guild_threads.prune_regular(state)
+    "CHANNEL_CREATE" -> guild_threads.created_promotion(state, parsed)
     _ -> state
   }
   let #(state, effects) =
@@ -267,9 +266,8 @@ pub fn catch_up(
       let #(state, seen) = acc
       case event.normalize(pair.0) {
         Error(Nil) -> acc
-        Ok(name) if name == promotion.operation || name == promotion.dispatch ->
-          acc
         Ok(name) -> {
+          use <- bool.guard(promotion.reserved(name), acc)
           let features = core_guild.features(guild_state.facts(state))
           let full =
             name == "GUILD_UPDATE"

@@ -57,17 +57,22 @@ pub fn start(owner: Pid) -> Result(Broadcaster, Nil) {
   |> result.replace_error(Nil)
 }
 
-pub fn flush(broadcaster: Broadcaster) -> Nil {
+/// Wait for every frame cast so far to reach the relay and be delivered.
+/// `Error(Nil)` means the barrier timed out and ordering is not guaranteed.
+pub fn flush(broadcaster: Broadcaster) -> Result(Nil, Nil) {
   let reply = process.new_subject()
   let monitor = process.monitor(broadcaster.pid)
   process.send(broadcaster.inbox, Sync(reply))
-  let _ =
+  let synced =
     process.new_selector()
-    |> process.select(reply)
-    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.select_map(reply, fn(_) { True })
+    |> process.select_specific_monitor(monitor, fn(_) { True })
     |> process.selector_receive(flush_timeout_ms)
   process.demonitor_process(monitor)
-  relay.settle(flush_timeout_ms)
+  case synced, relay.settled(flush_timeout_ms) {
+    Ok(True), True -> Ok(Nil)
+    _, _ -> Error(Nil)
+  }
 }
 
 const flush_timeout_ms = 1000

@@ -14,6 +14,7 @@ import fluxer_gateway/guild/visitors/table.{type Visitor, Visitor}
 import fluxer_gateway/session/control
 import fluxer_gateway/telemetry/metrics
 import fluxer_gateway/threads/viewers as thread_viewers
+import gleam/dict
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -346,17 +347,26 @@ pub fn of_user(state: GuildState, user: Int) -> List(Visitor) {
 }
 
 pub fn refresh_views(state: GuildState) -> GuildState {
-  table.visitors(visitors(state))
-  |> list.fold(state, fn(acc, found) {
-    let viewing =
-      Visitor(
-        ..found,
-        view: snapshot.view(acc, found.adult, found.thread_viewer),
-      )
-    let refreshed =
-      Visitor(..viewing, focus: keep_focus(acc, viewing, found.focus))
-    put_visitors(acc, table.replace(visitors(acc), refreshed))
-  })
+  // A view depends only on (adult, thread_viewer), so scan channels at most
+  // four times however many visitors there are.
+  let #(state, _) =
+    table.visitors(visitors(state))
+    |> list.fold(#(state, dict.new()), fn(acc, found) {
+      let #(acc, views) = acc
+      let key = #(found.adult, found.thread_viewer)
+      let #(view, views) = case dict.get(views, key) {
+        Ok(view) -> #(view, views)
+        Error(Nil) -> {
+          let view = snapshot.view(acc, found.adult, found.thread_viewer)
+          #(view, dict.insert(views, key, view))
+        }
+      }
+      let viewing = Visitor(..found, view:)
+      let refreshed =
+        Visitor(..viewing, focus: keep_focus(acc, viewing, found.focus))
+      #(put_visitors(acc, table.replace(visitors(acc), refreshed)), views)
+    })
+  state
 }
 
 pub fn visitors(state: GuildState) -> table.Table {

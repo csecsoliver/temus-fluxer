@@ -100,10 +100,14 @@ fn answer_live(
 ) -> Result(Json, RpcError) {
   use found <- result.try(view(guild))
   let reply = query.answer(found, asked)
-  case read_model.is_live(found) {
-    True -> reply |> result.map_error(query_error)
-    False if left <= 1 -> Error(RpcTimeout)
-    False -> answer_live(guild, asked, left - 1)
+  case read_model.is_live(found), left <= 1 {
+    True, _ -> reply |> result.map_error(query_error)
+    False, True ->
+      case read_model.is_owned(found) {
+        True -> reply |> result.map_error(query_error)
+        False -> Error(RpcTimeout)
+      }
+    False, False -> answer_live(guild, asked, left - 1)
   }
 }
 

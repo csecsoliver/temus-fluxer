@@ -17,7 +17,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/set
+import gleam/set.{type Set}
 
 const load_queue_cap = 10_000
 
@@ -39,6 +39,7 @@ pub opaque type ThreadStore {
     effects: List(Effect),
     counted: Int,
     retired: Dict(Int, Int),
+    pending: Set(Int),
   )
 }
 
@@ -49,6 +50,7 @@ pub opaque type Handoff {
     sync_sessions: List(String),
     dirty_lists: List(Int),
     retired: Dict(Int, Int),
+    pending: List(Int),
   )
 }
 
@@ -67,6 +69,7 @@ pub fn new() -> ThreadStore {
     effects: [],
     counted: 0,
     retired: dict.new(),
+    pending: set.new(),
   )
 }
 
@@ -119,29 +122,50 @@ pub fn apply(
   }
 }
 
+/// Whether a thread id was promoted to a channel. Only promoted ids are kept
+/// here; ordinary channels are recognised from guild data directly.
 pub fn is_retired(store: ThreadStore, thread_id: Int) -> Bool {
   dict.has_key(store.retired, thread_id)
 }
 
 pub fn promotion_id(store: ThreadStore, thread_id: Int) -> Option(Int) {
-  case dict.get(store.retired, thread_id) {
-    Ok(value) if value > 0 -> Some(value)
-    _ -> None
-  }
+  dict.get(store.retired, thread_id) |> option.from_result
 }
 
-pub fn register_regular(
+/// Whether the promotion was learned from the database (reload or
+/// CHANNEL_CREATE) before the gateway delivered its transition to sessions.
+pub fn is_pending(store: ThreadStore, thread_id: Int) -> Bool {
+  set.contains(store.pending, thread_id)
+}
+
+/// Record a promotion found in committed channel data. `delivered` is false
+/// when connected sessions have not seen the transition yet (a live reload),
+/// so a later `guild.promote_thread` still delivers it instead of answering
+/// `already_applied`.
+pub fn register_promoted(
   store: ThreadStore,
   thread_id: Int,
   promotion: Int,
+  delivered delivered: Bool,
 ) -> ThreadStore {
-  case row_table.has_thread(store.rows, thread_id) {
-    True -> retire(store, thread_id, promotion)
-    False ->
-      ThreadStore(
-        ..store,
-        retired: dict.insert(store.retired, thread_id, promotion),
-      )
+  case dict.get(store.retired, thread_id) {
+    Ok(known) if known == promotion -> store
+    _ -> {
+      let store = case row_table.has_thread(store.rows, thread_id) {
+        True -> retire(store, thread_id, promotion)
+        False ->
+          ThreadStore(
+            ..store,
+            retired: dict.insert(store.retired, thread_id, promotion),
+          )
+      }
+      case delivered {
+        True ->
+          ThreadStore(..store, pending: set.delete(store.pending, thread_id))
+        False ->
+          ThreadStore(..store, pending: set.insert(store.pending, thread_id))
+      }
+    }
   }
 }
 
@@ -155,6 +179,7 @@ pub fn retire(
   ThreadStore(
     ..store,
     retired: dict.insert(store.retired, thread_id, promotion),
+    pending: set.delete(store.pending, thread_id),
     recent: dict.delete(store.recent, thread_id),
     viewers: dict.map_values(store.viewers, fn(_, viewer) {
       state.Viewer(
@@ -738,6 +763,7 @@ pub fn export_handoff(store: ThreadStore) -> Handoff {
     sync_sessions: dict.keys(store.subs.sync_pending),
     dirty_lists: set.to_list(store.subs.list_dirty),
     retired: store.retired,
+    pending: set.to_list(store.pending),
   )
 }
 
@@ -753,7 +779,11 @@ pub fn restore_handoff(
     }
   }
   #(
-    ThreadStore(..store, retired: handoff.retired),
+    ThreadStore(
+      ..store,
+      retired: handoff.retired,
+      pending: set.from_list(handoff.pending),
+    ),
     handoff.sync_sessions,
     handoff.dirty_lists,
   )

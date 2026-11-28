@@ -90,7 +90,12 @@ pub fn message(
             False, True ->
               dispatch_facts.DispatchFacts(
                 ..facts,
-                thread: dispatch_facts.Regular,
+                thread: case
+                  store.promotion_id(guild_state.threads(state), key)
+                {
+                  Some(_) -> dispatch_facts.Promoted
+                  None -> dispatch_facts.Regular
+                },
               )
             _, _ -> facts
           }

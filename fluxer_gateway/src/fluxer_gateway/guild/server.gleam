@@ -45,9 +45,7 @@ import fluxer_gateway/guild/presence/reconcile
 import fluxer_gateway/guild/presence/rows
 import fluxer_gateway/guild/push/dispatch as push_dispatch
 import fluxer_gateway/guild/push/engaged
-import fluxer_gateway/guild/push/state as guild_push_state
 import fluxer_gateway/guild/query
-import fluxer_gateway/guild/read_model
 import fluxer_gateway/guild/remains.{type Remains}
 import fluxer_gateway/guild/requests
 import fluxer_gateway/guild/requests/forum_unreads
@@ -531,12 +529,6 @@ fn handle_message(
       process.send(reply, 0)
       actor.continue(server)
     }
-    Private(inbox.CheckPromotionReplay(_, _, _, reply)), mode
-      if mode != Serving
-    -> {
-      process.send(reply, False)
-      actor.continue(server)
-    }
     Private(inbox.PromoteThread(_, _, reply)), mode if mode != Serving -> {
       process.send(reply, Error(inbox.QueryFailed("guild_promotion_retry")))
       actor.continue(server)
@@ -564,9 +556,17 @@ fn run(server: Server, message: Message) -> Step {
 }
 
 fn settle_perms(server: Server) -> Step {
+  case settle_repair(server) {
+    Continue(server) -> publish_live(server)
+    other -> other
+  }
+}
+
+/// Settle a pending perms repair without publishing the read model.
+fn settle_repair(server: Server) -> Step {
   let #(state, repair) = guild_state.take_repair(server.state)
   case repair {
-    guild_state.Intact -> publish_live(server)
+    guild_state.Intact -> check_perms(server)
     guild_state.Rebuilt(stale) -> {
       let since_ms = clock.monotonic_ms()
       list.each(stale, fn(handle) {
@@ -576,9 +576,16 @@ fn settle_perms(server: Server) -> Step {
           ReleasePerms(handle, since_ms),
         )
       })
-      publish_live(with_state(server, state))
+      check_perms(with_state(server, state))
     }
     guild_state.Unrepairable -> Crash(server, "guild_model_rebuild_failed")
+  }
+}
+
+fn check_perms(server: Server) -> Step {
+  case perms.status(guild_state.perms_handle(server.state)) {
+    Ok(Nil) -> Continue(server)
+    Error(_) -> Crash(server, "guild_perms_broken")
   }
 }
 
@@ -951,7 +958,7 @@ fn freeze(
     handoff_codec.encode(guild_codec.tail(), tail, version, epoch.to_int(epoch))
   {
     Ok(bytes) -> {
-      flush_broadcast(state)
+      let _ = flush_broadcast(state)
       process.send(reply, Ok(bytes))
       guild_metrics.enter(guild_metrics.Frozen)
       Server(
@@ -966,10 +973,14 @@ fn freeze(
   }
 }
 
-fn flush_broadcast(state: GuildState) -> Nil {
+fn flush_broadcast(state: GuildState) -> Result(Nil, Nil) {
   case guild_sessions.broadcaster(guild_state.sessions(state)) {
     Some(found) -> broadcast.flush(found)
-    None -> relay.settle(1000)
+    None ->
+      case relay.settled(1000) {
+        True -> Ok(Nil)
+        False -> Error(Nil)
+      }
   }
 }
 
@@ -1211,18 +1222,6 @@ fn route(server: Server, message: Message) -> Step {
     Public(request) -> Continue(public(server, request))
     Private(control) -> private(server, control)
     Voice(request) -> Continue(voice_request(server, request))
-    Push(guild_push_state.SubmitThreadPush(thread, create)) -> {
-      case thread_store.is_retired(guild_state.threads(server.state), thread) {
-        True ->
-          metrics.counter(
-            "fluxer_gateway_retired_thread_push_dropped_total",
-            [],
-            1,
-          )
-        False -> push_server.handle_message_create(create)
-      }
-      Continue(server)
-    }
     Push(request) -> Continue(push_message(server, request))
     Threads(request) ->
       Continue(with_state(server, guild_threads.handle(server.state, request)))
@@ -1320,7 +1319,7 @@ fn session_moved(server: Server, to: SessionRef, from: SessionRef) -> Server {
 }
 
 fn ack_moves(server: Server) -> Server {
-  flush_broadcast(server.state)
+  let _ = flush_broadcast(server.state)
   let guild = guild_state.guild_id(server.state)
   list.each(list.reverse(server.moves), fn(pair) {
     relay.send([pair.0], session.GuildRebound(guild, pair.1))
@@ -1597,13 +1596,36 @@ fn private(server: Server, control: Control) -> Step {
       forum_unreads.deliver_checked(server.state, ref, forum, entries)
       Continue(server)
     }
-    inbox.CheckPromotionReplay(ref, frames, deadline_ms, reply) -> {
+    // Handoff modes stash, hold, or forward this like any other control
+    // read, so a resume racing a guild move is answered by the live owner.
+    inbox.CheckPromotionReplay(ref, facts, deadline_ms, reply) -> {
       process.send(
         reply,
         clock.monotonic_ms() <= deadline_ms
           && option.is_none(server.awaiting_replay)
-          && promotion.replay_safe(server.state, ref, frames),
+          && promotion.replay_safe(server.state, ref, facts),
       )
+      Continue(server)
+    }
+    inbox.SubmitThreadPush(thread, create) -> {
+      let retired =
+        thread_store.is_retired(guild_state.threads(server.state), thread)
+        || {
+          case id.channel_id(thread) {
+            Ok(channel) ->
+              data.has_channel(guild_state.guild_data(server.state), channel)
+            Error(_) -> False
+          }
+        }
+      case retired {
+        True ->
+          metrics.counter(
+            "fluxer_gateway_retired_thread_push_dropped_total",
+            [],
+            1,
+          )
+        False -> push_server.handle_message_create(create)
+      }
       Continue(server)
     }
     inbox.PromoteThread(payload, deadline_ms, reply) ->
@@ -1742,44 +1764,54 @@ fn promote(
   payload: Dynamic,
   reply: Option(Subject(inbox.QueryReply)),
 ) -> Step {
-  let guild = guild_state.guild_id(server.state)
-  flush_broadcast(server.state)
-  read_model.delete(guild, server.handle.pid)
+  // Every pre-cutover frame must reach sessions before THREAD_PROMOTED, which
+  // is relayed directly; without that barrier, retry instead of reordering.
+  // A replayed promotion has no caller to retry, so it proceeds regardless.
+  case flush_broadcast(server.state), reply {
+    Error(Nil), Some(_) -> {
+      answer_promotion(reply, Error(inbox.QueryFailed("guild_promotion_retry")))
+      Continue(server)
+    }
+    _, _ -> promote_flushed(server, payload, reply)
+  }
+}
+
+fn promote_flushed(
+  server: Server,
+  payload: Dynamic,
+  reply: Option(Subject(inbox.QueryReply)),
+) -> Step {
   let #(state, outcome) = promotion.apply(server.state, payload)
-  let server = with_state(server, state)
-  let step = settle_perms(server)
+  // Readers keep the last published (pre-cutover) view until delivery is
+  // done; only then is the committed view published in a single swap.
+  let step = settle_repair(with_state(server, state))
   let #(step, answer) = case step, outcome {
     Continue(updated), Ok(promotion.Applied(promotion_id, deliver)) -> {
       let updated = with_state(updated, deliver(updated.state))
-      flush_broadcast(updated.state)
-      #(
-        Continue(publish(updated)),
-        Ok(promotion_receipt("applied", promotion_id)),
-      )
+      let _ = flush_broadcast(updated.state)
+      #(publish_live(updated), Ok(promotion_receipt("applied", promotion_id)))
     }
-    Continue(updated), Ok(promotion.AlreadyApplied(promotion_id)) -> {
-      maintenance.publish_view(updated.state, updated.handle)
-      #(step, Ok(promotion_receipt("already_applied", promotion_id)))
-    }
-    Continue(updated), Error(failure) -> {
-      maintenance.publish_view(updated.state, updated.handle)
-      #(
-        step,
-        Error(
-          inbox.QueryFailed(case failure {
-            promotion.Invalid -> "validation_invalid_params"
-            promotion.Conflict -> "guild_promotion_conflict"
-            promotion.Retry -> "guild_promotion_retry"
-          }),
-        ),
-      )
-    }
+    Continue(updated), Ok(promotion.AlreadyApplied(promotion_id)) -> #(
+      publish_live(updated),
+      Ok(promotion_receipt("already_applied", promotion_id)),
+    )
+    Continue(updated), Error(failure) -> #(
+      publish_live(updated),
+      Error(
+        inbox.QueryFailed(case failure {
+          promotion.Invalid -> "validation_invalid_params"
+          promotion.Conflict -> "guild_promotion_conflict"
+          promotion.Retry -> "guild_promotion_retry"
+        }),
+      ),
+    )
     _, _ -> #(step, Error(inbox.QueryFailed("guild_promotion_retry")))
   }
-  case reply {
-    Some(reply) -> process.send(reply, answer)
-    None -> Nil
+  let answer = case step {
+    Continue(_) -> answer
+    _ -> Error(inbox.QueryFailed("guild_promotion_retry"))
   }
+  answer_promotion(reply, answer)
   case step, outcome {
     Continue(updated), Ok(promotion.Applied(..)) ->
       Continue(record_promotion(updated, payload))
@@ -1788,6 +1820,16 @@ fn promote(
     Continue(updated), Error(_) if reply == None ->
       Crash(updated, "guild_replayed_promotion_rejected")
     _, _ -> step
+  }
+}
+
+fn answer_promotion(
+  reply: Option(Subject(inbox.QueryReply)),
+  answer: inbox.QueryReply,
+) -> Nil {
+  case reply {
+    Some(reply) -> process.send(reply, answer)
+    None -> Nil
   }
 }
 
@@ -1978,7 +2020,7 @@ fn catch_up_joined(server: Server) -> Server {
             // A missing session has no reliable pre-cutover audience.
             case guild_sessions.get(guild_state.sessions(acc.state), session) {
               Some(found) -> {
-                flush_broadcast(acc.state)
+                let _ = flush_broadcast(acc.state)
                 relay.send([entry.ref(found)], session.FreshIdentify)
               }
               None -> Nil
@@ -2184,7 +2226,7 @@ fn reload(server: Server, loaded: Loaded) -> Step {
   let state =
     guild_state.set_guild_data(state, next_data)
     |> guild_state.set_push(init.push_info(guild_state.push(state), next_data))
-    |> guild_threads.prune_regular
+    |> guild_threads.reload_promotions
   let snapshot =
     init.reload_snapshot(
       next_data,

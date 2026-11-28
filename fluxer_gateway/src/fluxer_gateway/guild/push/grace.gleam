@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import fluxer_gateway/cluster/router
 import fluxer_gateway/config/durations
 import fluxer_gateway/core/clock
-import fluxer_gateway/core/id
+import fluxer_gateway/core/id.{type GuildId}
+import fluxer_gateway/core/node
 import fluxer_gateway/core/packed_ids
 import fluxer_gateway/core/presence
 import fluxer_gateway/core/session.{type SessionRef}
+import fluxer_gateway/guild/inbox
 import fluxer_gateway/guild/manager/registry
 import fluxer_gateway/guild/push/state.{
   type GuildMessage, type Holds, HeldSessions, Holds,
 }
+import fluxer_gateway/guild/remote
 import fluxer_gateway/presence/client as presence_client
 import fluxer_gateway/push/message.{type MessageCreate, MessageCreate}
 import fluxer_gateway/push/server
 import gleam/dict
+import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Monitor, type Subject}
 import gleam/int
@@ -114,23 +119,58 @@ fn deliver_after_grace(
     )
   case recipients {
     [] -> Nil
-    _ -> submit(message.with_recipients(create, recipients), guild, thread)
+    _ -> submit(message.with_recipients(create, recipients), thread)
   }
 }
 
-pub fn submit(
-  create: MessageCreate,
-  guild: Subject(GuildMessage),
-  thread: Option(Int),
-) -> Nil {
-  case thread {
-    None -> server.handle_message_create(create)
-    Some(thread) ->
-      process.send(
-        current_inbox(create.guild, guild),
-        state.SubmitThreadPush(thread, create),
-      )
+/// Hand a push to the push service. Thread pushes go through the guild's
+/// current owner (found by cluster routing, since the guild may have moved
+/// during the grace window) so a promotion can still retire them; they fall
+/// back to direct delivery only when no owner can take them.
+pub fn submit(create: MessageCreate, thread: Option(Int)) -> Nil {
+  case thread, id.guild_id(create.guild) {
+    None, _ | _, Error(_) -> server.handle_message_create(create)
+    Some(thread), Ok(guild) ->
+      case router.owner(router.GuildKey(guild), node.Guilds) {
+        router.Local -> {
+          let _ = submit_local(guild, thread, create)
+          Nil
+        }
+        router.Remote(owner) -> {
+          let _ =
+            process.spawn_unlinked(fn() {
+              let accepted =
+                remote.call(
+                  owner,
+                  "fluxer_gateway@guild@push@grace",
+                  "submit_local",
+                  [remote.arg(guild), remote.arg(thread), remote.arg(create)],
+                  hold_call_timeout_ms(),
+                  expecting: decode.bool,
+                )
+              case accepted {
+                Ok(True) -> Nil
+                _ -> server.handle_message_create(create)
+              }
+            })
+          Nil
+        }
+        router.OwnerUnavailable(_) -> server.handle_message_create(create)
+      }
   }
+}
+
+pub fn submit_local(
+  guild: GuildId,
+  thread: Int,
+  create: MessageCreate,
+) -> Bool {
+  case registry.lookup(guild) {
+    Ok(handle) ->
+      process.send(handle.control, inbox.SubmitThreadPush(thread, create))
+    Error(Nil) -> server.handle_message_create(create)
+  }
+  True
 }
 
 fn key(item: Held) -> String {

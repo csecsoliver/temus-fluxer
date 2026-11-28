@@ -415,7 +415,7 @@ fn deliver(
       let thread = option.map(capture.thread, fn(scope) { scope.thread })
       case routed.eligible, evaluate {
         [], _ -> Nil
-        _, False -> grace.submit(create, capture.inbox, thread)
+        _, False -> grace.submit(create, thread)
         _, True -> evaluate_and_send(capture, create)
       }
       grace.hold(create, routed.held, capture.inbox, thread)
@@ -527,7 +527,6 @@ fn send_class(
     _ ->
       grace.submit(
         message.MessageCreate(..create, recipients: users, prefilter:),
-        capture.inbox,
         option.map(capture.thread, fn(scope) { scope.thread }),
       )
   }
@@ -540,7 +539,6 @@ pub fn on_permit(
   message: PushGuildMsg,
 ) -> GuildPush {
   case message {
-    state.SubmitThreadPush(..) -> push
     state.ProfileSynced(user) -> {
       let _ =
         masks.update(member_list, [

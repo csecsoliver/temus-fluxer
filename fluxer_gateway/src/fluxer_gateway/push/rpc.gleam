@@ -10,6 +10,7 @@ import fluxer_gateway/util/decode as edge
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/process
 import gleam/json.{type Json}
 import gleam/list
 import gleam/result
@@ -72,6 +73,52 @@ fn sync_user_guild_settings(params: Dynamic) -> Result(Json, RpcError) {
 pub fn sync_local(request: SyncRequest) -> Nil {
   server.invalidate_user_guild_settings_local(request.user, request.guild)
   profiles.invalidate(request.guild, request.user)
+}
+
+/// Settings invalidations for many users of one guild, sent as one call.
+pub type SyncBatch {
+  SyncBatch(guild: Int, users: List(Int))
+}
+
+@external(erlang, "rpc", "multicall")
+fn multicall_batch(
+  nodes: List(Atom),
+  module: Atom,
+  function: Atom,
+  args: List(SyncBatch),
+  timeout: Int,
+) -> #(List(Dynamic), List(Atom))
+
+/// Invalidate cached push settings on every connected node, where remote
+/// push workers evaluate jobs, off the caller's process.
+pub fn sync_cluster(batch: SyncBatch) -> Nil {
+  case batch.users {
+    [] -> Nil
+    _ -> {
+      let _ =
+        process.spawn_unlinked(fn() {
+          let nodes = list.map([node.self(), ..node.connected()], node.to_atom)
+          let #(_, failed) =
+            multicall_batch(
+              nodes,
+              to_atom("fluxer_gateway@push@rpc"),
+              to_atom("sync_local_batch"),
+              [batch],
+              multicall_timeout_ms(),
+            )
+          case failed {
+            [] -> Nil
+            _ ->
+              logging.log(logging.Warning, "push cache mutation fanout failed")
+          }
+        })
+      Nil
+    }
+  }
+}
+
+pub fn sync_local_batch(batch: SyncBatch) -> Nil {
+  list.each(batch.users, fn(user) { sync_local(SyncRequest(user, batch.guild)) })
 }
 
 fn settings_guild_id() -> decode.Decoder(Int) {

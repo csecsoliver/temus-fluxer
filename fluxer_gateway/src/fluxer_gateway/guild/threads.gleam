@@ -46,7 +46,7 @@ pub fn install(state: GuildState, handoff: Option(Handoff)) -> GuildState {
     Some(saved) -> runtime.restore(saved, guild_state.thread_context(state))
     None -> store.new()
   }
-  let threads = prune_channels(state, threads)
+  let threads = register_promotions(state, threads, delivered: True)
   guild_sessions.entries(guild_state.sessions(state))
   |> list.fold(threads, fn(acc, found) {
     viewers.session_joined(
@@ -59,27 +59,60 @@ pub fn install(state: GuildState, handoff: Option(Handoff)) -> GuildState {
   |> settle(state, _)
 }
 
-pub fn prune_regular(state: GuildState) -> GuildState {
+/// Record promotions present in freshly reloaded guild data. Connected
+/// sessions have not seen any that are new here, so they stay pending until
+/// `guild.promote_thread` delivers their transition.
+pub fn reload_promotions(state: GuildState) -> GuildState {
   guild_state.set_threads(
     state,
-    prune_channels(state, guild_state.threads(state)),
+    register_promotions(state, guild_state.threads(state), delivered: False),
   )
 }
 
-fn prune_channels(state: GuildState, threads: ThreadStore) -> ThreadStore {
+/// Record a promotion carried by a single CHANNEL_CREATE, without rescanning
+/// every channel in the guild.
+pub fn created_promotion(state: GuildState, created: JsonTree) -> GuildState {
+  let guild_data = guild_state.guild_data(state)
+  case
+    json_tree.snowflake_field(created, "id")
+    |> result.try(fn(key) { id.channel_id(key) |> result.replace_error(Nil) })
+    |> option.from_result
+    |> option.then(data.find_channel(guild_data, _))
+  {
+    Some(row) ->
+      guild_state.set_threads(
+        state,
+        register_row(guild_state.threads(state), row, False),
+      )
+    None -> state
+  }
+}
+
+fn register_promotions(
+  state: GuildState,
+  threads: ThreadStore,
+  delivered delivered: Bool,
+) -> ThreadStore {
   list.fold(guild_state.guild_data(state).channels, threads, fn(acc, row) {
-    case channel.is_thread_kind(channel.kind(row)) {
-      True -> acc
-      False -> {
-        let key = id.channel_id_to_int(channel.id(row))
-        case canonical_promotion(row), store.is_retired(acc, key) {
-          Some(promotion), _ -> store.register_regular(acc, key, promotion)
-          None, False -> store.register_regular(acc, key, 0)
-          None, True -> acc
-        }
-      }
-    }
+    register_row(acc, row, delivered)
   })
+}
+
+fn register_row(
+  threads: ThreadStore,
+  row: channel.Channel,
+  delivered: Bool,
+) -> ThreadStore {
+  case channel.is_thread_kind(channel.kind(row)), canonical_promotion(row) {
+    False, Some(promotion) ->
+      store.register_promoted(
+        threads,
+        id.channel_id_to_int(channel.id(row)),
+        promotion,
+        delivered:,
+      )
+    _, _ -> threads
+  }
 }
 
 pub fn canonical_promotion(row: channel.Channel) -> Option(Int) {

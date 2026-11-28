@@ -10,7 +10,7 @@ build_dir="${CARGO_TARGET_DIR:-$root/rust/target}"
 
 stale() {
 	[ ! -f "$target" ] && return 0
-	[ -n "$(find "$root/rust" -path "$root/rust/target" -prune -o -newer "$target" -print | head -n 1)" ] && return 0
+	[ -n "$(find "$root/rust" \( -path "$root/rust/target" -o -path "$build_dir" \) -prune -o -newer "$target" -print | head -n 1)" ] && return 0
 	return 1
 }
 

@@ -185,7 +185,9 @@ pub fn an_unknown_peer_in_bouncer_mode_is_taken_as_the_floor_test() {
   )
   let unknown = node.from_atom(atom.create("wire-r@h"))
   let found = wire.epoch_of(unknown)
-  let spoken = wire.speaks(unknown, wire.guild_lost_epoch)
+  // The floor is one epoch below this build, so a peer assumed to be at the
+  // floor must not be credited with this build's own epoch.
+  let spoken = wire.speaks(unknown, build_info.wire_epoch)
   settings.store(original)
   assert found == wire.floor()
   assert !spoken

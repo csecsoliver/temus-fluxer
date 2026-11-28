@@ -222,7 +222,12 @@ fn promoted_visible_channels(guilds: List(RawJson)) -> set.Set(Int) {
     |> result.try(raw_json.items)
     |> result.unwrap([])
     |> list.filter_map(fn(channel) {
-      use _ <- result.try(raw_json.field(channel, "thread_promotion"))
+      // `"thread_promotion": null` marks an ordinary channel, so require the
+      // object form with a valid promotion id.
+      use info <- result.try(raw_json.field(channel, "thread_promotion"))
+      use _ <- result.try(
+        raw_json.field(info, "promotion_id") |> result.try(raw_json.snowflake),
+      )
       raw_json.field(channel, "id") |> result.try(raw_json.snowflake)
     })
   })

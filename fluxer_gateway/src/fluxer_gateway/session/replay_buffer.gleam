@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import fluxer_gateway/core/json_tree.{type JsonTree}
 import fluxer_gateway/core/raw_json.{type RawJson}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -21,6 +22,103 @@ pub type Kind {
   RegularFrame
   UnknownFrame
   PromotionFrame
+  /// A regular-channel frame for a channel the guild knows was promoted.
+  PromotedFrame
+}
+
+/// Payload-free replay metadata. Resume preflight ships these to the guild
+/// owner instead of raw frames, so a check costs a few words per frame.
+pub type Fact {
+  Fact(
+    event: String,
+    channel: Int,
+    kind: Kind,
+    promotion: Option(Int),
+    action: Option(String),
+    references: Result(List(Reference), Nil),
+  )
+}
+
+/// A channel the replayed frame exposes data from. `history` is set when the
+/// frame names a message there (a starter or cross-channel reference).
+pub type Reference {
+  Reference(channel: Int, history: Bool)
+}
+
+pub fn fact(entry: Entry, scope: Scope) -> Fact {
+  let wire = json_tree.from_raw(entry.payload)
+  let #(promotion, action, references) = case scope.kind {
+    PromotionFrame -> #(
+      json_tree.snowflake_field(wire, "promotion_id") |> option.from_result,
+      json_tree.field(wire, "action")
+        |> result.try(json_tree.string)
+        |> option.from_result,
+      promotion_references(wire),
+    )
+    _ ->
+      case string.starts_with(entry.event, "MESSAGE_") {
+        True -> #(None, None, message_references(wire, scope))
+        False -> #(None, None, starter_references(wire))
+      }
+  }
+  Fact(
+    event: entry.event,
+    channel: scope.channel,
+    kind: scope.kind,
+    promotion:,
+    action:,
+    references:,
+  )
+}
+
+fn promotion_references(wire: JsonTree) -> Result(List(Reference), Nil) {
+  case json_tree.field(wire, "source") {
+    Error(Nil) -> Ok([])
+    Ok(source) -> {
+      use parent <- result.map(json_tree.snowflake_field(source, "parent_id"))
+      [
+        Reference(
+          parent,
+          json_tree.snowflake_field(source, "parent_message_id") |> result.is_ok,
+        ),
+      ]
+    }
+  }
+}
+
+fn message_references(
+  wire: JsonTree,
+  scope: Scope,
+) -> Result(List(Reference), Nil) {
+  let starter =
+    json_tree.field(wire, "type") |> result.try(json_tree.int) == Ok(21)
+  case json_tree.field(wire, "message_reference") {
+    Error(Nil) if starter -> Error(Nil)
+    Error(Nil) -> Ok([])
+    Ok(reference) -> {
+      let guild = json_tree.snowflake_field(reference, "guild_id")
+      case json_tree.snowflake_field(reference, "channel_id"), guild {
+        _, Ok(other) if other != scope.guild -> Ok([])
+        Ok(channel), _ if starter || channel != scope.channel ->
+          Ok([Reference(channel, True)])
+        Ok(_), _ -> Ok([])
+        Error(Nil), _ if starter -> Error(Nil)
+        Error(Nil), _ -> Ok([])
+      }
+    }
+  }
+}
+
+fn starter_references(wire: JsonTree) -> Result(List(Reference), Nil) {
+  case
+    json_tree.field(wire, "parent_message_id") |> result.try(json_tree.expand)
+  {
+    Error(Nil) | Ok(json_tree.Null) -> Ok([])
+    Ok(_) -> {
+      use parent <- result.map(json_tree.snowflake_field(wire, "parent_id"))
+      [Reference(parent, True)]
+    }
+  }
 }
 
 pub fn scope(entry: Entry) -> Option(Scope) {

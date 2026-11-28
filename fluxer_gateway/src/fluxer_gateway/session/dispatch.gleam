@@ -7,6 +7,7 @@ import fluxer_gateway/core/dispatch_facts.{
 import fluxer_gateway/core/guild.{UpdateDmPartners} as core_guild
 import fluxer_gateway/core/id.{type GuildId, type UserId}
 import fluxer_gateway/core/raw_json.{type RawJson}
+import fluxer_gateway/core/thread_promotion
 import fluxer_gateway/core/user
 import fluxer_gateway/presence/status as presence_status
 import fluxer_gateway/session/links
@@ -46,10 +47,7 @@ pub fn incoming(
   payload: RawJson,
   facts: DispatchFacts,
 ) -> State {
-  use <- bool.guard(
-    event == "THREAD_PROMOTED" || event == "THREAD_PROMOTE",
-    state,
-  )
+  use <- bool.guard(thread_promotion.reserved(event), state)
   let state = track_user(state, facts)
   case thread_backstop(state, event, payload, facts) {
     Error(Nil) -> state
@@ -88,20 +86,10 @@ pub fn promoted(
       let floor =
         replay_buffer.to_list(state.replay)
         |> list.fold(state.replay_floor, fn(floor, entry) {
-          let matches = case replay_buffer.scope(entry) {
-            Some(scope) -> scope.guild == guild && scope.channel == channel
-            None -> False
-          }
-          case
-            matches
-            || {
-              entry.event == "FORUM_UNREADS"
-              && dispatch_facts.scan(entry.event, entry.payload).guild_id
-              == Some(guild)
-            }
-          {
-            True -> int.max(floor, entry.seq)
-            False -> floor
+          case replay_buffer.scope(entry) {
+            Some(scope) if scope.guild == guild && scope.channel == channel ->
+              int.max(floor, entry.seq)
+            _ -> floor
           }
         })
       State(
@@ -116,7 +104,7 @@ pub fn promoted(
       event,
       payload,
       Some(guild),
-      replay_buffer.RegularFrame,
+      replay_buffer.PromotedFrame,
     )
   st.deliver_scoped(state, event, payload, scope)
 }
@@ -130,7 +118,8 @@ fn thread_backstop(
   let capable = state.bot || state.flags.channel_threads
   case !capable && is_thread_event(event), facts.thread, capable {
     True, _, _ -> Error(Nil)
-    False, dispatch_facts.Regular, _ -> Ok(payload)
+    False, dispatch_facts.Regular, _ | False, dispatch_facts.Promoted, _ ->
+      Ok(payload)
     False, Unmarked, _ -> Ok(payload)
     False, Scoped, True -> Ok(without(payload, dispatch_facts.scoped_marker))
     False, Scoped, False -> Error(Nil)
@@ -273,7 +262,12 @@ fn route(
   case event, state.flags.debounce_message_reactions, facts.detail {
     "MESSAGE_REACTION_ADD", True, Reaction(reaction) -> {
       let Buffered(held, arm) =
-        reactions.hold(state.reactions, reaction, payload)
+        reactions.hold_scoped(
+          state.reactions,
+          reaction,
+          payload,
+          frame_scope(source, event, payload, facts),
+        )
       case arm {
         True -> st.schedule(state, reactions.interval_ms(), FlushReactions)
         False -> Nil
@@ -316,23 +310,37 @@ fn after_reactions(
         False -> deliver_presence(state, payload, facts)
       }
     }
-    _ -> {
-      let scope = case source {
-        FromGuild(guild) ->
-          replay_buffer.infer_scope(
-            event,
-            payload,
-            Some(id.guild_id_to_int(guild)),
-            case facts.thread {
-              Scoped -> replay_buffer.ThreadFrame
-              dispatch_facts.Regular -> replay_buffer.RegularFrame
-              _ -> replay_buffer.UnknownFrame
-            },
-          )
-        _ -> None
-      }
-      deliver_scoped(state, event, payload, facts, scope)
-    }
+    _ ->
+      deliver_scoped(
+        state,
+        event,
+        payload,
+        facts,
+        frame_scope(source, event, payload, facts),
+      )
+  }
+}
+
+fn frame_scope(
+  source: Source,
+  event: String,
+  payload: RawJson,
+  facts: DispatchFacts,
+) -> option.Option(replay_buffer.Scope) {
+  case source {
+    FromGuild(guild) ->
+      replay_buffer.infer_scope(
+        event,
+        payload,
+        Some(id.guild_id_to_int(guild)),
+        case facts.thread {
+          Scoped -> replay_buffer.ThreadFrame
+          dispatch_facts.Regular -> replay_buffer.RegularFrame
+          dispatch_facts.Promoted -> replay_buffer.PromotedFrame
+          _ -> replay_buffer.UnknownFrame
+        },
+      )
+    _ -> None
   }
 }
 
@@ -500,8 +508,9 @@ pub fn enable_presences(state: State) -> State {
 }
 
 pub fn flush_reactions(state: State) -> State {
-  let #(empty, frames) = reactions.flush(state.reactions)
+  let #(empty, frames) = reactions.flush_scoped(state.reactions)
   list.fold(frames, State(..state, reactions: empty), fn(acc, frame) {
-    deliver(acc, frame.0, frame.1, dispatch_facts.plain())
+    let #(event, payload, scope) = frame
+    deliver_scoped(acc, event, payload, dispatch_facts.plain(), scope)
   })
 }

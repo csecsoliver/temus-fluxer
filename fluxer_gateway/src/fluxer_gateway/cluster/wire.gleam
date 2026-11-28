@@ -22,8 +22,20 @@ pub type Bridge {
   Bridge(from: Int, types: List(#(String, String)))
 }
 
+/// Epoch 8 (thread promotion) is deliberately a breaking epoch with no
+/// bridges. The cutover changes the shape of terms that live inside
+/// long-running processes and cross nodes mid-handoff (`IdentifyFlags`,
+/// `ThreadMarker`, `Visitor`, the thread-store `Handoff`, replay `Entry` and
+/// `Fact`, `SessionInbox`, guild `inbox.Control`), and a bridge would have to
+/// translate every one of them in both directions, including replay buffers
+/// and handoff tails already in flight. A mixed cluster that half-applies a
+/// promotion would leave sessions with an unconverted thread view, so the
+/// rollout drains epoch 6 first instead (see `wire_epoch_test`, which
+/// requires `bridges == []` after a `breaking` row).
 pub const bridges: List(Bridge) = []
 
+// Every peer this build accepts speaks epoch 8, so these gates are always
+// satisfied; they stay as named floors for the code paths that check them.
 pub const move_forms_epoch = 5
 
 pub const guild_lost_epoch = 6
