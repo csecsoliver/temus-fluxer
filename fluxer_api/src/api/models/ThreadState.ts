@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {ChannelID, GuildID, UserID} from '@app/api/BrandedTypes';
+import type {ChannelID, GuildID, MessageID, UserID} from '@app/api/BrandedTypes';
 import type {ThreadStateRow} from '@app/api/database/types/ThreadTypes';
 import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
 import {ChannelFlags} from '@fluxer/constants/src/ThreadConstants';
@@ -21,6 +21,7 @@ export class ThreadState {
 	readonly memberCount: number;
 	readonly memberIdsPreview: Array<UserID>;
 	readonly hasStarter: boolean;
+	readonly sourceMessageId: MessageID | null;
 	readonly stateVersion: number;
 
 	constructor(row: ThreadStateRow) {
@@ -39,6 +40,7 @@ export class ThreadState {
 		this.memberCount = row.member_count ?? 0;
 		this.memberIdsPreview = row.member_ids_preview ?? [];
 		this.hasStarter = row.has_starter ?? false;
+		this.sourceMessageId = row.source_message_id ?? null;
 		this.stateVersion = row.state_version;
 	}
 
@@ -67,6 +69,7 @@ export class ThreadState {
 			member_count: this.memberCount,
 			member_ids_preview: this.memberIdsPreview.length > 0 ? this.memberIdsPreview : null,
 			has_starter: this.hasStarter,
+			source_message_id: this.sourceMessageId,
 			state_version: this.stateVersion,
 		};
 	}

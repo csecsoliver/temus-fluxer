@@ -12,6 +12,15 @@ import {
 } from '@fluxer/constants/src/ThreadConstants';
 
 export class Channel {
+	readonly promotionId: NonNullable<ChannelRow['promotion_id']> | null;
+	readonly promotionSourceParentId: NonNullable<ChannelRow['promotion_source_parent_id']> | null;
+	readonly promotionSourceMessageId: NonNullable<ChannelRow['promotion_source_message_id']> | null;
+	readonly promotionSourceThreadType: NonNullable<ChannelRow['promotion_source_thread_type']> | null;
+	readonly promotionStarterMessageId: NonNullable<ChannelRow['promotion_starter_message_id']> | null;
+	readonly promotionAt: NonNullable<ChannelRow['promotion_at']> | null;
+	readonly promotionAclIndependent: NonNullable<ChannelRow['promotion_acl_independent']> | null;
+	readonly promotionSourceThreadName: NonNullable<ChannelRow['promotion_source_thread_name']> | null;
+	readonly promotionActorId: NonNullable<ChannelRow['promotion_actor_id']> | null;
 	readonly id: ChannelID;
 	readonly guildId: GuildID | null;
 	readonly type: ChannelType;
@@ -42,6 +51,15 @@ export class Channel {
 	readonly version: number;
 
 	constructor(row: ChannelRow) {
+		this.promotionId = row.promotion_id ?? null;
+		this.promotionSourceParentId = row.promotion_source_parent_id ?? null;
+		this.promotionSourceMessageId = row.promotion_source_message_id ?? null;
+		this.promotionSourceThreadType = row.promotion_source_thread_type ?? null;
+		this.promotionStarterMessageId = row.promotion_starter_message_id ?? null;
+		this.promotionAt = row.promotion_at ?? null;
+		this.promotionAclIndependent = row.promotion_acl_independent ?? null;
+		this.promotionSourceThreadName = row.promotion_source_thread_name ?? null;
+		this.promotionActorId = row.promotion_actor_id ?? null;
 		this.id = row.channel_id;
 		this.guildId = row.guild_id ?? null;
 		this.type = row.type as ChannelType;
@@ -102,6 +120,15 @@ export class Channel {
 					)
 				: null;
 		return {
+			promotion_id: this.promotionId,
+			promotion_source_parent_id: this.promotionSourceParentId,
+			promotion_source_message_id: this.promotionSourceMessageId,
+			promotion_source_thread_type: this.promotionSourceThreadType,
+			promotion_starter_message_id: this.promotionStarterMessageId,
+			promotion_at: this.promotionAt,
+			promotion_acl_independent: this.promotionAclIndependent,
+			promotion_source_thread_name: this.promotionSourceThreadName,
+			promotion_actor_id: this.promotionActorId,
 			channel_id: this.id,
 			guild_id: this.guildId,
 			type: this.type,

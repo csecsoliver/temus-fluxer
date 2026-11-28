@@ -3241,6 +3241,42 @@
 				{
 					"name": "rtc_p2p",
 					"type": "boolean"
+				},
+				{
+					"name": "promotion_id",
+					"type": "bigint"
+				},
+				{
+					"name": "promotion_source_parent_id",
+					"type": "bigint"
+				},
+				{
+					"name": "promotion_source_message_id",
+					"type": "bigint"
+				},
+				{
+					"name": "promotion_source_thread_type",
+					"type": "int"
+				},
+				{
+					"name": "promotion_starter_message_id",
+					"type": "bigint"
+				},
+				{
+					"name": "promotion_at",
+					"type": "timestamp"
+				},
+				{
+					"name": "promotion_acl_independent",
+					"type": "boolean"
+				},
+				{
+					"name": "promotion_source_thread_name",
+					"type": "text"
+				},
+				{
+					"name": "promotion_actor_id",
+					"type": "bigint"
 				}
 			],
 			"primary_key": "((channel_id, soft_deleted))",
@@ -5805,6 +5841,10 @@
 				{
 					"name": "version",
 					"type": "int"
+				},
+				{
+					"name": "promotion_origin_copy",
+					"type": "boolean"
 				}
 			],
 			"primary_key": "((channel_id, bucket), message_id)",
@@ -8268,6 +8308,10 @@
 				{
 					"name": "state_version",
 					"type": "int"
+				},
+				{
+					"name": "source_message_id",
+					"type": "bigint"
 				}
 			],
 			"primary_key": "((thread_id))",
@@ -10433,6 +10477,145 @@
 			],
 			"primary_key": "((month), document_id)",
 			"options": ""
+		},
+		{
+			"name": "thread_message_links",
+			"columns": [
+				{
+					"name": "parent_channel_id",
+					"type": "bigint"
+				},
+				{
+					"name": "parent_message_id",
+					"type": "bigint"
+				},
+				{
+					"name": "thread_id",
+					"type": "bigint"
+				}
+			],
+			"primary_key": "((parent_channel_id), parent_message_id)",
+			"options": ""
+		},
+		{
+			"name": "thread_promotions",
+			"columns": [
+				{
+					"name": "thread_id",
+					"type": "bigint"
+				},
+				{
+					"name": "promotion_id",
+					"type": "bigint"
+				},
+				{
+					"name": "idempotency_key",
+					"type": "text"
+				},
+				{
+					"name": "actor_id",
+					"type": "bigint"
+				},
+				{
+					"name": "name",
+					"type": "text"
+				},
+				{
+					"name": "category_id",
+					"type": "bigint"
+				},
+				{
+					"name": "reason",
+					"type": "text"
+				},
+				{
+					"name": "member_ids",
+					"type": "set<bigint>"
+				},
+				{
+					"name": "source_parent_updated",
+					"type": "boolean"
+				},
+				{
+					"name": "phase",
+					"type": "text"
+				},
+				{
+					"name": "settings_member_ids",
+					"type": "set<bigint>"
+				},
+				{
+					"name": "source_parent_name",
+					"type": "text"
+				},
+				{
+					"name": "source_parent_last_message_id",
+					"type": "bigint"
+				},
+				{
+					"name": "starter_row",
+					"type": "blob"
+				}
+			],
+			"primary_key": "((thread_id))",
+			"options": ""
+		},
+		{
+			"name": "thread_transition_locks",
+			"columns": [
+				{
+					"name": "thread_id",
+					"type": "bigint"
+				},
+				{
+					"name": "token",
+					"type": "text"
+				}
+			],
+			"primary_key": "((thread_id))",
+			"options": ""
+		},
+		{
+			"name": "origin_messages_by_author",
+			"columns": [
+				{
+					"name": "author_id",
+					"type": "bigint"
+				},
+				{
+					"name": "message_id",
+					"type": "bigint"
+				},
+				{
+					"name": "channel_id",
+					"type": "bigint"
+				}
+			],
+			"primary_key": "((author_id), message_id, channel_id)",
+			"options": "WITH CLUSTERING ORDER BY (message_id DESC, channel_id DESC)"
+		},
+		{
+			"name": "saved_origin_messages",
+			"columns": [
+				{
+					"name": "user_id",
+					"type": "bigint"
+				},
+				{
+					"name": "message_id",
+					"type": "bigint"
+				},
+				{
+					"name": "channel_id",
+					"type": "bigint"
+				},
+				{
+					"name": "saved_at",
+					"type": "timestamp"
+				}
+			],
+			"primary_key": "((user_id), message_id, channel_id)",
+			"options": "WITH CLUSTERING ORDER BY (message_id DESC, channel_id DESC)"
 		}
 	],
 	"indexes": []

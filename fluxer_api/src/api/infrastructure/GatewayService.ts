@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {ThreadPromotionIngress} from '@app/api/channel/services/thread/ThreadDispatch';
+
 import type {ChannelID, GuildID, MessageID, RoleID, UserID} from '@app/api/BrandedTypes';
 import {createChannelID, createUserID} from '@app/api/BrandedTypes';
 import {SYSTEM_USER_ID} from '@app/api/constants/Core';
@@ -24,6 +26,7 @@ import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
 import {CallAlreadyExistsError} from '@fluxer/errors/src/domains/channel/CallAlreadyExistsError';
 import {InvalidChannelTypeForCallError} from '@fluxer/errors/src/domains/channel/InvalidChannelTypeForCallError';
 import {NoActiveCallError} from '@fluxer/errors/src/domains/channel/NoActiveCallError';
+import {ThreadPromotionConflictError} from '@fluxer/errors/src/domains/channel/ThreadPromotionConflictError';
 import {UnknownChannelError} from '@fluxer/errors/src/domains/channel/UnknownChannelError';
 import {BadGatewayError} from '@fluxer/errors/src/domains/core/BadGatewayError';
 import {BadRequestError} from '@fluxer/errors/src/domains/core/BadRequestError';
@@ -57,6 +60,9 @@ const GATEWAY_ERROR_TO_DOMAIN_ERROR: Record<string, () => Error> = {
 	[GatewayRpcMethodErrorCodes.GUILD_OVERLOADED]: () => new ServiceUnavailableError({headers: {'Retry-After': '1'}}),
 	[GatewayRpcMethodErrorCodes.OVERLOADED]: () => new ServiceUnavailableError(),
 	[GatewayRpcMethodErrorCodes.NO_RESPONDERS]: () => new ServiceUnavailableError(),
+	guild_promotion_retry: () => new ServiceUnavailableError({headers: {'Retry-After': '1'}}),
+	guild_promotion_conflict: () => new ThreadPromotionConflictError(),
+	validation_invalid_params: () => new BadRequestError({code: APIErrorCodes.INVALID_FORM_BODY}),
 };
 
 interface DispatchGuildParams {
@@ -206,6 +212,16 @@ interface GuildMemberResult {
 }
 
 export class GatewayService {
+	async promoteThread(payload: ThreadPromotionIngress): Promise<void> {
+		const reply = await this.call<{applied?: boolean; already_applied?: boolean; promotion_id: string}>(
+			'guild.promote_thread',
+			{...payload},
+		);
+		if (reply.promotion_id !== payload.promotion_id || (!reply.applied && !reply.already_applied)) {
+			throw new Error('Gateway did not acknowledge thread promotion');
+		}
+	}
+
 	private rpcClient: GatewayRpcClient;
 	private readonly guildDataLane = this.createLane<GuildResponse>('guild.get_data', (entry) =>
 		this.processGuildDataEntry(entry),

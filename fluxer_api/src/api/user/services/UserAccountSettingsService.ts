@@ -336,75 +336,90 @@ export class UserAccountSettingsService {
 			await this.deleteGuildSettingsOutsideCurrentGuilds(userId, guildId);
 		}
 		const resolvedGuildId = guildId ?? createGuildID(0n);
-		const baseRow: UserGuildSettingsRow = currentSettings
-			? {
-					...currentSettings.toRow(),
-					user_id: userId,
-					guild_id: resolvedGuildId,
-				}
-			: {
-					user_id: userId,
-					guild_id: resolvedGuildId,
-					message_notifications: UserNotificationSettings.INHERIT,
-					muted: false,
-					mute_config: null,
-					mobile_push: true,
-					suppress_everyone: false,
-					suppress_roles: false,
-					hide_muted_channels: false,
-					channel_overrides: null,
-					unread_badges: null,
-					version: 1,
-				};
-		const updatedRowData: UserGuildSettingsRow = {...baseRow};
-		if (data.message_notifications !== undefined) updatedRowData.message_notifications = data.message_notifications;
-		if (data.muted !== undefined) updatedRowData.muted = data.muted;
-		if (data.mute_config !== undefined) {
-			updatedRowData.mute_config = data.mute_config
-				? {
-						end_time: data.mute_config.end_time ?? null,
-						selected_time_window: data.mute_config.selected_time_window,
-					}
-				: null;
-		}
-		if (data.mobile_push !== undefined) updatedRowData.mobile_push = data.mobile_push;
-		if (data.suppress_everyone !== undefined) updatedRowData.suppress_everyone = data.suppress_everyone;
-		if (data.suppress_roles !== undefined) updatedRowData.suppress_roles = data.suppress_roles;
-		if (data.hide_muted_channels !== undefined) updatedRowData.hide_muted_channels = data.hide_muted_channels;
-		if (data.unread_badges !== undefined) updatedRowData.unread_badges = data.unread_badges ?? null;
-		if (data.channel_overrides !== undefined) {
-			const flagsWritable = guildId !== null && params.viewer !== undefined && viewerActive(params.viewer, guildId);
-			const previousOverrides = currentSettings?.channelOverrides ?? new Map<ChannelID, GuildChannelOverride>();
-			const channelOverrides = new Map<ChannelID, ChannelOverride>();
-			for (const [channelIdStr, override] of Object.entries(data.channel_overrides ?? {})) {
-				const channelId = createChannelID(BigInt(channelIdStr));
-				const flags =
-					flagsWritable && override.flags !== undefined
-						? override.flags & CHANNEL_OVERRIDE_FLAG_MASK
-						: previousOverrides.get(channelId)?.flags;
-				channelOverrides.set(channelId, {
-					collapsed: override.collapsed,
-					message_notifications: override.message_notifications,
-					muted: override.muted,
-					mute_config: override.mute_config
+		const updatedSettings = await this.deps.userAccountRepository.mutateGuildSettings(
+			userId,
+			resolvedGuildId,
+			async (latestSettings) => {
+				const baseRow: UserGuildSettingsRow = latestSettings
+					? {
+							...latestSettings.toRow(),
+							user_id: userId,
+							guild_id: resolvedGuildId,
+						}
+					: {
+							user_id: userId,
+							guild_id: resolvedGuildId,
+							message_notifications: UserNotificationSettings.INHERIT,
+							muted: false,
+							mute_config: null,
+							mobile_push: true,
+							suppress_everyone: false,
+							suppress_roles: false,
+							hide_muted_channels: false,
+							channel_overrides: null,
+							unread_badges: null,
+							version: 1,
+						};
+				const updatedRowData: UserGuildSettingsRow = {...baseRow};
+				if (data.message_notifications !== undefined) updatedRowData.message_notifications = data.message_notifications;
+				if (data.muted !== undefined) updatedRowData.muted = data.muted;
+				if (data.mute_config !== undefined) {
+					updatedRowData.mute_config = data.mute_config
 						? {
-								end_time: override.mute_config.end_time ?? null,
-								selected_time_window: override.mute_config.selected_time_window,
+								end_time: data.mute_config.end_time ?? null,
+								selected_time_window: data.mute_config.selected_time_window,
 							}
-						: null,
-					unread_badges: override.unread_badges ?? null,
-					...(flags ? {flags} : {}),
-				});
-			}
-			if (!flagsWritable && currentSettings) {
-				const hidden = (await controlUserGuildSettingsView(currentSettings))?.hiddenChannelIds;
-				for (const [channelId, override] of previousOverrides) {
-					if (hidden?.has(channelId.toString())) channelOverrides.set(channelId, override.toChannelOverride());
+						: null;
 				}
-			}
-			updatedRowData.channel_overrides = channelOverrides.size > 0 ? channelOverrides : null;
-		}
-		const updatedSettings = await this.deps.userAccountRepository.upsertGuildSettings(updatedRowData);
+				if (data.mobile_push !== undefined) updatedRowData.mobile_push = data.mobile_push;
+				if (data.suppress_everyone !== undefined) updatedRowData.suppress_everyone = data.suppress_everyone;
+				if (data.suppress_roles !== undefined) updatedRowData.suppress_roles = data.suppress_roles;
+				if (data.hide_muted_channels !== undefined) updatedRowData.hide_muted_channels = data.hide_muted_channels;
+				if (data.unread_badges !== undefined) updatedRowData.unread_badges = data.unread_badges ?? null;
+				if (data.channel_overrides !== undefined) {
+					const flagsWritable = guildId !== null && params.viewer !== undefined && viewerActive(params.viewer, guildId);
+					const previousOverrides = latestSettings?.channelOverrides ?? new Map<ChannelID, GuildChannelOverride>();
+					const channelOverrides = new Map<ChannelID, ChannelOverride>();
+					for (const [channelIdStr, override] of Object.entries(data.channel_overrides ?? {})) {
+						const channelId = createChannelID(BigInt(channelIdStr));
+						const flags =
+							flagsWritable && override.flags !== undefined
+								? override.flags & CHANNEL_OVERRIDE_FLAG_MASK
+								: previousOverrides.get(channelId)?.flags;
+						channelOverrides.set(channelId, {
+							collapsed: override.collapsed,
+							message_notifications: override.message_notifications,
+							muted: override.muted,
+							mute_config: override.mute_config
+								? {
+										end_time: override.mute_config.end_time ?? null,
+										selected_time_window: override.mute_config.selected_time_window,
+									}
+								: null,
+							unread_badges: override.unread_badges ?? null,
+							...(flags ? {flags} : {}),
+						});
+					}
+					if (!flagsWritable && latestSettings) {
+						const hidden = (await controlUserGuildSettingsView(latestSettings))?.hiddenChannelIds;
+						for (const [channelId, override] of previousOverrides) {
+							if (hidden?.has(channelId.toString())) channelOverrides.set(channelId, override.toChannelOverride());
+						}
+					}
+					updatedRowData.channel_overrides = channelOverrides.size > 0 ? channelOverrides : null;
+				}
+				if (data.channel_overrides !== undefined && latestSettings) {
+					const merged = updatedRowData.channel_overrides ?? new Map<ChannelID, ChannelOverride>();
+					for (const [channelId, override] of latestSettings.channelOverrides) {
+						if (!currentSettings?.channelOverrides.has(channelId) && !merged.has(channelId)) {
+							merged.set(channelId, override.toChannelOverride());
+						}
+					}
+					updatedRowData.channel_overrides = merged.size ? merged : null;
+				}
+				return updatedRowData;
+			},
+		);
 		await this.deps.updatePropagator.dispatchUserGuildSettingsUpdate({userId, settings: updatedSettings});
 		return updatedSettings;
 	}

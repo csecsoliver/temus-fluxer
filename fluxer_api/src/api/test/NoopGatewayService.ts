@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {ThreadPromotionIngress} from '@app/api/channel/services/thread/ThreadDispatch';
+
 import {
 	type ChannelID,
 	type GuildID,
@@ -82,6 +84,8 @@ function createDummyGuildResponse(params: {guildId: GuildID; userId: UserID}): G
 }
 
 export class NoopGatewayService implements IGatewayService {
+	async promoteThread(_payload: ThreadPromotionIngress): Promise<void> {}
+
 	constructor() {
 		guildOwners.clear();
 		guildMembers.clear();

@@ -10,7 +10,7 @@ import {OpenAPI} from '@app/api/middleware/ResponseTypeMiddleware';
 import {RateLimitConfigs} from '@app/api/RateLimitConfig';
 import type {HonoApp} from '@app/api/types/HonoEnv';
 import {Validator} from '@app/api/Validator';
-import {HarvestIdParam, MessageIdParam} from '@fluxer/schema/src/domains/common/CommonParamSchemas';
+import {ChannelIdParam, HarvestIdParam, MessageIdParam} from '@fluxer/schema/src/domains/common/CommonParamSchemas';
 import {MessageListResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import {
 	HarvestArchiveResponse,
@@ -115,7 +115,7 @@ export function UserContentController(app: HonoApp) {
 		RateLimitMiddleware(RateLimitConfigs.USER_SAVED_MESSAGES_READ),
 		LoginRequired,
 		DefaultUserOnly,
-		Validator('query', UserSavedMessagesQueryRequest),
+		Validator('query', UserSavedMessagesQueryRequest.extend({before_channel_id: ChannelIdParam.shape.channel_id.optional()})),
 		OpenAPI({
 			operationId: 'list_saved_messages',
 			summary: 'List saved messages',
@@ -127,8 +127,9 @@ export function UserContentController(app: HonoApp) {
 				'Retrieves all messages saved by the current user. Messages are saved privately for easy reference. Returns paginated list of saved messages with metadata.',
 		}),
 		async (ctx) => {
-			const {limit, before} = ctx.req.valid('query');
+			const {limit, before, before_channel_id} = ctx.req.valid('query');
 			const response = await ctx.get('userContentRequestService').listSavedMessages({
+				beforeChannelId: before && before_channel_id ? createChannelID(before_channel_id) : undefined,
 				viewer: viewerFromCtx(ctx),
 				userId: ctx.get('user').id,
 				limit,
@@ -170,6 +171,7 @@ export function UserContentController(app: HonoApp) {
 		LoginRequired,
 		DefaultUserOnly,
 		Validator('param', MessageIdParam),
+		Validator('query', ChannelIdParam.partial()),
 		OpenAPI({
 			operationId: 'unsave_message',
 			summary: 'Unsave message',
@@ -181,7 +183,9 @@ export function UserContentController(app: HonoApp) {
 				"Removes a message from the current user's saved messages. Does not delete the original message, only removes it from the user's saved collection.",
 		}),
 		async (ctx) => {
+			const {channel_id} = ctx.req.valid('query');
 			await ctx.get('userContentRequestService').unsaveMessage({
+				channelId: channel_id === undefined ? undefined : createChannelID(channel_id),
 				userId: ctx.get('user').id,
 				messageId: createMessageID(ctx.req.valid('param').message_id),
 			});

@@ -8,6 +8,7 @@ import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {Message} from '@app/api/models/Message';
 import {buildMessageSearchFilters} from '@app/api/search/BuildMessageSearchFilters';
 import type {IMessageSearchService} from '@app/api/search/IMessageSearchService';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
 import type {MessageSearchResponseMapper} from '@app/api/search/MessageSearchResponseMapper';
 import {mapWithConcurrency} from '@app/api/utils/ConcurrencyUtils';
@@ -47,7 +48,7 @@ interface ValidatedHit {
 
 interface ValidatedHits {
 	validHits: Array<ValidatedHit>;
-	staleMessageIds: Array<MessageID>;
+	staleMessageIds: Array<MessageID | string>;
 	lookupErrorCount: number;
 }
 
@@ -163,7 +164,7 @@ async function reconcileOffsetSearchResult({
 }: Omit<SearchExistingMessagesParams, 'cursor'>): Promise<MessageSearchLookupResult> {
 	const requestedOffset = (page - 1) * hitsPerPage;
 	const pageHits: Array<ValidatedHit> = [];
-	const staleMessageIds: Array<MessageID> = [];
+	const staleMessageIds: Array<MessageID | string> = [];
 	let lookupErrorCount = 0;
 	let examinedCount = 0;
 	let validTotal = 0;
@@ -217,7 +218,8 @@ async function validateSearchHits(
 		let messageId: MessageID;
 		try {
 			channelId = createChannelID(BigInt(hit.channelId));
-			messageId = createMessageID(BigInt(hit.id));
+			const copyPrefix = `${hit.channelId}_`;
+			messageId = createMessageID(BigInt(hit.id.startsWith(copyPrefix) ? hit.id.slice(copyPrefix.length) : hit.id));
 		} catch (_invalidId) {
 			return {entry: null, staleMessageId: null, lookupError: false};
 		}
@@ -231,13 +233,13 @@ async function validateSearchHits(
 			);
 			return {entry: {hit, message: null}, staleMessageId: null, lookupError: true};
 		}
-		if (message && message.channelId.toString() === hit.channelId) {
+		if (message && message.channelId.toString() === hit.channelId && messageSearchKey(message).toString() === hit.id) {
 			return {entry: {hit, message}, staleMessageId: null, lookupError: false};
 		}
-		return {entry: null, staleMessageId: messageId, lookupError: false};
+		return {entry: null, staleMessageId: hit.id.includes('_') ? hit.id : messageId, lookupError: false};
 	});
 	const validHits: Array<ValidatedHit> = [];
-	const staleMessageIds: Array<MessageID> = [];
+	const staleMessageIds: Array<MessageID | string> = [];
 	let lookupErrorCount = 0;
 	for (const item of checked) {
 		if (item.entry) {
@@ -255,7 +257,7 @@ async function validateSearchHits(
 
 async function deleteStaleSearchDocuments(
 	searchService: IMessageSearchService,
-	messageIds: Array<MessageID>,
+	messageIds: Array<MessageID | string>,
 	examinedCount: number,
 ): Promise<void> {
 	if (messageIds.length === 0) {

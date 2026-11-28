@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
+
 import type {ChannelID, MessageID} from '@app/api/BrandedTypes';
 import {createChannelID, createMessageID, createUserID} from '@app/api/BrandedTypes';
 import {dispatchChannelEvent} from '@app/api/channel/services/ChannelGatewayDispatch';
@@ -131,7 +133,7 @@ const messageShredTask: WorkerTaskHandler = async (payload, helpers) => {
 				);
 				processedCount += deletionChunk.length;
 				await deleteMessageSearchDocuments(
-					deletionChunk.map(({messageId}) => messageId),
+					deletionChunk.map(({message}) => messageSearchKey(message)),
 					{context: {source: 'message_shred', jobId: data.job_id}},
 				);
 				const messagesByChannel = new Map<ChannelID, Array<Message>>();

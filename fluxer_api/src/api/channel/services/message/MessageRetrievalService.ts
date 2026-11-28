@@ -74,6 +74,7 @@ export class MessageRetrievalService {
 			this.channelRepository,
 			createMessageResponseDataService(),
 			this.userCacheService,
+			this.channelAuthService,
 		);
 		return this.threadResponsesInstance;
 	}

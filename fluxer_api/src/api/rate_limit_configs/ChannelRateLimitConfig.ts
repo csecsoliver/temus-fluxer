@@ -132,6 +132,10 @@ export const ChannelRateLimitConfigs = {
 		bucket: 'channel:follower_stats::channel_id',
 		config: {limit: 10, windowMs: ms('10 seconds')},
 	} as RouteRateLimitConfig,
+	CHANNEL_THREAD_PROMOTE: {
+		bucket: 'channel:thread:promote::channel_id',
+		config: {limit: 3, windowMs: ms('10 seconds')},
+	} as RouteRateLimitConfig,
 	CHANNEL_THREAD_CREATE: {
 		bucket: 'channel:thread:create::channel_id',
 		config: {limit: 10, windowMs: ms('10 seconds')},

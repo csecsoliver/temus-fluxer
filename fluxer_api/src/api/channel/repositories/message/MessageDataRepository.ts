@@ -24,6 +24,7 @@ import {
 	ChannelState,
 	Messages,
 	MessagesByAuthorV2,
+	OriginMessagesByAuthor,
 } from '@app/api/Tables';
 import {startEarly} from '@app/api/utils/ConcurrencyUtils';
 import {generateSnowflake} from '@fluxer/snowflake/src/Snowflake';
@@ -708,7 +709,7 @@ export class MessageDataRepository {
 		const finalVersion = result.finalVersion ?? 1;
 		if (data.author_id != null) {
 			batch.addPrepared(
-				MessagesByAuthorV2.upsertAll({
+				(data.promotion_origin_copy ? OriginMessagesByAuthor : MessagesByAuthorV2).upsertAll({
 					author_id: data.author_id,
 					channel_id: data.channel_id,
 					message_id: data.message_id,

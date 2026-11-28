@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
+
 import type {ApiContext} from '@app/api/ApiContext';
 import type {AdminAuditService} from '@app/api/admin/services/AdminAuditService';
 import {
@@ -149,7 +151,7 @@ export class AdminMessageService {
 					}
 				}
 			}
-			await deleteMessageSearchDocuments([messageId], {context: {source: 'admin_message_delete'}});
+			await deleteMessageSearchDocuments([messageSearchKey(message)], {context: {source: 'admin_message_delete'}});
 			await enqueueCrosspostSourceRemoval(workerService, {messages: [message], mode: 'purge', channel});
 			await enqueueCrosspostFamilyPurgeFromCopies(workerService, {messages: [message]});
 		}

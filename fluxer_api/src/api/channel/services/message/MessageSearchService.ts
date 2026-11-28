@@ -68,11 +68,11 @@ export class MessageSearchService {
 		}
 	}
 
-	async deleteMessageIndex(messageId: MessageID): Promise<void> {
+	async deleteMessageIndex(messageId: MessageID | string): Promise<void> {
 		await this.deleteMessagesIndex([messageId]);
 	}
 
-	async deleteMessagesIndex(messageIds: Array<MessageID>): Promise<void> {
+	async deleteMessagesIndex(messageIds: Array<MessageID | string>): Promise<void> {
 		await deleteMessageSearchDocuments(messageIds);
 	}
 

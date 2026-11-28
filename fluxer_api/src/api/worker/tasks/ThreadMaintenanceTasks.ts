@@ -58,7 +58,7 @@ async function archiveDueThreads(
 	for (const threadId of dueIds) {
 		const state = stateById.get(threadId.toString());
 		const channel = channelById.get(threadId.toString());
-		if (!state || !channel || state.archived || state.isPinned) {
+		if (!state || !channel?.isThread() || channel.parentId !== state.parentId || state.archived || state.isPinned) {
 			await queue.remove(guildId, threadId);
 			continue;
 		}
@@ -125,14 +125,16 @@ export const deleteChannelThreads: WorkerTaskHandler = async (payload) => {
 			(await channelRepository.channelData.listChannels(threadIds)).map((channel) => [channel.id.toString(), channel]),
 		);
 		for (const threadId of threadIds) {
-			const channel = channels.get(threadId.toString());
-			if (channel) await channelService.attachments.purgeChannelAttachments(channel);
-			await deleteChannelMessageSearchDocuments(threadId, {context: {source: 'thread_parent_delete'}});
-			await channelRepository.threads.purgeThread(threadId);
+			const purged = await channelRepository.threads.purgeThread(threadId, {guildId, parentId}, async () => {
+				const channel = channels.get(threadId.toString());
+				if (channel) await channelService.attachments.purgeChannelAttachments(channel);
+				await deleteChannelMessageSearchDocuments(threadId, {context: {source: 'thread_parent_delete'}});
+			});
+			if (!purged) continue;
 			await queue.remove(guildId, threadId);
+			await deleteThreadSearchDocuments([threadId]);
 			deleted++;
 		}
-		await deleteThreadSearchDocuments(threadIds);
 	}
 	Logger.info({guildId: guildId.toString(), parentId: parentId.toString(), deleted}, 'Deleted threads of parent');
 };

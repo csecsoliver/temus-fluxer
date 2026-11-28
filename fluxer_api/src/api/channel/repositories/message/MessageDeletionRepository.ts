@@ -15,6 +15,7 @@ import {
 	MessageReactions,
 	Messages,
 	MessagesByAuthorV2,
+	OriginMessagesByAuthor,
 } from '@app/api/Tables';
 import * as BucketUtils from '@fluxer/snowflake/src/SnowflakeBuckets';
 
@@ -63,7 +64,11 @@ export class MessageDeletionRepository {
 			}),
 		);
 		const effectiveAuthorId = authorId ?? message?.authorId ?? null;
-		if (effectiveAuthorId) {
+		if (effectiveAuthorId && message?.promotionOriginCopy) {
+			batch.addPrepared(OriginMessagesByAuthor.deleteByPk({
+				author_id: effectiveAuthorId, message_id: messageId, channel_id: channelId,
+			}));
+		} else if (effectiveAuthorId && message) {
 			batch.addPrepared(
 				MessagesByAuthorV2.deleteByPk({
 					author_id: effectiveAuthorId,

@@ -7,6 +7,7 @@ import type {ChannelTypeConversion} from '@app/api/channel/services/channel_data
 import {applyForumTagEdit, type ForumTagEdit} from '@app/api/channel/services/thread/ForumTagService';
 import {mapThreadToResponse} from '@app/api/channel/services/thread/ThreadMappers';
 import {withThreadParentFields} from '@app/api/channel/services/thread/ThreadParentSettings';
+import {getThreadPromotionSource} from '@app/api/channel/services/thread/ThreadPromotionSource';
 import {loadThreadViews} from '@app/api/channel/services/thread/ThreadViews';
 import {withRetryingLock} from '@app/api/channel/utils/RetryingLock';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
@@ -41,7 +42,12 @@ export class ChannelRequestService {
 			channelId: params.channelId,
 			access: 'visitor_read',
 		});
-		return this.maskedChannelResponse(channel, params);
+		const response = await this.maskedChannelResponse(channel, params);
+		if (channel.promotionId !== null) {
+			const source = await getThreadPromotionSource(this.channelService.channelData.auth, channel, params.userId, params.viewer);
+			if (source) response.thread_promotion_source = source;
+		}
+		return response;
 	}
 
 	private async maskedChannelResponse(

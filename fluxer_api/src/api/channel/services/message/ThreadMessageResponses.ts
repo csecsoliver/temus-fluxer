@@ -3,6 +3,8 @@
 import type {ChannelID, MessageID, UserID} from '@app/api/BrandedTypes';
 import {channelIdToMessageId, createChannelID, createMessageID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
+import type {BaseChannelAuthService} from '@app/api/channel/services/BaseChannelAuthService';
 import type {AuthenticatedChannel} from '@app/api/channel/services/AuthenticatedChannel';
 import type {
 	MessageResponseAccessContext,
@@ -26,6 +28,7 @@ import type {
 	MessageChannelMentionResponse,
 	MessageResponse,
 } from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
+import {FluxerError} from '@fluxer/errors/src/FluxerError';
 import {snowflakeToDate} from '@fluxer/snowflake/src/Snowflake';
 
 interface ThreadListQuery {
@@ -132,6 +135,7 @@ export class ThreadMessageResponses {
 		private readonly channelRepository: ChannelRepository,
 		private readonly responseDataService: MessageResponseDataService,
 		private readonly userCacheService: UserCacheService,
+		private readonly authService: BaseChannelAuthService,
 	) {}
 
 	async shape(params: {
@@ -147,7 +151,7 @@ export class ThreadMessageResponses {
 		const guildId = authChannel.channel.guildId;
 		let responses = params.responses;
 		if (guildId === null || !viewerActive(viewer, guildId)) {
-			return maskThreadArtifacts(responses);
+			return maskThreadArtifacts(await this.attachThreads(responses, params.userId, viewer, false));
 		}
 		if (authChannel.thread && params.query && (await this.starterBelongsToPage(authChannel, responses, params.query))) {
 			const starter = await this.buildStarter(params);
@@ -156,7 +160,7 @@ export class ThreadMessageResponses {
 				if (responses.length > params.query.limit) responses = responses.slice(responses.length - params.query.limit);
 			}
 		}
-		return this.attachThreads(responses, params.userId);
+		return this.attachThreads(responses, params.userId, viewer);
 	}
 
 	async getStarter(params: {
@@ -219,6 +223,7 @@ export class ThreadMessageResponses {
 	}
 
 	private async buildStarter(params: {
+		viewer: ThreadViewer;
 		userId: UserID;
 		authChannel: AuthenticatedChannel;
 		access: MessageResponseAccessContext;
@@ -227,10 +232,11 @@ export class ThreadMessageResponses {
 		const thread = params.authChannel.thread;
 		const channel = params.authChannel.channel;
 		if (!thread?.state.hasStarter || !TEXT_THREAD_PARENT_CHANNEL_TYPES.has(thread.parent.type)) return null;
+		const sourceId = thread.state.sourceMessageId ?? createMessageID(BigInt(channel.id));
 		const source = await this.responseDataService.getMessage({
 			userId: params.userId,
 			channelId: thread.parent.id,
-			messageId: createMessageID(BigInt(channel.id)),
+			messageId: sourceId,
 			access: params.access,
 		});
 		const author =
@@ -239,7 +245,7 @@ export class ThreadMessageResponses {
 				? await this.userCacheService.getUserPartialResponse(channel.ownerId, params.requestCache)
 				: null);
 		if (!author) return null;
-		const [referenced] = source ? await this.attachThreads([source], params.userId) : [null];
+		const [referenced] = source ? await this.attachThreads([source], params.userId, params.viewer) : [null];
 		return {
 			id: channel.id.toString(),
 			channel_id: channel.id.toString(),
@@ -259,7 +265,7 @@ export class ThreadMessageResponses {
 			attachments: [],
 			message_reference: {
 				channel_id: thread.parent.id.toString(),
-				message_id: channel.id.toString(),
+				message_id: sourceId.toString(),
 				guild_id: channel.guildId?.toString() ?? null,
 				type: MessageReferenceTypes.DEFAULT,
 			},
@@ -267,16 +273,47 @@ export class ThreadMessageResponses {
 		};
 	}
 
-	private async attachThreads(responses: Array<MessageResponse>, userId: UserID): Promise<Array<MessageResponse>> {
-		const threadIds = responses
-			.filter((response) => (response.flags & ServerMessageFlags.HAS_THREAD) !== 0)
-			.map((response) => createChannelID(BigInt(response.id)));
+	private async attachThreads(
+		responses: Array<MessageResponse>,
+		userId: UserID,
+		viewer: ThreadViewer,
+		includeThreads = true,
+	): Promise<Array<MessageResponse>> {
+		const promotions = new ThreadPromotionRepository();
+		const targets = await Promise.all(responses.map(async (response) => {
+			if ((response.flags & ServerMessageFlags.HAS_THREAD) === 0) return null;
+			const parentId = createChannelID(BigInt(response.channel_id));
+			const messageId = createMessageID(BigInt(response.id));
+			return await promotions.getLinkedThread(parentId, messageId) ?? createChannelID(BigInt(messageId));
+		}));
+		const threadIds = [...new Set(targets.filter((id): id is ChannelID => id !== null))];
 		if (threadIds.length === 0) return responses;
-		const views = await this.loadThreadViews(threadIds, userId);
-		return responses.map((response) => {
-			const view = views.get(response.id);
-			return view ? {...response, thread: view} : response;
-		});
+		const [views, channels] = await Promise.all([
+			includeThreads ? this.loadThreadViews(threadIds, userId) : new Map<string, NonNullable<MessageResponse['thread']>>(),
+			this.channelRepository.channelData.listChannels(threadIds),
+		]);
+		const byId = new Map(channels.map((channel) => [channel.id, channel]));
+		return Promise.all(responses.map(async (response, index) => {
+			const targetId = targets[index];
+			const target = targetId == null ? undefined : byId.get(targetId);
+			if (!target?.guildId) return response;
+			const view = views.get(target.id.toString());
+			const anchored = view?.parent_id === response.channel_id;
+			const promoted = target.promotionId !== null &&
+				target.promotionSourceParentId?.toString() === response.channel_id &&
+				target.promotionSourceMessageId?.toString() === response.id;
+			if (!anchored && !promoted) return response;
+			try {
+				await this.authService.getChannelAuthenticated({
+					userId, channelId: target.id, viewer, access: 'visitor_read', fresh: true,
+				});
+			} catch (error) {
+				if (!(error instanceof FluxerError) || error.status >= 500) throw error;
+				return response;
+			}
+			if (promoted) return {...response, promoted_channel: {id: target.id.toString(), guild_id: target.guildId.toString()}};
+			return anchored ? {...response, thread: view} : response;
+		}));
 	}
 
 	private async loadThreadViews(
@@ -297,7 +334,7 @@ export class ThreadMessageResponses {
 			const key = state.threadId.toString();
 			const channel = channelById.get(key);
 			const threadStats = stats.get(state.threadId);
-			if (!channel || !threadStats) continue;
+			if (!channel?.isThread() || channel.parentId !== state.parentId || !threadStats) continue;
 			views.set(
 				key,
 				mapThreadToResponse(

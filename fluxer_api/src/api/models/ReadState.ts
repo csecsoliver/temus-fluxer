@@ -37,7 +37,7 @@ export class ReadState {
 			message_id: this.lastMessageId,
 			mention_count: this.mentionCount,
 			last_pin_timestamp: this.lastPinTimestamp,
-			...(this.guildId !== null ? {flags: this.flags, guild_id: this.guildId} : {}),
+			...(this.flags !== null ? {flags: this.flags, guild_id: this.guildId} : {}),
 		};
 	}
 }

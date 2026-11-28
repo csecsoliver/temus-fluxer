@@ -77,6 +77,7 @@ export const THREAD_AUDIT_LOG_ACTION_TYPES: ReadonlySet<AuditLogActionType> = ne
 	AuditLogActionType.THREAD_CREATE,
 	AuditLogActionType.THREAD_UPDATE,
 	AuditLogActionType.THREAD_DELETE,
+	AuditLogActionType.THREAD_PROMOTE,
 ]);
 
 const CHANNEL_TARGET_ACTIONS: ReadonlySet<AuditLogActionType> = new Set([
@@ -317,6 +318,15 @@ function buildAuditLogOptions(options: Map<string, string>): AuditLogOptions | u
 				break;
 			case 'message_id':
 				mapped.message_id = value;
+				break;
+			case 'promotion_id':
+				mapped.promotion_id = value;
+				break;
+			case 'source_parent_id':
+				mapped.source_parent_id = value;
+				break;
+			case 'source_message_id':
+				mapped.source_message_id = value;
 				break;
 			case 'members_removed':
 				assignNumericOption(mapped, 'members_removed', value);

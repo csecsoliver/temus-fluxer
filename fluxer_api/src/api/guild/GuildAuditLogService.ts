@@ -47,6 +47,7 @@ interface CreateGuildAuditLogParams {
 	changes?: GuildAuditLogChange | null;
 	createdAt?: Date;
 	threadScoped?: boolean;
+	logId?: bigint;
 }
 
 function normalizeAuditLogMetadata(metadata?: CreateGuildAuditLogParams['metadata']): Map<string, string> {
@@ -113,7 +114,7 @@ export class GuildAuditLogService {
 	) {}
 
 	async createLog(params: CreateGuildAuditLogParams): Promise<GuildAuditLog> {
-		const logId = await this.snowflakeService.generate();
+		const logId = params.logId ?? (await this.snowflakeService.generate());
 		const metadataMap = normalizeAuditLogMetadata(params.metadata);
 		if (params.threadScoped) {
 			metadataMap.set(THREAD_SCOPED_AUDIT_OPTION, '1');

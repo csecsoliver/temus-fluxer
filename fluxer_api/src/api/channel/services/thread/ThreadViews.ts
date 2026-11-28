@@ -57,7 +57,7 @@ export async function loadThreadViews(
 	const channelById = new Map(channels.map((channel) => [channel.id, channel]));
 	return states.flatMap((state) => {
 		const channel = channelById.get(state.threadId);
-		if (!channel) return [];
+		if (!channel?.isThread() || channel.parentId !== state.parentId || channel.guildId !== state.guildId) return [];
 		return [
 			{
 				channel,

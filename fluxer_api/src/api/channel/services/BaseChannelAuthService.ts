@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {ChannelID, GuildID, UserID} from '@app/api/BrandedTypes';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import type {
 	AuthenticatedChannel,
@@ -113,12 +114,14 @@ export abstract class BaseChannelAuthService {
 		viewer,
 		skipNsfwValidation,
 		access = 'member',
+		fresh,
 	}: {
 		userId: UserID;
 		channelId: ChannelID;
 		viewer: ThreadViewer;
 		skipNsfwValidation?: boolean;
 		access?: ChannelAccess;
+		fresh?: boolean;
 	}): Promise<AuthenticatedChannel> {
 		if (isPersonalNotesChannelId({userId, channelId})) {
 			await assertPersonalNotesEnabled();
@@ -128,8 +131,11 @@ export abstract class BaseChannelAuthService {
 			});
 			return this.getRealPersonalNotesChannelAuth({channel, userId});
 		}
-		const channel = await this.channelRepository.channelData.findUnique(channelId);
+		const channel = await this.channelRepository.channelData.findUnique(channelId, {fresh});
 		if (!channel) throw new UnknownChannelError();
+		if (channel.promotionId !== null && (await new ThreadPromotionRepository().get(channel.id))?.phase !== 'published') {
+			throw new UnknownChannelError();
+		}
 		if (
 			THREAD_FEATURE_CHANNEL_TYPES.has(channel.type) &&
 			(channel.guildId === null || !viewerActive(viewer, channel.guildId))

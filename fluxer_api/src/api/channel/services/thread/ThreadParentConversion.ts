@@ -16,7 +16,7 @@ import {ChannelHasThreadsError} from '@fluxer/errors/src/domains/channel/Channel
 const RETYPE_CONCURRENCY = 8;
 export const PARENT_CONVERSION_LOCK_TTL_SECONDS = 30;
 
-export type ParentThreads = Array<{threadId: ChannelID; type: number}>;
+export type ParentThreads = Array<{threadId: ChannelID; type: number; parentId: ChannelID}>;
 
 export async function loadConvertibleParentThreads(
 	channelRepository: ChannelRepository,
@@ -32,7 +32,7 @@ export async function loadConvertibleParentThreads(
 	) {
 		throw new ChannelHasThreadsError();
 	}
-	return threads;
+	return threads.map((thread) => ({...thread, parentId: parent.id}));
 }
 
 export async function retypeParentThreads<T>(
@@ -46,7 +46,7 @@ export async function retypeParentThreads<T>(
 	const retyped: ParentThreads = [];
 	try {
 		const states = await mapWithConcurrency(pending, RETYPE_CONCURRENCY, async (thread) => {
-			const state = await channelRepository.threads.setThreadType(thread.threadId, type);
+			const state = await channelRepository.threads.setThreadType(thread.threadId, type, thread.parentId);
 			retyped.push(thread);
 			return state;
 		});
@@ -54,7 +54,7 @@ export async function retypeParentThreads<T>(
 		return {parent, active: states.filter((state): state is ThreadState => state !== null && !state.archived)};
 	} catch (error) {
 		await mapWithConcurrency(retyped, RETYPE_CONCURRENCY, (thread) =>
-			channelRepository.threads.setThreadType(thread.threadId, thread.type),
+			channelRepository.threads.setThreadType(thread.threadId, thread.type, thread.parentId),
 		).catch((rollbackError) => {
 			Logger.error({error: rollbackError}, 'Failed to roll back thread retype after a failed parent conversion');
 		});

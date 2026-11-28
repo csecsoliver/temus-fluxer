@@ -2,6 +2,7 @@
 
 import {createMessageID, type UserID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import {buildBroadcastMessageData} from '@app/api/channel/services/message/MessageGatewayDispatch';
 import {MessageWriteLock} from '@app/api/channel/services/message/MessageWriteLock';
 import {
@@ -34,16 +35,21 @@ export async function clearThreadSourceFlag(
 	if (!state.hasStarter) return [];
 	const parentChannel = parent ?? (await channelRepository.channelData.findUnique(state.parentId));
 	if (!parentChannel || !TEXT_THREAD_PARENT_CHANNEL_TYPES.has(parentChannel.type)) return [];
+	const messageId = state.sourceMessageId ?? createMessageID(BigInt(state.threadId));
+	const links = new ThreadPromotionRepository();
 	const updated = await new MessageWriteLock(cacheService, channelRepository.messages).withFreshMessage(
 		parentChannel.id,
-		createMessageID(BigInt(state.threadId)),
-		async (source) =>
-			source && (source.flags & ServerMessageFlags.HAS_THREAD) !== 0
-				? channelRepository.messages.upsertMessage(
-						{...source.toRow(), flags: source.flags & ~ServerMessageFlags.HAS_THREAD},
-						source.toRow(),
-					)
-				: null,
+		messageId,
+		async (source) => {
+			const target = await links.getLinkedThread(parentChannel.id, messageId);
+			if (target !== null && target !== state.threadId) return null;
+			await links.unlink(parentChannel.id, messageId, state.threadId);
+			if (!source || (source.flags & ServerMessageFlags.HAS_THREAD) === 0) return null;
+			return channelRepository.messages.upsertMessage(
+				{...source.toRow(), flags: source.flags & ~ServerMessageFlags.HAS_THREAD},
+				source.toRow(),
+			);
+		},
 	);
 	if (!updated) return [];
 	return [
@@ -74,9 +80,11 @@ export class ThreadDeletionService {
 		const members = state
 			? await this.ctx.channelRepository.threads.listMembers(thread.id, {limit: MAX_THREAD_MEMBERS})
 			: [];
-		await deleteChannelMessageSearchDocuments(thread.id, {context: {source: 'thread_delete'}});
-		await this.ctx.purgeChannelAttachments(thread);
-		await this.ctx.channelRepository.threads.purgeThread(thread.id);
+		const purged = await this.ctx.channelRepository.threads.purgeThread(thread.id, thread, async () => {
+			await deleteChannelMessageSearchDocuments(thread.id, {context: {source: 'thread_delete'}});
+			await this.ctx.purgeChannelAttachments(thread);
+		});
+		if (!purged) return;
 		await this.ctx.archiveQueue.remove(guildId, thread.id);
 		await deleteThreadSearchDocuments([thread.id]);
 		if (state) {

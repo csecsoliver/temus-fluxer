@@ -324,9 +324,10 @@ function describeThreadRepository(backend: string, makeExecutor: () => Promise<C
 
 		it('moves index rows on archive and unarchive and clears the pin', async () => {
 			const threadId = freshThreadId();
-			await repositories.threads.create(createParams(threadId, {flags: ChannelFlags.PINNED}));
+			const params = createParams(threadId, {flags: ChannelFlags.PINNED});
+			params.channel.parent_id = FORUM_ID;
+			await repositories.threads.create(params);
 			expect(await repositories.threads.claimForumPin(FORUM_ID, threadId)).toBe(true);
-			await upsertOne(ThreadState.patchByPk({thread_id: threadId}, {parent_id: {kind: 'set', value: FORUM_ID}}));
 			const archived = await repositories.threads.updateState(threadId, () => ({archived: true}));
 			expect(archived?.state.archived).toBe(true);
 			expect(archived?.state.isPinned).toBe(false);
@@ -711,7 +712,8 @@ function describeThreadRepository(backend: string, makeExecutor: () => Promise<C
 			await repositories.threads.updateState(threadId, () => ({archived: true}));
 			executor.statements.length = 0;
 			await repositories.threads.purgeThread(threadId);
-			expect(executor.statements.at(-1)).toBe('delete:threads_by_parent');
+			expect(executor.statements.filter((statement) => statement !== 'cas:thread_transition_locks').at(-1))
+				.toBe('delete:threads_by_parent');
 			expect(await repositories.threads.getState(threadId)).toBeNull();
 			expect(await repositories.channelData.findUnique(threadId)).toBeNull();
 			expect(await repositories.threads.listMembers(threadId, {limit: 10})).toEqual([]);

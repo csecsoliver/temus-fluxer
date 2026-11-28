@@ -76,6 +76,7 @@ export function defineTable<Row extends object, PK extends ColumnName<Row>, Part
 	primaryKey: ReadonlyArray<PK>;
 	partitionKey?: ReadonlyArray<PartKey>;
 	defaultTtlSeconds?: number;
+	nullableInsertColumns?: ReadonlyArray<Exclude<ColumnName<Row>, PK>>;
 }): Table<Row, PK, PartKey> {
 	const columns = [...def.columns];
 	const pk = [...def.primaryKey];
@@ -98,6 +99,7 @@ export function defineTable<Row extends object, PK extends ColumnName<Row>, Part
 		defaultTtlSeconds: def.defaultTtlSeconds,
 	};
 	registerTableSpec(tableSpec);
+	const nullableInsertColumns = new Set<ColumnName<Row>>(def.nullableInsertColumns);
 	const nonPkColumns = columns.filter((c) => !pk.includes(c as PK)) as Array<Exclude<ColumnName<Row>, PK>>;
 	const normalizeWhereArray = (
 		where?: WhereExpr<Row> | ReadonlyArray<WhereExpr<Row>>,
@@ -117,7 +119,8 @@ WHERE ${pk.map((k) => `${k} = :${k}`).join(' AND ')};
 	function paramsFromRow(row: Row, requireAll: boolean = true): CassandraParams {
 		const params: CassandraParams = {};
 		for (const c of columns) {
-			const v = row[c as keyof Row];
+			const value = row[c as keyof Row];
+			const v = value === undefined && nullableInsertColumns.has(c) ? null : value;
 			if (v === undefined) {
 				if (requireAll) {
 					throw new Error(

@@ -56,8 +56,8 @@ const FETCH_OPEN_PRIVATE_CHANNEL_TARGET = PrivateChannels.selectCql({
 export class ChannelDataRepository {
 	constructor(private readonly requestCache?: RequestCache) {}
 
-	async findUnique(channelId: ChannelID): Promise<Channel | null> {
-		const prefetched = this.requestCache?.takeChannel(channelId);
+	async findUnique(channelId: ChannelID, options?: {fresh?: boolean}): Promise<Channel | null> {
+		const prefetched = options?.fresh ? undefined : this.requestCache?.takeChannel(channelId);
 		if (prefetched !== undefined) {
 			return prefetched;
 		}
@@ -94,9 +94,28 @@ export class ChannelDataRepository {
 				Channels.conditionalPatchByPk({channel_id: channelId, soft_deleted: false}, patch, {type: expectedType}),
 			);
 			if (applied) return this.afterWrite({...data, version});
-			expectedType = (await this.fetchRow(channelId))?.type ?? null;
+			const live = await this.fetchRow(channelId);
+			expectedType = live?.type === base?.type ? live?.type ?? null : null;
 		}
 		throw new UnknownChannelError();
+	}
+
+	async promoteThreadRow(previous: Channel, row: ChannelRow): Promise<boolean> {
+		if (!previous.isThread() || previous.promotionId !== null) return false;
+		this.requestCache?.channels.delete(previous.id);
+		return executeConditional(
+			Channels.conditionalPatchByPk(
+				{channel_id: previous.id, soft_deleted: false},
+				{...buildPatchFromData(row, previous.toRow(), CHANNEL_COLUMNS, CHANNEL_PK),
+					version: Db.set(nextVersion(previous.version))},
+				{type: previous.type, parent_id: previous.parentId, guild_id: previous.guildId, version: previous.version},
+			),
+		);
+	}
+
+	async indexPromotedChannel(channel: Channel, guildId: GuildID): Promise<void> {
+		this.requestCache?.channels.delete(channel.id);
+		await upsertOne(ChannelsByGuild.upsertAll({guild_id: guildId, channel_id: channel.id}));
 	}
 
 	private async fetchRow(channelId: ChannelID): Promise<ChannelRow | null> {

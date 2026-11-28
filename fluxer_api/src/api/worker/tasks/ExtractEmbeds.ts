@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
+
 import type {ChannelID, GuildID, MessageID} from '@app/api/BrandedTypes';
 import {createChannelID, createGuildID, createMessageID, createUserID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
@@ -501,7 +503,7 @@ const extractEmbeds: WorkerTaskHandler = async (payload, helpers) => {
 						latestExpectedMessage.pinnedTimestamp || undefined,
 					);
 					await decrementThreadMessageCount(channelRepository, channel, [messageId]);
-					await deleteMessageSearchDocuments([messageId], {context: {source: 'blocked_embed_unfurl'}});
+					await deleteMessageSearchDocuments([messageSearchKey(latestExpectedMessage)], {context: {source: 'blocked_embed_unfurl'}});
 
 					await dispatchChannelEvent({
 						gatewayService,

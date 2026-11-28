@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
+
 import type {ChannelID, GuildID, MessageID, UserID} from '@app/api/BrandedTypes';
 import {createChannelID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
@@ -254,7 +256,7 @@ export class UserMessageDeletionService {
 				mode: 'source_deleted',
 				channel,
 			});
-			await deleteMessageSearchDocuments(messageIds, {context: {source: 'bulk_user_message_delete'}});
+			await deleteMessageSearchDocuments(messageObjects.map(messageSearchKey), {context: {source: 'bulk_user_message_delete'}});
 		}
 		return channel;
 	}

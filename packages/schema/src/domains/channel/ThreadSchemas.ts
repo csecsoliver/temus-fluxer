@@ -26,6 +26,9 @@ export const ThreadMetadataResponse = z.object({
 	locked: z.boolean().describe('Whether only moderators can interact with the thread'),
 	invitable: z.boolean().optional().describe('Whether non-moderators can add other non-moderators (private threads)'),
 	create_timestamp: z.iso.datetime().describe('When the thread was created'),
+	source_message_id: SnowflakeStringType.nullable()
+		.optional()
+		.describe('The parent message ID that anchored this thread when different from the thread ID'),
 });
 
 export type ThreadMetadataResponse = z.infer<typeof ThreadMetadataResponse>;
