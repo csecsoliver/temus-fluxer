@@ -14,7 +14,7 @@ import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {ISnowflakeService} from '@app/api/infrastructure/ISnowflakeService';
 import {Logger} from '@app/api/Logger';
 import type {ChannelPermissionOverwrite} from '@app/api/models/ChannelPermissionOverwrite';
-import type {GuildAuditLog} from '@app/api/models/GuildAuditLog';
+import {GuildAuditLog} from '@app/api/models/GuildAuditLog';
 import type {WorkerTaskName} from '@app/api/worker/WorkerLaneConfig';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
 import {ChannelOverwriteTypes} from '@fluxer/constants/src/ChannelConstants';
@@ -129,7 +129,19 @@ export class GuildAuditLogService {
 			options: metadataMap.size > 0 ? metadataMap : null,
 			changes: params.changes ? JSON.stringify(params.changes) : null,
 		};
-		const log = await this.guildRepository.createAuditLog(row);
+		let log: GuildAuditLog;
+		if (params.logId !== undefined) {
+			// Deterministic log ids (THREAD_PROMOTE uses log_id = promotion_id) must stay idempotent across
+			// replays after a mid-promotion crash: insert conditionally and skip both the row write and
+			// the AUDIT_LOG_ENTRY_CREATE dispatch when the entry already exists.
+			const created = await this.guildRepository.createAuditLogIfNotExists(row);
+			if (created === null) {
+				return (await this.guildRepository.getAuditLog(params.guildId, logId)) ?? new GuildAuditLog(row);
+			}
+			log = created;
+		} else {
+			log = await this.guildRepository.createAuditLog(row);
+		}
 		await this.dispatchAuditLogEntryCreate(log, {threadScoped: params.threadScoped === true});
 		if (params.actionType === AuditLogActionType.MESSAGE_DELETE) {
 			await this.scheduleMessageDeleteBatchJob(params.guildId);

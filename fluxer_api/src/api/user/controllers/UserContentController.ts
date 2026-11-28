@@ -115,7 +115,10 @@ export function UserContentController(app: HonoApp) {
 		RateLimitMiddleware(RateLimitConfigs.USER_SAVED_MESSAGES_READ),
 		LoginRequired,
 		DefaultUserOnly,
-		Validator('query', UserSavedMessagesQueryRequest.extend({before_channel_id: ChannelIdParam.shape.channel_id.optional()})),
+		Validator(
+			'query',
+			UserSavedMessagesQueryRequest.extend({before_channel_id: ChannelIdParam.shape.channel_id.optional()}),
+		),
 		OpenAPI({
 			operationId: 'list_saved_messages',
 			summary: 'List saved messages',

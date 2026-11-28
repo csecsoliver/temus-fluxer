@@ -789,7 +789,10 @@ export class ChannelOperationsService {
 		const childChannels = guildChannels.filter((ch: Channel) => ch.parentId === categoryChannel.id);
 		const syncedChannels: Array<Channel> = [];
 		for (const child of childChannels) {
-			if (!child.promotionAclIndependent && this.arePermissionsEqual(child.permissionOverwrites, previousPermissionOverwrites)) {
+			if (
+				!child.promotionAclIndependent &&
+				this.arePermissionsEqual(child.permissionOverwrites, previousPermissionOverwrites)
+			) {
 				syncedChannels.push(child);
 			}
 		}

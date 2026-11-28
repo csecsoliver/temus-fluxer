@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
-
 import type {ApiContext} from '@app/api/ApiContext';
 import type {AdminAuditService} from '@app/api/admin/services/AdminAuditService';
 import {
@@ -30,6 +28,7 @@ import {getPurgeQueue, getStorageService} from '@app/api/middleware/ServiceSingl
 import {getMessageSearchService} from '@app/api/SearchFactory';
 import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
 import {searchExistingMessages} from '@app/api/search/MessageSearchResultReconciler';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import {assertSafeByteSize} from '@app/api/utils/ByteSizeUtils';
 import type {
 	BrowseChannelRequest,

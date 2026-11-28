@@ -24,14 +24,18 @@ export async function getThreadPromotionSource(
 		seen.add(parentId);
 		try {
 			const parent = await authService.getChannelAuthenticated({
-				userId, channelId: parentId, viewer, access: 'visitor_read', fresh: true,
+				userId,
+				channelId: parentId,
+				viewer,
+				access: 'visitor_read',
+				fresh: true,
 			});
 			if (parent.channel.guildId !== channel.guildId) break;
 			if (!source) {
 				const history = await parent.hasPermission(Permissions.READ_MESSAGE_HISTORY);
 				source = {
 					parent_id: parentId.toString(),
-					parent_message_id: history ? current.promotionSourceMessageId?.toString() ?? null : null,
+					parent_message_id: history ? (current.promotionSourceMessageId?.toString() ?? null) : null,
 					thread_type: current.promotionSourceThreadType,
 					parent_name: parent.channel.name,
 					thread_name: current.promotionSourceThreadName,

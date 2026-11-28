@@ -17,8 +17,8 @@ import {type ApiTestHarness, createApiTestHarness} from '@app/api/test/ApiTestHa
 import {ChannelTypes, MessageTypes} from '@fluxer/constants/src/ChannelConstants';
 import {ReadStateFlags, ThreadMemberFlags} from '@fluxer/constants/src/ThreadConstants';
 import type {ChannelResponse} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
-import type {ThreadChannelResponse} from '@fluxer/schema/src/domains/channel/ThreadRequestSchemas';
 import type {PromoteThreadResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
+import type {ThreadChannelResponse} from '@fluxer/schema/src/domains/channel/ThreadRequestSchemas';
 import type {MessageResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 
@@ -29,29 +29,46 @@ describe('thread promotion message path', () => {
 	const channelId = (id: string) => createChannelID(BigInt(id));
 	const messageId = (id: string) => createMessageID(BigInt(id));
 
-	beforeAll(async () => { harness = await createApiTestHarness(); });
-	beforeEach(async () => { await harness.reset(); clearChannelThreadsTaintCacheForTesting(); });
+	beforeAll(async () => {
+		harness = await createApiTestHarness();
+	});
+	beforeEach(async () => {
+		await harness.reset();
+		clearChannelThreadsTaintCacheForTesting();
+	});
 	afterEach(() => vi.restoreAllMocks());
-	afterAll(async () => { clearChannelThreadsTaintCacheForTesting(); await harness.shutdown(); });
+	afterAll(async () => {
+		clearChannelThreadsTaintCacheForTesting();
+		await harness.shutdown();
+	});
 
 	function send(token: string, channel: string, content: string) {
 		return threadsRequest<MessageResponse>(harness, token)
-			.post(`/channels/${channel}/messages`).body({content}).expect(200).execute();
+			.post(`/channels/${channel}/messages`)
+			.body({content})
+			.expect(200)
+			.execute();
 	}
 
 	function start(token: string, sourceChannel: string, id: string, name: string) {
 		return threadsRequest<ThreadChannelResponse>(harness, token)
-			.post(`/channels/${sourceChannel}/messages/${id}/threads`).body({name}).expect(201).execute();
+			.post(`/channels/${sourceChannel}/messages/${id}/threads`)
+			.body({name})
+			.expect(201)
+			.execute();
 	}
 
 	function promote(token: string, channel: string, key = randomUUID()) {
 		return threadsRequest<PromoteThreadResponse>(harness, token)
-			.post(`/channels/${channel}/promote`).body({idempotency_key: key});
+			.post(`/channels/${channel}/promote`)
+			.body({idempotency_key: key});
 	}
 
 	function get(token: string, channel: string, id: string) {
 		return threadsRequest<MessageResponse>(harness, token)
-			.get(`/channels/${channel}/messages/${id}`).expect(200).execute();
+			.get(`/channels/${channel}/messages/${id}`)
+			.expect(200)
+			.execute();
 	}
 
 	async function setup() {
@@ -70,27 +87,47 @@ describe('thread promotion message path', () => {
 		const userId = createUserID(BigInt(owner.userId));
 		const guildId = createGuildID(BigInt(guild.id));
 		const pinTime = new Date('2026-11-28T00:00:00Z');
-		await upsertOne(ReadStates.upsertAll({
-			user_id: userId, channel_id: channelId(thread.id), guild_id: guildId,
-			message_id: messageId(reply.id), mention_count: 4, last_pin_timestamp: pinTime,
-			flags: ReadStateFlags.IS_THREAD | ReadStateFlags.IS_GUILD_CHANNEL,
-		}));
-		await threadsRequest(harness, owner.token).patch(`/channels/${thread.id}/thread-members/@me/settings`)
-			.body({flags: ThreadMemberFlags.NO_MESSAGES, muted: true}).expect(200).execute();
+		await upsertOne(
+			ReadStates.upsertAll({
+				user_id: userId,
+				channel_id: channelId(thread.id),
+				guild_id: guildId,
+				message_id: messageId(reply.id),
+				mention_count: 4,
+				last_pin_timestamp: pinTime,
+				flags: ReadStateFlags.IS_THREAD | ReadStateFlags.IS_GUILD_CHANNEL,
+			}),
+		);
+		await threadsRequest(harness, owner.token)
+			.patch(`/channels/${thread.id}/thread-members/@me/settings`)
+			.body({flags: ThreadMemberFlags.NO_MESSAGES, muted: true})
+			.expect(200)
+			.execute();
 		const sync = vi.spyOn(getGatewayService(), 'syncPushUserGuildSettings');
 		const result = await promote(owner.token, thread.id).expect(200).execute();
 		expect(result.channel.thread_promotion.starter_message_id).toBe(thread.id);
 		expect((await getReadStateRepository().getReadState(userId, channelId(thread.id)))?.toRow()).toMatchObject({
-			message_id: messageId(reply.id), mention_count: 4, last_pin_timestamp: pinTime,
-			flags: ReadStateFlags.IS_GUILD_CHANNEL, guild_id: null,
+			message_id: messageId(reply.id),
+			mention_count: 4,
+			last_pin_timestamp: pinTime,
+			flags: ReadStateFlags.IS_GUILD_CHANNEL,
+			guild_id: null,
 		});
-		expect((await getUserRepository().findGuildSettings(userId, guildId))?.channelOverrides.get(channelId(thread.id)))
-			.toMatchObject({messageNotifications: 2, muted: true});
+		expect(
+			(await getUserRepository().findGuildSettings(userId, guildId))?.channelOverrides.get(channelId(thread.id)),
+		).toMatchObject({messageNotifications: 2, muted: true});
 		expect(sync).toHaveBeenCalled();
 		const messages = await threadsRequest<Array<MessageResponse>>(harness, owner.token)
-			.get(`/channels/${thread.id}/messages`).expect(200).execute();
+			.get(`/channels/${thread.id}/messages`)
+			.expect(200)
+			.execute();
 		expect(messages.map(({id}) => id)).toEqual([reply.id, thread.id]);
-		expect(messages[1]).toMatchObject({id: source.id, type: MessageTypes.DEFAULT, content: source.content, author: {id: owner.userId}});
+		expect(messages[1]).toMatchObject({
+			id: source.id,
+			type: MessageTypes.DEFAULT,
+			content: source.content,
+			author: {id: owner.userId},
+		});
 		expect(await get(owner.token, parent.id, source.id)).toMatchObject({
 			promoted_channel: {id: thread.id, guild_id: guild.id},
 		});
@@ -105,16 +142,30 @@ describe('thread promotion message path', () => {
 		expect(await links.getLinkedThread(channelId(thread.id), messageId(reply.id))).toBe(channelId(replyThread.id));
 		const recursive = await promote(owner.token, child.id).expect(200).execute();
 		expect(recursive.source?.lineage).toEqual([
-			{channel_id: thread.id, name: 'topic'}, {channel_id: parent.id, name: 'parent'},
+			{channel_id: thread.id, name: 'topic'},
+			{channel_id: parent.id, name: 'parent'},
 		]);
-		const channel = await threadsRequest<ChannelResponse>(harness, owner.token).get(`/channels/${child.id}`).expect(200).execute();
+		const channel = await threadsRequest<ChannelResponse>(harness, owner.token)
+			.get(`/channels/${child.id}`)
+			.expect(200)
+			.execute();
 		expect(channel.thread_promotion_source).toEqual(recursive.source);
-		await upsertOne(ThreadsByParent.upsertAll({
-			parent_id: channelId(parent.id), thread_id: channelId(thread.id), guild_id: guildId, type: ChannelTypes.PUBLIC_THREAD,
-		}));
+		await upsertOne(
+			ThreadsByParent.upsertAll({
+				parent_id: channelId(parent.id),
+				thread_id: channelId(thread.id),
+				guild_id: guildId,
+				type: ChannelTypes.PUBLIC_THREAD,
+			}),
+		);
 		const beforePurge = vi.fn();
-		expect(await repository.threads.purgeThread(channelId(thread.id), {parentId: channelId(parent.id), guildId}, beforePurge))
-			.toBe(false);
+		expect(
+			await repository.threads.purgeThread(
+				channelId(thread.id),
+				{parentId: channelId(parent.id), guildId},
+				beforePurge,
+			),
+		).toBe(false);
 		expect(beforePurge).not.toHaveBeenCalled();
 		await threadsRequest(harness, owner.token).delete(`/channels/${parent.id}`).expect(204).execute();
 		expect((await get(owner.token, thread.id, reply.id)).content).toBe('reply');

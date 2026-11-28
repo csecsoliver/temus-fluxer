@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
-
 import type {ChannelID, GuildID, MessageID} from '@app/api/BrandedTypes';
 import {createChannelID, createGuildID, createMessageID, createUserID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
@@ -26,6 +24,7 @@ import {Logger} from '@app/api/Logger';
 import type {Channel} from '@app/api/models/Channel';
 import {Message} from '@app/api/models/Message';
 import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import * as UnfurlerUtils from '@app/api/utils/UnfurlerUtils';
 import {getWorkerDependencies} from '@app/api/worker/WorkerContext';
 import {MessageFlags} from '@fluxer/constants/src/ChannelConstants';
@@ -503,7 +502,9 @@ const extractEmbeds: WorkerTaskHandler = async (payload, helpers) => {
 						latestExpectedMessage.pinnedTimestamp || undefined,
 					);
 					await decrementThreadMessageCount(channelRepository, channel, [messageId]);
-					await deleteMessageSearchDocuments([messageSearchKey(latestExpectedMessage)], {context: {source: 'blocked_embed_unfurl'}});
+					await deleteMessageSearchDocuments([messageSearchKey(latestExpectedMessage)], {
+						context: {source: 'blocked_embed_unfurl'},
+					});
 
 					await dispatchChannelEvent({
 						gatewayService,

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {ThreadPromotionIngress} from '@app/api/channel/services/thread/ThreadDispatch';
-
 import type {ChannelID, GuildID, MessageID, RoleID, UserID} from '@app/api/BrandedTypes';
 import {createChannelID, createUserID} from '@app/api/BrandedTypes';
+import type {ThreadPromotionIngress} from '@app/api/channel/services/thread/ThreadDispatch';
 import {SYSTEM_USER_ID} from '@app/api/constants/Core';
 import type {GatewayDispatchEvent} from '@app/api/constants/Gateway';
 import {GatewayRpcClient} from '@app/api/infrastructure/GatewayRpcClient';

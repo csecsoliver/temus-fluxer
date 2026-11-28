@@ -10573,7 +10573,7 @@
 				}
 			],
 			"primary_key": "((thread_id))",
-			"options": ""
+			"options": "default_time_to_live = 60"
 		},
 		{
 			"name": "origin_messages_by_author",

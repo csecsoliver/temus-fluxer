@@ -15,12 +15,15 @@ import type {
 	ReadStateMentionUpdate,
 	ReadStateRepository,
 } from '@app/api/read_state/ReadStateRepository';
-import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {visibleReadStates} from '@app/api/read_state/ReadStateVisibility';
+import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 
 function threadScope(readState: ReadState | null | undefined): Record<string, unknown> {
 	if (readState?.flags == null) return {};
-	return {flags: readState.flags, ...(readState.guildId !== null ? {__thread_scoped: readState.guildId.toString()} : {})};
+	return {
+		flags: readState.flags,
+		...(readState.guildId !== null ? {__thread_scoped: readState.guildId.toString()} : {}),
+	};
 }
 
 function hadUnreadThrough(previous: ReadState | null, messageId: MessageID, unreadThrough: MessageID | null): boolean {
@@ -46,12 +49,22 @@ export class ReadStateService {
 		if (unscoped.length === 0) return rows;
 		const meta = await loadChannelMetas(unscoped.map((row) => row.channelId));
 		const hidden = new Set<ChannelID>();
-		await Promise.all(unscoped.map(async ({channelId}) => {
-			const channel = meta.get(channelId);
-			if (!channel?.guildId || (channel.promoted && !(await this.gatewayService.checkPermission({
-				guildId: channel.guildId, channelId, userId, permission: Permissions.VIEW_CHANNEL,
-			})))) hidden.add(channelId);
-		}));
+		await Promise.all(
+			unscoped.map(async ({channelId}) => {
+				const channel = meta.get(channelId);
+				if (
+					!channel?.guildId ||
+					(channel.promoted &&
+						!(await this.gatewayService.checkPermission({
+							guildId: channel.guildId,
+							channelId,
+							userId,
+							permission: Permissions.VIEW_CHANNEL,
+						})))
+				)
+					hidden.add(channelId);
+			}),
+		);
 		return rows.filter((row) => !hidden.has(row.channelId));
 	}
 

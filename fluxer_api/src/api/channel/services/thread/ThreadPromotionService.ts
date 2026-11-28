@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {deserialize, serialize} from 'node:v8';
-import {channelIdToMessageId, createChannelID, createUserID, type ChannelID, type GuildID, type MessageID} from '@app/api/BrandedTypes';
+import {
+	type ChannelID,
+	channelIdToMessageId,
+	createChannelID,
+	createUserID,
+	type GuildID,
+	type MessageID,
+	type UserID,
+} from '@app/api/BrandedTypes';
+import {Config} from '@app/api/Config';
 import {mapChannelToResponse} from '@app/api/channel/ChannelMappers';
 import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import type {AuthenticatedChannel, AuthenticatedThread} from '@app/api/channel/services/AuthenticatedChannel';
@@ -12,7 +21,6 @@ import {planThreadPromotionPermissions} from '@app/api/channel/services/thread/T
 import {getThreadPromotionSource} from '@app/api/channel/services/thread/ThreadPromotionSource';
 import type {ThreadServiceContext} from '@app/api/channel/services/thread/ThreadServiceContext';
 import {withRetryingLock} from '@app/api/channel/utils/RetryingLock';
-import {Config} from '@app/api/Config';
 import {SYSTEM_USER_ID} from '@app/api/constants/Core';
 import type {MessageEmbed, MessageRow} from '@app/api/database/types/MessageTypes';
 import type {ThreadPromotionRow} from '@app/api/database/types/ThreadTypes';
@@ -20,17 +28,19 @@ import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
 import type {GuildAuditLogChange} from '@app/api/guild/GuildAuditLogTypes';
 import {ChannelHelpers} from '@app/api/guild/services/channel/ChannelHelpers';
 import {contentModerationService} from '@app/api/infrastructure/ContentModerationService';
-import {createLimitMatchContext} from '@app/api/limits/LimitMatchContextBuilder';
 import {resolveLimitSafe} from '@app/api/limits/LimitConfigUtils';
+import {createLimitMatchContext} from '@app/api/limits/LimitMatchContextBuilder';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
-import {getMessageSearchService} from '@app/api/SearchFactory';
 import type {Channel} from '@app/api/models/Channel';
 import type {ThreadMember} from '@app/api/models/ThreadMember';
 import type {User} from '@app/api/models/User';
+import {getMessageSearchService} from '@app/api/SearchFactory';
+import {invalidateReadStateChannelMeta} from '@app/api/read_state/ReadStateChannelMeta';
 import {deleteThreadSearchDocuments} from '@app/api/search/thread/ThreadSearchService';
 import {assertAccountNotLimited} from '@app/api/user/AccountLimit';
 import {dispatchUserGuildSettingsUpdate} from '@app/api/user/UserGuildSettingsThreadView';
 import {mapWithConcurrency} from '@app/api/utils/ConcurrencyUtils';
+import {inputValidationErrorFromZodIssues} from '@app/api/Validator';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
 import {ChannelTypes, MessageFlags, MessageTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {GuildFeatures} from '@fluxer/constants/src/GuildConstants';
@@ -38,11 +48,9 @@ import {MAX_CHANNELS_PER_CATEGORY, MAX_GUILD_CHANNELS} from '@fluxer/constants/s
 import {MAX_THREAD_MEMBERS, ThreadMemberFlags} from '@fluxer/constants/src/ThreadConstants';
 import {canPromoteThread} from '@fluxer/constants/src/ThreadPermissionUtils';
 import {UserNotificationSettings} from '@fluxer/constants/src/UserConstants';
-import {inputValidationErrorFromZodIssues} from '@app/api/Validator';
 import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
 import {InvalidChannelTypeError} from '@fluxer/errors/src/domains/channel/InvalidChannelTypeError';
 import {MaxCategoryChannelsError} from '@fluxer/errors/src/domains/channel/MaxCategoryChannelsError';
-import {MaxGuildChannelsError} from '@fluxer/errors/src/domains/guild/MaxGuildChannelsError';
 import {ThreadPromotionConflictError} from '@fluxer/errors/src/domains/channel/ThreadPromotionConflictError';
 import {ThreadPromotionInProgressError} from '@fluxer/errors/src/domains/channel/ThreadPromotionInProgressError';
 import {ThreadPromotionNameConflictError} from '@fluxer/errors/src/domains/channel/ThreadPromotionNameConflictError';
@@ -51,7 +59,12 @@ import {UnknownChannelError} from '@fluxer/errors/src/domains/channel/UnknownCha
 import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
 import {MissingPermissionsError} from '@fluxer/errors/src/domains/core/MissingPermissionsError';
 import {ThrottledError} from '@fluxer/errors/src/domains/core/ThrottledError';
-import {PromotedTextChannelResponse, type PromoteThreadRequest, type PromoteThreadResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
+import {MaxGuildChannelsError} from '@fluxer/errors/src/domains/guild/MaxGuildChannelsError';
+import {
+	PromotedTextChannelResponse,
+	type PromoteThreadRequest,
+	type PromoteThreadResponse,
+} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import {ChannelNameType, GeneralChannelNameType} from '@fluxer/schema/src/primitives/ChannelValidators';
 import {makeBucket} from '@fluxer/snowflake/src/SnowflakeBuckets';
 
@@ -90,9 +103,14 @@ export class ThreadPromotionService {
 		}
 		const guildId = channel.guildId;
 		try {
-			return await withRetryingLock(this.ctx.cacheService, `thread-promotion:${guildId}`, () =>
-				this.promotions.withTransition(channel.id, () => this.promoteLocked(params, guildId)),
-			LOCK_TTL_SECONDS);
+			// The cache lock is per thread (the durable lock is per thread too): promoting two different
+			// threads in the same guild must not serialize or 409 each other.
+			return await withRetryingLock(
+				this.ctx.cacheService,
+				`thread-promotion:${channel.id}`,
+				() => this.promotions.withTransition(channel.id, () => this.promoteLocked(params, guildId)),
+				LOCK_TTL_SECONDS,
+			);
 		} catch (error) {
 			if (error instanceof ThrottledError) throw new ThreadPromotionInProgressError();
 			throw error;
@@ -101,8 +119,17 @@ export class ThreadPromotionService {
 
 	private authenticate(params: PromoteParams, channelId: ChannelID): Promise<AuthenticatedChannel> {
 		return this.ctx.channelAuth.getChannelAuthenticated({
-			userId: params.user.id, channelId, viewer: params.viewer, fresh: true,
+			userId: params.user.id,
+			channelId,
+			viewer: params.viewer,
+			fresh: true,
 		});
+	}
+
+	private async hasGuildPromotionAuthority(guildId: GuildID, userId: UserID): Promise<boolean> {
+		const permissions = await this.ctx.gatewayService.getUserPermissions({guildId, userId});
+		return (permissions & (Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD)) !== 0n &&
+			(permissions & Permissions.MANAGE_CHANNELS) !== 0n;
 	}
 
 	private async promoteLocked(params: PromoteParams, guildId: GuildID): Promise<PromoteThreadResponse> {
@@ -121,12 +148,26 @@ export class ThreadPromotionService {
 					? fallbackName
 					: slugifyDefaultChannelName(fallbackName);
 		const parsedName = (flexibleNames ? GeneralChannelNameType : ChannelNameType).safeParse(rawName);
-		if (!parsedName.success) throw inputValidationErrorFromZodIssues(parsedName.error.issues.map((issue) => ({...issue, path: ['name', ...issue.path]})));
+		if (!parsedName.success)
+			throw inputValidationErrorFromZodIssues(
+				parsedName.error.issues.map((issue) => ({...issue, path: ['name', ...issue.path]})),
+			);
 		const name = parsedName.data;
 		const idempotencyKey = params.body.idempotency_key.toLowerCase();
 		const categoryId = params.body.category_id ? createChannelID(BigInt(params.body.category_id)) : null;
-		if (journal && (journal.idempotency_key.toLowerCase() !== idempotencyKey || journal.actor_id !== params.user.id ||
-			journal.name !== name || journal.category_id !== categoryId)) {
+		// A promotion interrupted mid-flight (e.g. crashed between the channel CAS and publishing) can be
+		// resumed by the original promoter with the same key, or by a guild admin holding MANAGE_CHANNELS
+		// with a fresh key, so a crash never strands the journal.
+		const canResumeAsAdmin = journal !== null && journal.phase !== 'published' && journal.actor_id !== params.user.id &&
+			await this.hasGuildPromotionAuthority(guildId, params.user.id);
+		if (
+			journal &&
+			!canResumeAsAdmin &&
+			(journal.idempotency_key.toLowerCase() !== idempotencyKey ||
+				journal.actor_id !== params.user.id ||
+				journal.name !== name ||
+				journal.category_id !== categoryId)
+		) {
 			throw new ThreadPromotionConflictError();
 		}
 		if (channel.isThread()) {
@@ -143,15 +184,20 @@ export class ThreadPromotionService {
 					promotion_id: await this.ctx.snowflakeService.generate(),
 					idempotency_key: idempotencyKey,
 					actor_id: params.user.id,
-					name, category_id: categoryId,
+					name,
+					category_id: categoryId,
 					reason: params.auditLogReason,
 					member_ids: new Set(prepared.members.map((member) => member.userId)),
-					settings_member_ids: new Set(prepared.members.filter((member) => prepared.eligibleMembers.has(member.userId)).map((member) => member.userId)),
+					settings_member_ids: new Set(
+						prepared.members
+							.filter((member) => prepared.eligibleMembers.has(member.userId))
+							.map((member) => member.userId),
+					),
 					source_parent_name: thread.parent.name,
 					source_parent_last_message_id: null,
 					starter_row: null,
-					source_parent_updated: thread.parent.isThreadOnly() &&
-						thread.parent.lastMessageId === channelIdToMessageId(channel.id),
+					source_parent_updated:
+						thread.parent.isThreadOnly() && thread.parent.lastMessageId === channelIdToMessageId(channel.id),
 					phase: 'prepared',
 				};
 				if (!(await this.promotions.claim(journal))) throw new ThreadPromotionInProgressError();
@@ -182,6 +228,9 @@ export class ThreadPromotionService {
 				promotion_actor_id: params.user.id,
 			};
 			if (!(await channelData.promoteThreadRow(channel, newRow))) throw new ThreadPromotionInProgressError();
+			// The channel row now carries promotion_id: drop any cached read-state channel meta so the
+			// promoted flag is observed immediately.
+			invalidateReadStateChannelMeta(channel.id);
 			channel = await channelData.findUnique(channel.id, {fresh: true});
 			if (!channel || channel.promotionId !== journal.promotion_id) throw new ThreadPromotionInProgressError();
 		}
@@ -193,7 +242,8 @@ export class ThreadPromotionService {
 		const response = await this.mapChannel(auth.channel, params);
 		const source = await getThreadPromotionSource(this.ctx.channelAuth, auth.channel, params.user.id, params.viewer);
 		return {
-			status: 'promoted', channel_id: response.id,
+			status: 'promoted',
+			channel_id: response.id,
 			channel: source ? {...response, thread_promotion_source: source} : response,
 			...(source ? {source} : {}),
 		};
@@ -214,33 +264,58 @@ export class ThreadPromotionService {
 			this.ctx.guildRepository.listMembers(guildId),
 			this.ctx.guildRepository.listRoles(guildId),
 		]);
-		const category = categoryId === null ? null : channels.find(({id, type}) =>
-			id === categoryId && type === ChannelTypes.GUILD_CATEGORY);
+		const category =
+			categoryId === null
+				? null
+				: channels.find(({id, type}) => id === categoryId && type === ChannelTypes.GUILD_CATEGORY);
 		if (categoryId !== null && !category) {
 			throw InputValidationError.fromCode('category_id', ValidationErrorCodes.INVALID_PARENT_CHANNEL);
 		}
-		if (categoryId !== null && !(await this.ctx.gatewayService.checkPermission({
-			guildId, channelId: categoryId, userId: params.user.id, permission: Permissions.MANAGE_CHANNELS,
-		}))) {
+		if (
+			categoryId !== null &&
+			!(await this.ctx.gatewayService.checkPermission({
+				guildId,
+				channelId: categoryId,
+				userId: params.user.id,
+				permission: Permissions.MANAGE_CHANNELS,
+			}))
+		) {
 			throw new MissingPermissionsError();
 		}
 		const limitConfig = this.ctx.limitConfigService.getConfigSnapshot();
 		const limitCtx = createLimitMatchContext({user: null, guildFeatures: auth.guild?.features ?? null});
 		const maxChannels = resolveLimitSafe(limitConfig, limitCtx, 'max_guild_channels', MAX_GUILD_CHANNELS, 'guild');
-		const maxCategory = resolveLimitSafe(limitConfig, limitCtx, 'max_channels_per_category', MAX_CHANNELS_PER_CATEGORY, 'guild');
+		const maxCategory = resolveLimitSafe(
+			limitConfig,
+			limitCtx,
+			'max_channels_per_category',
+			MAX_CHANNELS_PER_CATEGORY,
+			'guild',
+		);
 		if (channels.length >= maxChannels) throw new MaxGuildChannelsError(maxChannels);
 		if (categoryId !== null && channels.filter((channel) => channel.parentId === categoryId).length >= maxCategory) {
 			throw new MaxCategoryChannelsError(maxCategory);
 		}
 		const ownedNames = new Set<string>();
 		await mapWithConcurrency(
-			channels.filter((channel) =>
-				channel.id !== auth.channel.id && channel.parentId === categoryId && TEXT_LIKE_CHANNEL_TYPES.has(channel.type)),
+			channels.filter(
+				(channel) =>
+					channel.id !== auth.channel.id &&
+					channel.parentId === categoryId &&
+					TEXT_LIKE_CHANNEL_TYPES.has(channel.type),
+			),
 			8,
 			async (channel) => {
-				if (channel.name && await this.ctx.gatewayService.checkPermission({
-					guildId, channelId: channel.id, userId: params.user.id, permission: Permissions.VIEW_CHANNEL,
-				})) ownedNames.add(channel.name.toLowerCase());
+				if (
+					channel.name &&
+					(await this.ctx.gatewayService.checkPermission({
+						guildId,
+						channelId: channel.id,
+						userId: params.user.id,
+						permission: Permissions.VIEW_CHANNEL,
+					}))
+				)
+					ownedNames.add(channel.name.toLowerCase());
 			},
 		);
 		if (ownedNames.has(name.toLowerCase())) {
@@ -253,7 +328,11 @@ export class ThreadPromotionService {
 			throw new ThreadPromotionNameConflictError(suggestions);
 		}
 		contentModerationService.scanText(name, {
-			userId: params.user.id, guildId, channelId: auth.channel.id, messageId: null, surface: 'profile_field',
+			userId: params.user.id,
+			guildId,
+			channelId: auth.channel.id,
+			messageId: null,
+			surface: 'profile_field',
 		});
 		const {overwrites, eligibleMembers} = planThreadPromotionPermissions({
 			guildId,
@@ -261,22 +340,28 @@ export class ThreadPromotionService {
 			actorId: params.user.id,
 			isPrivate: thread.state.isPrivate,
 			parent: thread.parent.toRow().permission_overwrites ?? new Map(),
-			category: category ? category.toRow().permission_overwrites ?? new Map() : null,
+			category: category ? (category.toRow().permission_overwrites ?? new Map()) : null,
 			members: guildMembers,
 			roles: new Map(roles.map((role) => [role.id, role.permissions])),
 			joined: new Set(members.map((member) => member.userId)),
 			now: new Date(),
 		});
 		const timelineId = channelIdToMessageId(auth.channel.id);
-		const sourceMessageId = thread.state.hasStarter && !thread.parent.isThreadOnly()
-			? thread.state.sourceMessageId ?? timelineId
-			: null;
-		const starterId = sourceMessageId || (thread.state.hasStarter && await messages.getMessage(auth.channel.id, timelineId))
-			? timelineId : null;
+		const sourceMessageId =
+			thread.state.hasStarter && !thread.parent.isThreadOnly() ? (thread.state.sourceMessageId ?? timelineId) : null;
+		const starterId =
+			sourceMessageId || (thread.state.hasStarter && (await messages.getMessage(auth.channel.id, timelineId)))
+				? timelineId
+				: null;
 		return {category, channels, members, eligibleMembers, overwrites, sourceMessageId, starterId};
 	}
 
-	private async finish(params: PromoteParams, guildId: GuildID, channel: Channel, journal: ThreadPromotionRow): Promise<void> {
+	private async finish(
+		params: PromoteParams,
+		guildId: GuildID,
+		channel: Channel,
+		journal: ThreadPromotionRow,
+	): Promise<void> {
 		const {channelData, threads} = this.ctx.channelRepository;
 		const parentId = channel.promotionSourceParentId;
 		const threadType = channel.promotionSourceThreadType;
@@ -304,7 +389,7 @@ export class ThreadPromotionService {
 			const parent = await channelData.findUnique(parentId, {fresh: true});
 			if (parent?.isThreadOnly()) {
 				const children = await threads.listParentThreads(parentId);
-				const sorted = children.map(({threadId}) => threadId).sort((a, b) => a < b ? 1 : -1);
+				const sorted = children.map(({threadId}) => threadId).sort((a, b) => (a < b ? 1 : -1));
 				let next: MessageID | null = null;
 				for (const id of sorted) {
 					if (await threads.findCanonicalThread(id, {parentId, guildId})) {
@@ -327,7 +412,9 @@ export class ThreadPromotionService {
 		}
 		const response = await this.mapChannel(canonical, params);
 		await dispatchThreadPromotion(this.ctx.gatewayService, {
-			guild_id: guildId.toString(), channel_id: channel.id.toString(), promotion_id: journal.promotion_id.toString(),
+			guild_id: guildId.toString(),
+			channel_id: channel.id.toString(),
+			promotion_id: journal.promotion_id.toString(),
 			channel: response,
 			source: {
 				parent_id: parentId.toString(),
@@ -338,17 +425,26 @@ export class ThreadPromotionService {
 				promoter_id: journal.actor_id.toString(),
 				member_ids: [...(journal.member_ids ?? [])].map(String),
 			},
-			source_parent_update: journal.source_parent_updated ? {
-				id: parentId.toString(),
-				guild_id: guildId.toString(),
-				last_message_id: parentLastMessageId?.toString() ?? null,
-			} : null,
+			source_parent_update: journal.source_parent_updated
+				? {
+						id: parentId.toString(),
+						guild_id: guildId.toString(),
+						last_message_id: parentLastMessageId?.toString() ?? null,
+					}
+				: null,
 		});
 		await this.ctx.guildAuditLogService.createLog({
-			guildId, userId: journal.actor_id, actionType: AuditLogActionType.THREAD_PROMOTE,
-			logId: journal.promotion_id, targetId: channel.id.toString(), auditLogReason: journal.reason,
+			guildId,
+			userId: journal.actor_id,
+			actionType: AuditLogActionType.THREAD_PROMOTE,
+			logId: journal.promotion_id,
+			targetId: channel.id.toString(),
+			auditLogReason: journal.reason,
 			changes: this.promotionAuditChanges({
-				threadType, threadName: channel.promotionSourceThreadName, parentId, response,
+				threadType,
+				threadName: channel.promotionSourceThreadName,
+				parentId,
+				response,
 			}),
 			metadata: {
 				promotion_id: journal.promotion_id.toString(),
@@ -383,48 +479,81 @@ export class ThreadPromotionService {
 		const messageId = channelIdToMessageId(channelId);
 		const copiedKeys: Array<string> = [];
 		try {
-			return await new MessageWriteLock(this.ctx.cacheService, messages).withFreshMessage(parentId, sourceMessageId, async (source) => {
-				const row = source?.toRow();
-				const cloneMedia = async (attachments: NonNullable<typeof source>['attachments'], embeds: Array<MessageEmbed> | null) => {
-					const copies = await cloneAttachments(attachments, parentId, channelId, storageService, snowflakeService, copiedKeys);
-					if (copies.length !== attachments.length) throw new ThreadPromotionSourceUnavailableError();
-					if (embeds) await cloneOwnedEmbedAttachments(embeds, parentId, channelId, storageService, snowflakeService, copiedKeys);
-					return copies.length > 0 ? copies : null;
-				};
-				const attachments = await cloneMedia(source?.attachments ?? [], row?.embeds ?? null);
-				for (const [index, snapshot] of (row?.message_snapshots ?? []).entries()) {
-					snapshot.attachments = await cloneMedia(source?.messageSnapshots[index]?.attachments ?? [], snapshot.embeds);
-				}
-				const starter: MessageRow = {
-					channel_id: channelId, bucket: makeBucket(messageId), message_id: messageId,
-					author_id: row?.author_id ?? SYSTEM_USER_ID,
-					type: row?.type === MessageTypes.REPLY ? MessageTypes.REPLY : MessageTypes.DEFAULT,
-					content: row?.content ?? (source ? null : 'Original message was deleted.'),
-					webhook_id: row?.webhook_id ?? null,
-					webhook_name: row?.webhook_name ?? null,
-					webhook_avatar_hash: row?.webhook_avatar_hash ?? null,
-					edited_timestamp: row?.edited_timestamp ?? null,
-					pinned_timestamp: null,
-					flags: (row?.flags ?? 0) & PRESERVED_STARTER_FLAGS,
-					mention_everyone: row?.mention_everyone ?? false,
-					mention_users: row?.mention_users ?? null,
-					mention_roles: row?.mention_roles ?? null,
-					mention_channels: row?.mention_channels ?? null,
-					attachments, embeds: row?.embeds ?? null, sticker_items: row?.sticker_items ?? null,
-					message_reference: row?.message_reference ?? null, message_snapshots: row?.message_snapshots ?? null,
-					call: null, has_reaction: false, version: 1, promotion_origin_copy: true,
-				};
-				// Persist the exact captured data before changing channel type so a replay can
-				// materialize the starter even if the original message is edited or removed.
-				const serialized = serialize(starter);
-				await this.promotions.stageStarter(channelId, serialized);
-				return serialized;
-			});
+			return await new MessageWriteLock(this.ctx.cacheService, messages).withFreshMessage(
+				parentId,
+				sourceMessageId,
+				async (source) => {
+					const row = source?.toRow();
+					const cloneMedia = async (
+						attachments: NonNullable<typeof source>['attachments'],
+						embeds: Array<MessageEmbed> | null,
+					) => {
+						const copies = await cloneAttachments(
+							attachments,
+							parentId,
+							channelId,
+							storageService,
+							snowflakeService,
+							copiedKeys,
+						);
+						if (copies.length !== attachments.length) throw new ThreadPromotionSourceUnavailableError();
+						if (embeds)
+							await cloneOwnedEmbedAttachments(
+								embeds,
+								parentId,
+								channelId,
+								storageService,
+								snowflakeService,
+								copiedKeys,
+							);
+						return copies.length > 0 ? copies : null;
+					};
+					const attachments = await cloneMedia(source?.attachments ?? [], row?.embeds ?? null);
+					for (const [index, snapshot] of (row?.message_snapshots ?? []).entries()) {
+						snapshot.attachments = await cloneMedia(
+							source?.messageSnapshots[index]?.attachments ?? [],
+							snapshot.embeds,
+						);
+					}
+					const starter: MessageRow = {
+						channel_id: channelId,
+						bucket: makeBucket(messageId),
+						message_id: messageId,
+						author_id: row?.author_id ?? SYSTEM_USER_ID,
+						type: row?.type === MessageTypes.REPLY ? MessageTypes.REPLY : MessageTypes.DEFAULT,
+						content: row?.content ?? (source ? null : 'Original message was deleted.'),
+						webhook_id: row?.webhook_id ?? null,
+						webhook_name: row?.webhook_name ?? null,
+						webhook_avatar_hash: row?.webhook_avatar_hash ?? null,
+						edited_timestamp: row?.edited_timestamp ?? null,
+						pinned_timestamp: null,
+						flags: (row?.flags ?? 0) & PRESERVED_STARTER_FLAGS,
+						mention_everyone: row?.mention_everyone ?? false,
+						mention_users: row?.mention_users ?? null,
+						mention_roles: row?.mention_roles ?? null,
+						mention_channels: row?.mention_channels ?? null,
+						attachments,
+						embeds: row?.embeds ?? null,
+						sticker_items: row?.sticker_items ?? null,
+						message_reference: row?.message_reference ?? null,
+						message_snapshots: row?.message_snapshots ?? null,
+						call: null,
+						has_reaction: false,
+						version: 1,
+						promotion_origin_copy: true,
+					};
+					// Persist the exact captured data before changing channel type so a replay can
+					// materialize the starter even if the original message is edited or removed.
+					const serialized = serialize(starter);
+					await this.promotions.stageStarter(channelId, serialized);
+					return serialized;
+				},
+			);
 		} catch (error) {
-			const stored = await this.promotions.get(channelId);
-			if (stored?.starter_row == null) {
-				await Promise.allSettled(copiedKeys.map((key) => storageService.deleteObject(Config.s3.buckets.cdn, key)));
-			}
+			// Always delete this attempt's cloned CDN objects: they are not referenced by any stored
+			// starter blob (a blob is only persisted after all clones succeeded), so keeping them would
+			// leak storage on every retry, including retries where an earlier attempt already staged one.
+			await Promise.allSettled(copiedKeys.map((key) => storageService.deleteObject(Config.s3.buckets.cdn, key)));
 			throw error;
 		}
 	}
@@ -446,18 +575,31 @@ export class ThreadPromotionService {
 
 	private async migrateSettings(channel: Channel, guildId: GuildID, member: ThreadMember): Promise<void> {
 		const flags = member.flags;
-		const notifications = flags & ThreadMemberFlags.NO_MESSAGES ? UserNotificationSettings.NO_MESSAGES
-			: flags & ThreadMemberFlags.ONLY_MENTIONS ? UserNotificationSettings.ONLY_MENTIONS
-			: flags & ThreadMemberFlags.ALL_MESSAGES ? UserNotificationSettings.ALL_MESSAGES : UserNotificationSettings.INHERIT;
+		const notifications =
+			flags & ThreadMemberFlags.NO_MESSAGES
+				? UserNotificationSettings.NO_MESSAGES
+				: flags & ThreadMemberFlags.ONLY_MENTIONS
+					? UserNotificationSettings.ONLY_MENTIONS
+					: flags & ThreadMemberFlags.ALL_MESSAGES
+						? UserNotificationSettings.ALL_MESSAGES
+						: UserNotificationSettings.INHERIT;
 		if (notifications === UserNotificationSettings.INHERIT && !member.muted && member.muteConfig === null) {
 			return;
 		}
 		const settings = await this.ctx.userRepository.mutateGuildSettings(member.userId, guildId, (current) => {
 			const row = current?.toRow() ?? {
-				user_id: member.userId, guild_id: guildId, version: 1,
-				message_notifications: UserNotificationSettings.INHERIT, muted: false, mute_config: null, mobile_push: true,
-				suppress_everyone: false, suppress_roles: false, hide_muted_channels: false,
-				channel_overrides: null, unread_badges: null,
+				user_id: member.userId,
+				guild_id: guildId,
+				version: 1,
+				message_notifications: UserNotificationSettings.INHERIT,
+				muted: false,
+				mute_config: null,
+				mobile_push: true,
+				suppress_everyone: false,
+				suppress_roles: false,
+				hide_muted_channels: false,
+				channel_overrides: null,
+				unread_badges: null,
 			};
 			const overrides = new Map(row.channel_overrides);
 			const prior = overrides.get(channel.id);
@@ -465,7 +607,7 @@ export class ThreadPromotionService {
 				collapsed: prior?.collapsed ?? false,
 				message_notifications: prior?.message_notifications ?? notifications,
 				muted: prior?.muted ?? member.muted,
-				mute_config: prior ? prior.mute_config : member.muteConfig?.toMuteConfig() ?? null,
+				mute_config: prior ? prior.mute_config : (member.muteConfig?.toMuteConfig() ?? null),
 				unread_badges: prior?.unread_badges ?? null,
 				flags: prior?.flags ?? null,
 			});
@@ -476,7 +618,10 @@ export class ThreadPromotionService {
 
 	private async mapChannel(channel: Channel, params: PromoteParams) {
 		const mapped = await mapChannelToResponse({
-			channel, currentUserId: params.user.id, userCacheService: this.ctx.userCacheService, requestCache: params.requestCache,
+			channel,
+			currentUserId: params.user.id,
+			userCacheService: this.ctx.userCacheService,
+			requestCache: params.requestCache,
 		});
 		return PromotedTextChannelResponse.parse(mapped);
 	}

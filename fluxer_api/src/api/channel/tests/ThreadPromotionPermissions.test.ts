@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {createGuildID, createRoleID, createUserID, type RoleID, type UserID} from '@app/api/BrandedTypes';
-import {planThreadPromotionPermissions, promotionChannelPermissions} from '@app/api/channel/services/thread/ThreadPromotionPermissions';
+import {
+	planThreadPromotionPermissions,
+	promotionChannelPermissions,
+} from '@app/api/channel/services/thread/ThreadPromotionPermissions';
 import type {PermissionOverwrite} from '@app/api/database/types/ChannelTypes';
 import {ChannelOverwriteTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {ThreadPermissionFlags} from '@fluxer/constants/src/ThreadPermissionUtils';
@@ -42,11 +45,23 @@ const parent = new Map<RoleID | UserID, PermissionOverwrite>([
 
 function plan(extra: Partial<Parameters<typeof planThreadPromotionPermissions>[0]> = {}) {
 	return planThreadPromotionPermissions({
-		guildId, ownerId, actorId: ownerId, isPrivate: true, parent, category: null,
-		roles, now, joined: new Set([joined, lost]),
+		guildId,
+		ownerId,
+		actorId: ownerId,
+		isPrivate: true,
+		parent,
+		category: null,
+		roles,
+		now,
+		joined: new Set([joined, lost]),
 		members: [
-			member(ownerId), member(joined), member(lost, [restricted]), member(nonmember), member(mod, [moderator]),
-			member(timedOut, [moderator], new Date(now.getTime() + 10_000)), member(administrator, [admin]),
+			member(ownerId),
+			member(joined),
+			member(lost, [restricted]),
+			member(nonmember),
+			member(mod, [moderator]),
+			member(timedOut, [moderator], new Date(now.getTime() + 10_000)),
+			member(administrator, [admin]),
 		],
 		...extra,
 	});
@@ -63,7 +78,9 @@ describe('promotion permission planning', () => {
 		expect(overwrites.has(administrator)).toBe(false);
 		expect(overwrites.has(lost)).toBe(false);
 		expect(overwrites.has(timedOut)).toBe(false);
-		expect(promotionChannelPermissions(view | history, everyone, member(nonmember), overwrites) & (view | history)).toBe(0n);
+		expect(
+			promotionChannelPermissions(view | history, everyone, member(nonmember), overwrites) & (view | history),
+		).toBe(0n);
 	});
 
 	it('removes category visibility grants for private threads and preserves other overwrite bits', () => {
@@ -97,7 +114,8 @@ describe('promotion permission planning', () => {
 
 	it('rejects a private allowlist above 10,000 overwrites', () => {
 		const members = Array.from({length: 10_000}, (_, index) => member(createUserID(BigInt(index + 100))));
-		expect(() => plan({members: [member(ownerId), ...members], joined: new Set(members.map(({userId}) => userId))}))
-			.toThrow(ThreadPromotionOverwriteLimitError);
+		expect(() =>
+			plan({members: [member(ownerId), ...members], joined: new Set(members.map(({userId}) => userId))}),
+		).toThrow(ThreadPromotionOverwriteLimitError);
 	});
 });

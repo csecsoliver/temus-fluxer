@@ -33,6 +33,9 @@ export const PromoteThreadResponse = z.strictObject({
 
 export type PromoteThreadResponse = z.infer<typeof PromoteThreadResponse>;
 
+// Client-facing THREAD_PROMOTED dispatch. It intentionally omits `source_parent_update`: that field only
+// exists on the gateway RPC ingress (ThreadPromotionIngress) and is translated into a CHANNEL_UPDATE by
+// the gateway, so it must not appear in events sent to clients.
 export const ThreadPromotedDispatch = z.discriminatedUnion('action', [
 	z.strictObject({
 		action: z.literal('upsert'),

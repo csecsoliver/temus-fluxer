@@ -725,7 +725,10 @@ export class ThreadRepository {
 		return new ThreadPromotionRepository().withTransition(threadId, () => this.addLiveMembers(threadId, members), true);
 	}
 
-	private async addLiveMembers(threadId: ChannelID, members: Array<CreateThreadMember>): Promise<ThreadMemberAddResult | null> {
+	private async addLiveMembers(
+		threadId: ChannelID,
+		members: Array<CreateThreadMember>,
+	): Promise<ThreadMemberAddResult | null> {
 		if (!(await this.findCanonicalThread(threadId))) return null;
 		const unique = [...new Map(members.map((member) => [member.userId, member])).values()];
 		const joinTimestamp = new Date();
@@ -788,7 +791,11 @@ export class ThreadRepository {
 	}
 
 	async removeMembers(threadId: ChannelID, userIds: Array<UserID>): Promise<ThreadMemberRemoveResult> {
-		return new ThreadPromotionRepository().withTransition(threadId, () => this.removeLiveMembers(threadId, userIds), true);
+		return new ThreadPromotionRepository().withTransition(
+			threadId,
+			() => this.removeLiveMembers(threadId, userIds),
+			true,
+		);
 	}
 
 	private async removeLiveMembers(threadId: ChannelID, userIds: Array<UserID>): Promise<ThreadMemberRemoveResult> {
@@ -890,10 +897,17 @@ export class ThreadRepository {
 	}
 
 	async updateMemberSettings(expected: ThreadMember, patch: ThreadMemberSettingsPatch): Promise<ThreadMember | null> {
-		return new ThreadPromotionRepository().withTransition(expected.threadId, () => this.updateLiveMemberSettings(expected, patch), true);
+		return new ThreadPromotionRepository().withTransition(
+			expected.threadId,
+			() => this.updateLiveMemberSettings(expected, patch),
+			true,
+		);
 	}
 
-	private async updateLiveMemberSettings(expected: ThreadMember, patch: ThreadMemberSettingsPatch): Promise<ThreadMember | null> {
+	private async updateLiveMemberSettings(
+		expected: ThreadMember,
+		patch: ThreadMemberSettingsPatch,
+	): Promise<ThreadMember | null> {
 		if (!(await this.findCanonicalThread(expected.threadId, expected))) return null;
 		const ops: Partial<{flags: DbOp<number>; muted: DbOp<boolean>; mute_config: DbOp<ThreadMemberRow['mute_config']>}> =
 			{};
@@ -952,10 +966,18 @@ export class ThreadRepository {
 	}
 
 	async setThreadType(threadId: ChannelID, type: number, parentId?: ChannelID): Promise<ThreadState | null> {
-		return new ThreadPromotionRepository().withTransition(threadId, () => this.setLiveThreadType(threadId, type, parentId), true);
+		return new ThreadPromotionRepository().withTransition(
+			threadId,
+			() => this.setLiveThreadType(threadId, type, parentId),
+			true,
+		);
 	}
 
-	private async setLiveThreadType(threadId: ChannelID, type: number, parentId?: ChannelID): Promise<ThreadState | null> {
+	private async setLiveThreadType(
+		threadId: ChannelID,
+		type: number,
+		parentId?: ChannelID,
+	): Promise<ThreadState | null> {
 		for (let attempt = 0; attempt < STATE_CAS_ATTEMPTS; attempt++) {
 			const current = await this.getState(threadId);
 			if (!current || (parentId !== undefined && current.parentId !== parentId)) return null;
@@ -1055,18 +1077,22 @@ export class ThreadRepository {
 		expected?: {parentId: ChannelID | null; guildId: GuildID | null},
 		beforePurge?: () => Promise<void>,
 	): Promise<boolean> {
-		return new ThreadPromotionRepository().withTransition(threadId, async () => {
-			const channel = await this.findCanonicalThread(threadId, expected);
-			if (!channel || channel.guild_id === null || channel.parent_id === null) return false;
-			const state = await this.getState(threadId);
-			if (state && (state.parentId !== channel.parent_id || state.guildId !== channel.guild_id)) return false;
-			await beforePurge?.();
-			await this.messages.deleteAllChannelMessages(threadId);
-			await this.detachThreadState(threadId, channel.guild_id, channel.parent_id, channel.type, state);
-			await this.channelData.delete(threadId, channel.guild_id, channel.type);
-			await this.deleteParentDiscovery(channel.parent_id, threadId);
-			return true;
-		}, true);
+		return new ThreadPromotionRepository().withTransition(
+			threadId,
+			async () => {
+				const channel = await this.findCanonicalThread(threadId, expected);
+				if (!channel || channel.guild_id === null || channel.parent_id === null) return false;
+				const state = await this.getState(threadId);
+				if (state && (state.parentId !== channel.parent_id || state.guildId !== channel.guild_id)) return false;
+				await beforePurge?.();
+				await this.messages.deleteAllChannelMessages(threadId);
+				await this.detachThreadState(threadId, channel.guild_id, channel.parent_id, channel.type, state);
+				await this.channelData.delete(threadId, channel.guild_id, channel.type);
+				await this.deleteParentDiscovery(channel.parent_id, threadId);
+				return true;
+			},
+			true,
+		);
 	}
 
 	async detachPromotedThread(

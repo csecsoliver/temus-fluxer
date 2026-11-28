@@ -37,19 +37,29 @@ export class MessageAuthorRepository {
 		}>
 	> {
 		const queries = [MessagesByAuthorV2, OriginMessagesByAuthor].map((table) =>
-			listMessagesByAuthorQuery(table, limit + 1, lastMessageId !== undefined));
-		const pages = await Promise.all(queries.map((query) =>
-			fetchMany<{channel_id: bigint; message_id: bigint}>(query.bind({
-				author_id: authorId, ...(lastMessageId === undefined ? {} : {last_message_id: lastMessageId}),
-			})),
-		));
-		const results = pages.flat().sort((a, b) => a.message_id > b.message_id ? -1 : a.message_id < b.message_id ? 1 : 0);
+			listMessagesByAuthorQuery(table, limit + 1, lastMessageId !== undefined),
+		);
+		const pages = await Promise.all(
+			queries.map((query) =>
+				fetchMany<{channel_id: bigint; message_id: bigint}>(
+					query.bind({
+						author_id: authorId,
+						...(lastMessageId === undefined ? {} : {last_message_id: lastMessageId}),
+					}),
+				),
+			),
+		);
+		const results = pages
+			.flat()
+			.sort((a, b) => (a.message_id > b.message_id ? -1 : a.message_id < b.message_id ? 1 : 0));
 		// Keep equal IDs on the same page so existing exclusive snowflake cursors retain both copies.
 		const boundary = results[limit - 1]?.message_id;
-		return results.filter((row, index) => index < limit || row.message_id === boundary).map((row) => ({
-			channelId: createChannelID(row.channel_id),
-			messageId: createMessageID(row.message_id),
-		}));
+		return results
+			.filter((row, index) => index < limit || row.message_id === boundary)
+			.map((row) => ({
+				channelId: createChannelID(row.channel_id),
+				messageId: createMessageID(row.message_id),
+			}));
 	}
 
 	async anonymizeMessage(channelId: ChannelID, messageId: MessageID, newAuthorId: UserID): Promise<void> {
@@ -59,7 +69,11 @@ export class MessageAuthorRepository {
 		if (message.authorId != null) {
 			await deleteOneOrMany(
 				message.promotionOriginCopy
-					? OriginMessagesByAuthor.deleteByPk({author_id: message.authorId, message_id: messageId, channel_id: channelId})
+					? OriginMessagesByAuthor.deleteByPk({
+							author_id: message.authorId,
+							message_id: messageId,
+							channel_id: channelId,
+						})
 					: MessagesByAuthorV2.deleteByPk({author_id: message.authorId, message_id: messageId}),
 			);
 		}

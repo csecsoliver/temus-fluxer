@@ -44,7 +44,12 @@ export class ChannelRequestService {
 		});
 		const response = await this.maskedChannelResponse(channel, params);
 		if (channel.promotionId !== null) {
-			const source = await getThreadPromotionSource(this.channelService.channelData.auth, channel, params.userId, params.viewer);
+			const source = await getThreadPromotionSource(
+				this.channelService.channelData.auth,
+				channel,
+				params.userId,
+				params.viewer,
+			);
 			if (source) response.thread_promotion_source = source;
 		}
 		return response;

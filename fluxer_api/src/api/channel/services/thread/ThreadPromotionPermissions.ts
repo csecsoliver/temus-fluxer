@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {guildIdToRoleId, type GuildID, type RoleID, type UserID} from '@app/api/BrandedTypes';
+import {type GuildID, guildIdToRoleId, type RoleID, type UserID} from '@app/api/BrandedTypes';
 import type {PermissionOverwrite} from '@app/api/database/types/ChannelTypes';
 import {ChannelOverwriteTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {isThreadModerator, THREAD_AWARE_ALL_PERMISSIONS} from '@fluxer/constants/src/ThreadPermissionUtils';
@@ -93,11 +93,12 @@ export function planThreadPromotionPermissions(params: {
 				timedOut: communicationDisabledUntil !== null && communicationDisabledUntil > params.now,
 			});
 			if ((source & Permissions.VIEW_CHANNEL) === 0n || (!params.joined.has(userId) && !moderator)) continue;
-			const categoryAccess = params.category === null
-				? ACCESS
-				: promotionChannelPermissions(base, everyoneId, member, params.category) & ACCESS;
+			const categoryAccess =
+				params.category === null
+					? ACCESS
+					: promotionChannelPermissions(base, everyoneId, member, params.category) & ACCESS;
 			if ((categoryAccess & Permissions.VIEW_CHANNEL) === 0n) continue;
-			const grantedAccess = (source & categoryAccess) & ACCESS;
+			const grantedAccess = source & categoryAccess & ACCESS;
 			if (!bypass) {
 				const existing = overwrites.get(userId);
 				overwrites.set(userId, {

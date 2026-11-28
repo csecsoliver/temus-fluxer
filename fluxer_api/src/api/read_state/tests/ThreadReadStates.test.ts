@@ -187,7 +187,10 @@ describe('thread read states', () => {
 			last_message_id: sent.id,
 		});
 		expect(follower.read_states.find((readState) => readState.id === s.thread.id)?.flags ?? 0).not.toBe(THREAD_FLAGS);
-		const channel = await threadsRequest<ChannelResponse>(harness, s.member.token).get(`/channels/${s.thread.id}`).expect(200).execute();
+		const channel = await threadsRequest<ChannelResponse>(harness, s.member.token)
+			.get(`/channels/${s.thread.id}`)
+			.expect(200)
+			.execute();
 		expect(channel.last_message_id).toBe(sent.id);
 		const promotedAt = channel.thread_promotion?.promoted_at;
 		expect(promotedAt).toBeDefined();

@@ -95,7 +95,7 @@ export class ChannelDataRepository {
 			);
 			if (applied) return this.afterWrite({...data, version});
 			const live = await this.fetchRow(channelId);
-			expectedType = live?.type === base?.type ? live?.type ?? null : null;
+			expectedType = live?.type === base?.type ? (live?.type ?? null) : null;
 		}
 		throw new UnknownChannelError();
 	}
@@ -106,8 +106,10 @@ export class ChannelDataRepository {
 		return executeConditional(
 			Channels.conditionalPatchByPk(
 				{channel_id: previous.id, soft_deleted: false},
-				{...buildPatchFromData(row, previous.toRow(), CHANNEL_COLUMNS, CHANNEL_PK),
-					version: Db.set(nextVersion(previous.version))},
+				{
+					...buildPatchFromData(row, previous.toRow(), CHANNEL_COLUMNS, CHANNEL_PK),
+					version: Db.set(nextVersion(previous.version)),
+				},
 				{type: previous.type, parent_id: previous.parentId, guild_id: previous.guildId, version: previous.version},
 			),
 		);

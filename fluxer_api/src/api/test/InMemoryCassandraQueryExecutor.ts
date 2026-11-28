@@ -3,7 +3,7 @@
 import {getKvMeta} from '@app/api/database/CassandraMetaRegistry';
 import type {CassandraQueryExecutorForTesting} from '@app/api/database/CassandraQueryExecution';
 import type {CassandraParams, KvQueryCondition, KvQueryMeta, PreparedQuery} from '@app/api/database/CassandraTypes';
-import {getStatementMeta, isConditionalQuery} from '@app/api/database/CassandraTypes';
+import {getStatementMeta, isConditionalQuery, validateTtlSeconds} from '@app/api/database/CassandraTypes';
 import {lwtRows, writeKeys} from '@app/api/database/capture/CaptureKeys';
 import {matchesWhere, normalizeCql, rowComparator, valuesEqual} from '@app/api/database/PostgresKvQueryExecutor';
 
@@ -108,6 +108,10 @@ function parseRawMeta(cql: string): KvQueryMeta<Row> | null {
 
 export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorForTesting {
 	private readonly tables = new Map<string, Map<string, Row>>();
+	// Mirrors the Postgres KV executor: rows carry an expires_at, and an expired row is treated as
+	// absent by reads, conditional writes and insert-if-not-exists.
+	private readonly expiries = new Map<string, Map<string, number>>();
+	private clockOffsetMs = 0;
 	readonly executed: Array<KvQueryMeta> = [];
 	countStatements(statement: string): number {
 		return this.executed.filter((meta) => `${meta.action}:${meta.table.name}` === statement).length;
@@ -115,7 +119,48 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 
 	reset(): void {
 		this.tables.clear();
+		this.expiries.clear();
+		this.clockOffsetMs = 0;
 		this.executed.length = 0;
+	}
+
+	private now(): number {
+		return Date.now() + this.clockOffsetMs;
+	}
+
+	/** Advances the executor clock so TTL-expiry behaviour can be tested without sleeping. */
+	advanceClockForTesting(ms: number): void {
+		this.clockOffsetMs += ms;
+	}
+
+	private expiryTable(tableName: string): Map<string, number> {
+		let table = this.expiries.get(tableName);
+		if (!table) {
+			table = new Map();
+			this.expiries.set(tableName, table);
+		}
+		return table;
+	}
+
+	private expiresAtMs(meta: KvQueryMeta, params: CassandraParams): number {
+		const ttlParam = meta.ttlParamName;
+		if (ttlParam !== undefined) {
+			const raw = params[ttlParam];
+			if (typeof raw !== 'number') {
+				throw new Error(`TTL parameter ${ttlParam} must be a number`);
+			}
+			const ttlSeconds = validateTtlSeconds(raw);
+			// A zero TTL clears expiry unless the table declares a default, matching the Postgres path.
+			if (ttlSeconds === 0) return Number.POSITIVE_INFINITY;
+			return this.now() + ttlSeconds * 1000;
+		}
+		const defaultTtl = meta.table.defaultTtlSeconds;
+		return defaultTtl === undefined ? Number.POSITIVE_INFINITY : this.now() + defaultTtl * 1000;
+	}
+
+	private isExpired(tableName: string, key: string): boolean {
+		const expiresAt = this.expiries.get(tableName)?.get(key);
+		return expiresAt !== undefined && expiresAt <= this.now();
 	}
 
 	private table(meta: KvQueryMeta): Map<string, Row> {
@@ -225,17 +270,21 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 		const table = this.table(meta);
 		const next = this.rowFromParams(meta, params);
 		const key = pkKey(meta, next);
-		if (ifNotExists && table.has(key)) {
+		const existing = table.get(key);
+		const live = existing !== undefined && !this.isExpired(meta.table.name, key);
+		if (ifNotExists && live) {
 			return false;
 		}
-		table.set(key, {...(table.get(key) ?? {}), ...next});
+		// An expired row is absent: replace it instead of merging into the stale data.
+		table.set(key, live ? {...existing, ...next} : {...next});
+		this.expiryTable(meta.table.name).set(key, this.expiresAtMs(meta, params));
 		return true;
 	}
 
 	private mutateConditionally(meta: KvQueryMeta, params: CassandraParams): boolean {
 		const table = this.table(meta);
 		const key = this.keyFromParams(meta, params);
-		const row = table.get(key);
+		const row = this.isExpired(meta.table.name, key) ? undefined : table.get(key);
 		if (!matchesConditions(row, meta.conditions, params)) {
 			return false;
 		}
@@ -243,6 +292,7 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 			this.patch(meta, params);
 		} else {
 			table.delete(key);
+			this.expiryTable(meta.table.name).delete(key);
 		}
 		return true;
 	}
@@ -254,29 +304,42 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 		}
 		const table = this.table(meta);
 		const updates = new Map<string, Row | null>();
+		const entryExpiries = new Map<string, number>();
 		for (const entry of entries) {
+			const isDelete = entry.action === 'delete';
 			const pk = Object.fromEntries(entry.pk.map(({col, param}) => [col, params[param]]));
 			const key = pkKey(meta, pk);
 			if (updates.has(key)) throw new Error('Conditional batches cannot repeat a row');
-			const row = table.get(key);
+			const stored = table.get(key);
+			const live = stored !== undefined && !this.isExpired(meta.table.name, key);
 			if (entry.action === 'insert') {
-				if (row) return false;
+				if (live) return false;
 			} else {
-				if (!matchesConditions(row, entry.conditions, params)) return false;
-				if (entry.action === 'delete') {
+				if (!live || !matchesConditions(stored, entry.conditions, params)) return false;
+				if (isDelete) {
 					updates.set(key, null);
 					continue;
 				}
 			}
-			const updated = {...row};
+			const updated = live ? {...stored} : {};
 			for (const {col, param} of entry.action === 'insert' ? entry.values : entry.patch) {
 				updated[col] = cloneValue(params[param]);
 			}
 			updates.set(key, updated);
+			if (!isDelete) {
+				entryExpiries.set(key, this.expiresAtMs({...meta, ttlParamName: entry.ttlParamName}, params));
+			}
 		}
+		const expiries = this.expiryTable(meta.table.name);
 		for (const [key, row] of updates) {
-			if (row === null) table.delete(key);
-			else table.set(key, row);
+			if (row === null) {
+				table.delete(key);
+				expiries.delete(key);
+			} else {
+				table.set(key, row);
+				const expiresAt = entryExpiries.get(key);
+				if (expiresAt !== undefined) expiries.set(key, expiresAt);
+			}
 		}
 		return true;
 	}
@@ -284,12 +347,19 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 	private patch(meta: KvQueryMeta, params: CassandraParams): void {
 		const table = this.table(meta);
 		const key = this.keyFromParams(meta, params);
+		const stored = table.get(key);
+		const live = stored !== undefined && !this.isExpired(meta.table.name, key);
 		const row =
-			table.get(key) ?? this.rowFromParams({...meta, table: {...meta.table, columns: meta.table.primaryKey}}, params);
+			live ? stored : this.rowFromParams({...meta, table: {...meta.table, columns: meta.table.primaryKey}}, params);
 		for (const column of meta.patchKeys ?? []) {
 			row[column] = column in params ? cloneValue(params[column]) : null;
 		}
 		table.set(key, row);
+		// Patches keep the later of the existing expiry and the (default) TTL, like the Postgres path.
+		const existing = this.expiryTable(meta.table.name).get(key) ?? Number.NEGATIVE_INFINITY;
+		const computed = this.expiresAtMs(meta, params);
+		const next = Math.max(existing, computed);
+		this.expiryTable(meta.table.name).set(key, next === Number.NEGATIVE_INFINITY ? Number.POSITIVE_INFINITY : next);
 	}
 
 	private delete(meta: KvQueryMeta, params: CassandraParams): void {
@@ -302,8 +372,10 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 	}
 
 	private select(meta: KvQueryMeta, params: CassandraParams): Array<Row> {
-		let rows = [...this.table(meta).values()]
-			.filter((row) => matchesWhere(row, meta.where, params))
+		const tableName = meta.table.name;
+		let rows = [...this.table(meta).entries()]
+			.filter(([key, row]) => !this.isExpired(tableName, key) && matchesWhere(row, meta.where, params))
+			.map(([, row]) => row)
 			.sort(rowComparator(meta));
 		if (typeof meta.limit === 'number') {
 			rows = rows.slice(0, meta.limit);

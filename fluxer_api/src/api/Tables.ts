@@ -293,14 +293,14 @@ import {
 	THREADS_BY_PARENT_COLUMNS,
 	type ThreadMemberRow,
 	type ThreadMembersByUserRow,
+	type ThreadMessageLinkRow,
 	type ThreadOnlyChannelsByGuildRow,
 	type ThreadParentConfigRow,
-	type ThreadStateRow,
-	type ThreadMessageLinkRow,
 	type ThreadPromotionRow,
-	type ThreadTransitionLockRow,
+	type ThreadStateRow,
 	type ThreadStatsRow,
 	type ThreadsByParentRow,
+	type ThreadTransitionLockRow,
 } from '@app/api/database/types/ThreadTypes';
 import {
 	FAVORITE_MEME_COLUMNS,
@@ -651,13 +651,30 @@ export const ThreadState = defineTable<ThreadStateRow, 'thread_id'>({
 });
 export const ThreadPromotions = defineTable<ThreadPromotionRow, 'thread_id'>({
 	name: 'thread_promotions',
-	columns: ['thread_id', 'promotion_id', 'idempotency_key', 'actor_id', 'name', 'category_id', 'reason',
-		'member_ids', 'settings_member_ids', 'source_parent_name', 'source_parent_updated',
-		'source_parent_last_message_id', 'starter_row', 'phase'],
+	columns: [
+		'thread_id',
+		'promotion_id',
+		'idempotency_key',
+		'actor_id',
+		'name',
+		'category_id',
+		'reason',
+		'member_ids',
+		'settings_member_ids',
+		'source_parent_name',
+		'source_parent_updated',
+		'source_parent_last_message_id',
+		'starter_row',
+		'phase',
+	],
 	primaryKey: ['thread_id'],
 	partitionKey: ['thread_id'],
 });
-export const ThreadMessageLinks = defineTable<ThreadMessageLinkRow, 'parent_channel_id' | 'parent_message_id', 'parent_channel_id'>({
+export const ThreadMessageLinks = defineTable<
+	ThreadMessageLinkRow,
+	'parent_channel_id' | 'parent_message_id',
+	'parent_channel_id'
+>({
 	name: 'thread_message_links',
 	columns: ['parent_channel_id', 'parent_message_id', 'thread_id'],
 	primaryKey: ['parent_channel_id', 'parent_message_id'],
@@ -668,6 +685,9 @@ export const ThreadTransitionLocks = defineTable<ThreadTransitionLockRow, 'threa
 	columns: ['thread_id', 'token'],
 	primaryKey: ['thread_id'],
 	partitionKey: ['thread_id'],
+	// The durable lock fences destructive I/O, but a crashed holder must never brick the thread
+	// forever: the bounded TTL lets a later operation re-acquire the lock once it expires.
+	defaultTtlSeconds: 60,
 });
 export const ThreadStats = defineTable<ThreadStatsRow, 'thread_id'>({
 	name: 'thread_stats',
@@ -767,7 +787,11 @@ export const Messages = defineTable<MessageRow, 'channel_id' | 'bucket' | 'messa
 	primaryKey: ['channel_id', 'bucket', 'message_id'],
 	partitionKey: ['channel_id', 'bucket'],
 });
-export const OriginMessagesByAuthor = defineTable<MessageByAuthorRow, 'author_id' | 'message_id' | 'channel_id', 'author_id'>({
+export const OriginMessagesByAuthor = defineTable<
+	MessageByAuthorRow,
+	'author_id' | 'message_id' | 'channel_id',
+	'author_id'
+>({
 	name: 'origin_messages_by_author',
 	columns: MESSAGE_BY_AUTHOR_COLUMNS,
 	primaryKey: ['author_id', 'message_id', 'channel_id'],

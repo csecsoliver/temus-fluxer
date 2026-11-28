@@ -33,6 +33,7 @@ import {
 	StartThreadMultipartRequest,
 	StartThreadRequestBody,
 } from '@fluxer/schema/src/domains/channel/ForumRequestSchemas';
+import {PromoteThreadRequest, PromoteThreadResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import {
 	ActiveThreadsResponse,
 	ArchivedThreadsQuery,
@@ -45,7 +46,6 @@ import {
 	ThreadMemberListResponse,
 	ThreadMembersListQuery,
 } from '@fluxer/schema/src/domains/channel/ThreadRequestSchemas';
-import {PromoteThreadRequest, PromoteThreadResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import {ThreadMemberResponse} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 import {
 	ChannelIdMessageIdParam,

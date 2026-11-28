@@ -6,11 +6,11 @@ import {Db, nextVersion} from '@app/api/database/CassandraTypes';
 import {buildPatchFromData, executeVersionedUpdate} from '@app/api/database/CassandraVersionedUpdate';
 import type {UserGuildSettingsRow, UserSettingsRow} from '@app/api/database/types/UserTypes';
 import {USER_GUILD_SETTINGS_COLUMNS, USER_SETTINGS_COLUMNS} from '@app/api/database/types/UserTypes';
-import {ServiceUnavailableError} from '@fluxer/errors/src/domains/core/ServiceUnavailableError';
 import {Logger} from '@app/api/Logger';
 import {UserGuildSettings} from '@app/api/models/UserGuildSettings';
 import {UserSettings} from '@app/api/models/UserSettings';
 import {UserGuildSettings as UserGuildSettingsTable, UserSettings as UserSettingsTable} from '@app/api/Tables';
+import {ServiceUnavailableError} from '@fluxer/errors/src/domains/core/ServiceUnavailableError';
 
 const FETCH_USER_SETTINGS_CQL = UserSettingsTable.selectCql({
 	where: UserSettingsTable.where.eq('user_id'),
@@ -76,13 +76,18 @@ export class UserSettingsRepository {
 		for (let attempt = 0; attempt < 10; attempt++) {
 			const current = await this.findGuildSettings(userId, guildId);
 			const previous = current?.toRow() ?? null;
-			const row = {...await mutate(current), ...pk, version: nextVersion(previous?.version ?? null)};
+			const row = {...(await mutate(current)), ...pk, version: nextVersion(previous?.version ?? null)};
 			const applied = previous
-				? await executeConditional(UserGuildSettingsTable.conditionalPatchByPk(
-						pk,
-						{...buildPatchFromData(row, previous, USER_GUILD_SETTINGS_COLUMNS, ['user_id', 'guild_id']), version: Db.set(row.version)},
-						{version: previous.version},
-					))
+				? await executeConditional(
+						UserGuildSettingsTable.conditionalPatchByPk(
+							pk,
+							{
+								...buildPatchFromData(row, previous, USER_GUILD_SETTINGS_COLUMNS, ['user_id', 'guild_id']),
+								version: Db.set(row.version),
+							},
+							{version: previous.version},
+						),
+					)
 				: await executeConditional(UserGuildSettingsTable.insertIfNotExists(row));
 			if (applied) return new UserGuildSettings(row);
 		}

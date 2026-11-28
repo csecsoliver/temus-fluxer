@@ -14,6 +14,8 @@ const FETCH_LINK = ThreadMessageLinks.select({
 	where: [ThreadMessageLinks.where.eq('parent_channel_id'), ThreadMessageLinks.where.eq('parent_message_id')],
 });
 
+export const TRANSITION_LOCK_TTL_SECONDS = 60;
+
 export class ThreadPromotionRepository {
 	get(threadId: ChannelID): Promise<ThreadPromotionRow | null> {
 		return fetchOne<ThreadPromotionRow>(FETCH_PROMOTION.bind({thread_id: threadId}));
@@ -28,11 +30,16 @@ export class ThreadPromotionRepository {
 	}
 
 	async markDetached(threadId: ChannelID, lastMessageId: MessageID | null): Promise<void> {
-		await upsertOne(ThreadPromotions.patchByPk({thread_id: threadId}, {
-			phase: Db.set('detached'),
-			source_parent_last_message_id: lastMessageId === null ? Db.clear() : Db.set(lastMessageId),
-			starter_row: Db.clear(),
-		}));
+		await upsertOne(
+			ThreadPromotions.patchByPk(
+				{thread_id: threadId},
+				{
+					phase: Db.set('detached'),
+					source_parent_last_message_id: lastMessageId === null ? Db.clear() : Db.set(lastMessageId),
+					starter_row: Db.clear(),
+				},
+			),
+		);
 	}
 
 	async setPhase(threadId: ChannelID, phase: ThreadPromotionRow['phase']): Promise<void> {
@@ -61,12 +68,18 @@ export class ThreadPromotionRepository {
 		);
 	}
 
-	// The durable lock fences destructive I/O even if an API or worker cache lease expires.
+	// The durable lock fences destructive I/O even if an API or worker cache lease expires. The bounded
+	// TTL (see ThreadTransitionLocks.defaultTtlSeconds) guarantees a crashed holder cannot lock the
+	// thread forever: once the row expires, a later operation treats it as absent and re-acquires.
 	async withTransition<T>(threadId: ChannelID, fn: () => Promise<T>, wait = false): Promise<T> {
 		const token = randomUUID();
 		let acquired = false;
 		for (let attempt = 0; attempt < (wait ? 6 : 1); attempt++) {
-			if (await executeConditional(ThreadTransitionLocks.insertIfNotExists({thread_id: threadId, token}))) {
+			if (
+				await executeConditional(
+					ThreadTransitionLocks.insertIfNotExistsWithTtl({thread_id: threadId, token}, TRANSITION_LOCK_TTL_SECONDS),
+				)
+			) {
 				acquired = true;
 				break;
 			}

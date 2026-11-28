@@ -403,7 +403,11 @@ export class UserContentService {
 				message,
 			});
 		}
-		await Promise.all(staleMessages.map(({messageId, channelId}) => this.userRepository.deleteSavedMessage(userId, messageId, channelId)));
+		await Promise.all(
+			staleMessages.map(({messageId, channelId}) =>
+				this.userRepository.deleteSavedMessage(userId, messageId, channelId),
+			),
+		);
 		return hidden;
 	}
 
@@ -979,12 +983,23 @@ export class UserContentService {
 		return {responses, channelById};
 	}
 
-	private async dispatchSavedMessageDelete({userId, messageId, channelId}: {userId: UserID; messageId: MessageID; channelId?: ChannelID}): Promise<void> {
+	private async dispatchSavedMessageDelete({
+		userId,
+		messageId,
+		channelId,
+	}: {
+		userId: UserID;
+		messageId: MessageID;
+		channelId?: ChannelID;
+	}): Promise<void> {
 		await this.gatewayService
 			.dispatchPresence({
 				userId,
 				event: 'SAVED_MESSAGE_DELETE',
-				data: {message_id: messageId.toString(), ...(channelId !== undefined ? {channel_id: channelId.toString()} : {})},
+				data: {
+					message_id: messageId.toString(),
+					...(channelId !== undefined ? {channel_id: channelId.toString()} : {}),
+				},
 			})
 			.catch((error) => {
 				Logger.error(

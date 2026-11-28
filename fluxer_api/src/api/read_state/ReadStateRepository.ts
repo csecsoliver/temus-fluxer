@@ -14,8 +14,8 @@ import {
 } from '@app/api/database/CassandraQueryExecution';
 import {Db, type DbOp} from '@app/api/database/CassandraTypes';
 import type {ReadStateRow} from '@app/api/database/types/ChannelTypes';
-import {loadChannelMetas} from '@app/api/read_state/ReadStateChannelMeta';
 import {ReadState} from '@app/api/models/ReadState';
+import {loadChannelMetas} from '@app/api/read_state/ReadStateChannelMeta';
 import {ReadStates} from '@app/api/Tables';
 import {ReadStateFlags} from '@fluxer/constants/src/ThreadConstants';
 
@@ -92,16 +92,20 @@ export class ReadStateRepository {
 		const stale = rows.filter((row) => ((row.flags ?? 0) & ReadStateFlags.IS_THREAD) !== 0);
 		if (stale.length === 0) return rows;
 		const metadata = await loadChannelMetas(stale.map((row) => row.channel_id));
-		return Promise.all(rows.map(async (row) => {
-			if (!metadata.get(row.channel_id)?.promoted || ((row.flags ?? 0) & ReadStateFlags.IS_THREAD) === 0) return row;
-			const flags = ((row.flags ?? 0) & ~ReadStateFlags.IS_THREAD) | ReadStateFlags.IS_GUILD_CHANNEL;
-			await executeConditional(ReadStates.conditionalPatchByPk(
-				{user_id: row.user_id, channel_id: row.channel_id},
-				{flags: Db.set(flags), guild_id: Db.clear()},
-				{flags: row.flags ?? null, guild_id: row.guild_id ?? null},
-			));
-			return {...row, flags, guild_id: null};
-		}));
+		return Promise.all(
+			rows.map(async (row) => {
+				if (!metadata.get(row.channel_id)?.promoted || ((row.flags ?? 0) & ReadStateFlags.IS_THREAD) === 0) return row;
+				const flags = ((row.flags ?? 0) & ~ReadStateFlags.IS_THREAD) | ReadStateFlags.IS_GUILD_CHANNEL;
+				await executeConditional(
+					ReadStates.conditionalPatchByPk(
+						{user_id: row.user_id, channel_id: row.channel_id},
+						{flags: Db.set(flags), guild_id: Db.clear()},
+						{flags: row.flags ?? null, guild_id: row.guild_id ?? null},
+					),
+				);
+				return {...row, flags, guild_id: null};
+			}),
+		);
 	}
 
 	async upsertReadState(

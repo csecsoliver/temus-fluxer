@@ -134,8 +134,10 @@ export class ThreadCreationService {
 				throw new CannotEditSystemMessageError();
 			}
 			const links = new ThreadPromotionRepository();
-			if ((await links.getLinkedThread(parent.id, source.id)) !== null ||
-				(source.flags & ServerMessageFlags.HAS_THREAD) !== 0) {
+			if (
+				(await links.getLinkedThread(parent.id, source.id)) !== null ||
+				(source.flags & ServerMessageFlags.HAS_THREAD) !== 0
+			) {
 				throw new ThreadAlreadyCreatedForMessageError();
 			}
 			let threadId = createChannelID(BigInt(source.id));

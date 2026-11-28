@@ -5,6 +5,7 @@ import {enqueueRemoveThreadMemberships} from '@app/api/channel/threads/ThreadJob
 import {
 	BatchBuilder,
 	deleteOneOrMany,
+	executeConditional,
 	executeGroupedBatches,
 	fetchMany,
 	fetchManyInChunks,
@@ -141,6 +142,11 @@ const FETCH_GUILD_BANS_BY_GUILD_ID_QUERY = GuildBans.selectCql({
 
 const FETCH_GUILD_BAN_BY_EMAIL_QUERY = GuildBansByEmail.selectCql({
 	where: [GuildBansByEmail.where.eq('guild_id'), GuildBansByEmail.where.eq('email')],
+	limit: 1,
+});
+
+const FETCH_GUILD_AUDIT_LOG_BY_ID_QUERY = GuildAuditLogs.selectCql({
+	where: [GuildAuditLogs.where.eq('guild_id'), GuildAuditLogs.where.eq('log_id')],
 	limit: 1,
 });
 
@@ -548,6 +554,29 @@ export class GuildRepository {
 		batch.addPrepared(GuildAuditLogsByUserAction.insertWithTtl(payload, AUDIT_LOG_TTL_SECONDS));
 		await batch.execute(false);
 		return this.mapRowToGuildAuditLog(data);
+	}
+
+	// Conditional variant for deterministic log ids (e.g. log_id = promotion_id): returns null when the
+	// entry already exists so a replay after a crash never overwrites or re-creates it.
+	async createAuditLogIfNotExists(data: GuildAuditLogRow): Promise<GuildAuditLog | null> {
+		const payload = {
+			...data,
+			options: data.options ?? null,
+			changes: data.changes ?? null,
+		};
+		const applied = await executeConditional(GuildAuditLogs.insertIfNotExistsWithTtl(payload, AUDIT_LOG_TTL_SECONDS));
+		if (!applied) return null;
+		const batch = new BatchBuilder();
+		batch.addPrepared(GuildAuditLogsByUser.insertWithTtl(payload, AUDIT_LOG_TTL_SECONDS));
+		batch.addPrepared(GuildAuditLogsByAction.insertWithTtl(payload, AUDIT_LOG_TTL_SECONDS));
+		batch.addPrepared(GuildAuditLogsByUserAction.insertWithTtl(payload, AUDIT_LOG_TTL_SECONDS));
+		await batch.execute(false);
+		return this.mapRowToGuildAuditLog(data);
+	}
+
+	async getAuditLog(guildId: GuildID, logId: bigint): Promise<GuildAuditLog | null> {
+		const row = await fetchOne<GuildAuditLogRow>(FETCH_GUILD_AUDIT_LOG_BY_ID_QUERY, {guild_id: guildId, log_id: logId});
+		return row ? this.mapRowToGuildAuditLog(row) : null;
 	}
 
 	async listAuditLogs(params: {

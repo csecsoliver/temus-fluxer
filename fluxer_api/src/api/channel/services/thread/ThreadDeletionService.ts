@@ -15,6 +15,7 @@ import type {ThreadServiceContext} from '@app/api/channel/services/thread/Thread
 import {loadThreadViews} from '@app/api/channel/services/thread/ThreadViews';
 import type {Channel} from '@app/api/models/Channel';
 import type {ThreadState} from '@app/api/models/ThreadState';
+import {Logger} from '@app/api/Logger';
 import {deleteChannelMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
 import {deleteThreadSearchDocuments} from '@app/api/search/thread/ThreadSearchService';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
@@ -84,7 +85,15 @@ export class ThreadDeletionService {
 			await deleteChannelMessageSearchDocuments(thread.id, {context: {source: 'thread_delete'}});
 			await this.ctx.purgeChannelAttachments(thread);
 		});
-		if (!purged) return;
+		if (!purged) {
+			// Consistent with the modify path (which throws UnknownChannelError here): the channel is no
+			// longer a canonical thread (e.g. it was promoted), so log instead of silently no-oping.
+			Logger.warn(
+				{threadId: thread.id.toString(), guildId: guildId.toString()},
+				'Skipped thread deletion: channel is no longer a canonical thread (possibly promoted)',
+			);
+			return;
+		}
 		await this.ctx.archiveQueue.remove(guildId, thread.id);
 		await deleteThreadSearchDocuments([thread.id]);
 		if (state) {

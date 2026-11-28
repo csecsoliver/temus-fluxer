@@ -65,9 +65,13 @@ export class MessageDeletionRepository {
 		);
 		const effectiveAuthorId = authorId ?? message?.authorId ?? null;
 		if (effectiveAuthorId && message?.promotionOriginCopy) {
-			batch.addPrepared(OriginMessagesByAuthor.deleteByPk({
-				author_id: effectiveAuthorId, message_id: messageId, channel_id: channelId,
-			}));
+			batch.addPrepared(
+				OriginMessagesByAuthor.deleteByPk({
+					author_id: effectiveAuthorId,
+					message_id: messageId,
+					channel_id: channelId,
+				}),
+			);
 		} else if (effectiveAuthorId && message) {
 			batch.addPrepared(
 				MessagesByAuthorV2.deleteByPk({

@@ -4,8 +4,8 @@ import type {ChannelID, MessageID, UserID} from '@app/api/BrandedTypes';
 import {channelIdToMessageId, createChannelID, createMessageID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
-import type {BaseChannelAuthService} from '@app/api/channel/services/BaseChannelAuthService';
 import type {AuthenticatedChannel} from '@app/api/channel/services/AuthenticatedChannel';
+import type {BaseChannelAuthService} from '@app/api/channel/services/BaseChannelAuthService';
 import type {
 	MessageResponseAccessContext,
 	MessageResponseDataService,
@@ -24,11 +24,11 @@ import {
 	THREAD_FEATURE_CHANNEL_TYPES,
 	THREAD_MESSAGE_FLAG_MASK,
 } from '@fluxer/constants/src/ThreadConstants';
+import {FluxerError} from '@fluxer/errors/src/FluxerError';
 import type {
 	MessageChannelMentionResponse,
 	MessageResponse,
 } from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
-import {FluxerError} from '@fluxer/errors/src/FluxerError';
 import {snowflakeToDate} from '@fluxer/snowflake/src/Snowflake';
 
 interface ThreadListQuery {
@@ -280,40 +280,64 @@ export class ThreadMessageResponses {
 		includeThreads = true,
 	): Promise<Array<MessageResponse>> {
 		const promotions = new ThreadPromotionRepository();
-		const targets = await Promise.all(responses.map(async (response) => {
-			if ((response.flags & ServerMessageFlags.HAS_THREAD) === 0) return null;
-			const parentId = createChannelID(BigInt(response.channel_id));
-			const messageId = createMessageID(BigInt(response.id));
-			return await promotions.getLinkedThread(parentId, messageId) ?? createChannelID(BigInt(messageId));
-		}));
+		const targets = await Promise.all(
+			responses.map(async (response) => {
+				if ((response.flags & ServerMessageFlags.HAS_THREAD) === 0) return null;
+				const parentId = createChannelID(BigInt(response.channel_id));
+				const messageId = createMessageID(BigInt(response.id));
+				return (await promotions.getLinkedThread(parentId, messageId)) ?? createChannelID(BigInt(messageId));
+			}),
+		);
 		const threadIds = [...new Set(targets.filter((id): id is ChannelID => id !== null))];
 		if (threadIds.length === 0) return responses;
 		const [views, channels] = await Promise.all([
-			includeThreads ? this.loadThreadViews(threadIds, userId) : new Map<string, NonNullable<MessageResponse['thread']>>(),
+			includeThreads
+				? this.loadThreadViews(threadIds, userId)
+				: new Map<string, NonNullable<MessageResponse['thread']>>(),
 			this.channelRepository.channelData.listChannels(threadIds),
 		]);
 		const byId = new Map(channels.map((channel) => [channel.id, channel]));
-		return Promise.all(responses.map(async (response, index) => {
-			const targetId = targets[index];
-			const target = targetId == null ? undefined : byId.get(targetId);
-			if (!target?.guildId) return response;
-			const view = views.get(target.id.toString());
-			const anchored = view?.parent_id === response.channel_id;
-			const promoted = target.promotionId !== null &&
-				target.promotionSourceParentId?.toString() === response.channel_id &&
-				target.promotionSourceMessageId?.toString() === response.id;
-			if (!anchored && !promoted) return response;
-			try {
-				await this.authService.getChannelAuthenticated({
-					userId, channelId: target.id, viewer, access: 'visitor_read', fresh: true,
-				});
-			} catch (error) {
-				if (!(error instanceof FluxerError) || error.status >= 500) throw error;
-				return response;
+		// Authenticate once per unique target thread instead of once per flagged message in the page.
+		const authByTarget = new Map<string, Promise<boolean>>();
+		const authorizeTarget = (targetId: ChannelID): Promise<boolean> => {
+			const key = targetId.toString();
+			let pending = authByTarget.get(key);
+			if (!pending) {
+				pending = this.authService
+					.getChannelAuthenticated({
+						userId,
+						channelId: targetId,
+						viewer,
+						access: 'visitor_read',
+						fresh: true,
+					})
+					.then(() => true)
+					.catch((error: unknown) => {
+						if (!(error instanceof FluxerError) || error.status >= 500) throw error;
+						return false;
+					});
+				authByTarget.set(key, pending);
 			}
-			if (promoted) return {...response, promoted_channel: {id: target.id.toString(), guild_id: target.guildId.toString()}};
-			return anchored ? {...response, thread: view} : response;
-		}));
+			return pending;
+		};
+		return Promise.all(
+			responses.map(async (response, index) => {
+				const targetId = targets[index];
+				const target = targetId == null ? undefined : byId.get(targetId);
+				if (!target?.guildId) return response;
+				const view = views.get(target.id.toString());
+				const anchored = view?.parent_id === response.channel_id;
+				const promoted =
+					target.promotionId !== null &&
+					target.promotionSourceParentId?.toString() === response.channel_id &&
+					target.promotionSourceMessageId?.toString() === response.id;
+				if (!anchored && !promoted) return response;
+				if (!(await authorizeTarget(target.id))) return response;
+				if (promoted)
+					return {...response, promoted_channel: {id: target.id.toString(), guild_id: target.guildId.toString()}};
+				return anchored ? {...response, thread: view} : response;
+			}),
+		);
 	}
 
 	private async loadThreadViews(

@@ -345,6 +345,7 @@ The current user unsaved a message.
 | Field | Type | Description |
 | --- | --- | --- |
 | message_id | snowflake | The message that is no longer saved |
+| channel_id? | snowflake | The channel the saved entry lived in; present when the entry was saved from a thread or promoted channel |
 
 ### <span id="recent-mention-delete"></span>RECENT_MENTION_DELETE
 

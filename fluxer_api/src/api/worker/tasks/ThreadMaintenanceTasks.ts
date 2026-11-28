@@ -130,8 +130,10 @@ export const deleteChannelThreads: WorkerTaskHandler = async (payload) => {
 				if (channel) await channelService.attachments.purgeChannelAttachments(channel);
 				await deleteChannelMessageSearchDocuments(threadId, {context: {source: 'thread_parent_delete'}});
 			});
-			if (!purged) continue;
+			// Always drop the id from the auto-archive queue, even when the purge was skipped (e.g. the
+			// channel was promoted and is no longer a canonical thread), so it cannot linger forever.
 			await queue.remove(guildId, threadId);
+			if (!purged) continue;
 			await deleteThreadSearchDocuments([threadId]);
 			deleted++;
 		}
