@@ -3,10 +3,12 @@
 import fluxer_gateway/cluster/relay
 import fluxer_gateway/config/durations
 import fluxer_gateway/core/clock
+import fluxer_gateway/core/dispatch_facts
 import fluxer_gateway/core/id
 import fluxer_gateway/core/json_tree.{type JsonTree}
 import fluxer_gateway/core/raw_json.{type RawJson}
 import fluxer_gateway/core/session.{type SessionInbox, type SessionRef}
+import fluxer_gateway/guild/data
 import fluxer_gateway/guild/dispatch/broadcast
 import fluxer_gateway/guild/dispatch/event
 import fluxer_gateway/guild/metrics as guild_metrics
@@ -15,6 +17,7 @@ import fluxer_gateway/guild/sessions/entry.{type Entry}
 import fluxer_gateway/guild/state.{type GuildState} as guild_state
 import fluxer_gateway/member_list/effects
 import fluxer_gateway/perms
+import fluxer_gateway/threads/store
 import gleam/dict.{type Dict}
 import gleam/erlang/process
 import gleam/list
@@ -70,11 +73,36 @@ pub fn message(
   event_name: String,
   data: JsonTree,
 ) -> SessionInbox {
+  let facts = event.dispatch_facts(event_name, data)
+  let facts = case facts.thread, event.scope(event_name, data) {
+    dispatch_facts.Unmarked, event.ChannelEvent(Some(key)) ->
+      case id.channel_id(key) {
+        Ok(channel) ->
+          case
+            option.is_some(store.thread(guild_state.threads(state), channel)),
+            data.has_channel(guild_state.guild_data(state), channel)
+          {
+            True, _ ->
+              dispatch_facts.DispatchFacts(
+                ..facts,
+                thread: dispatch_facts.Scoped,
+              )
+            False, True ->
+              dispatch_facts.DispatchFacts(
+                ..facts,
+                thread: dispatch_facts.Regular,
+              )
+            _, _ -> facts
+          }
+        Error(_) -> facts
+      }
+    _, _ -> facts
+  }
   session.GuildDispatch(
     guild: guild_state.guild_id(state),
     event: event_name,
     payload: encode(data),
-    facts: event.dispatch_facts(event_name, data),
+    facts:,
   )
 }
 

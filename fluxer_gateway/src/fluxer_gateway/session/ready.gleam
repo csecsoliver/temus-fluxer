@@ -4,20 +4,25 @@ import fluxer_gateway/core/guild_create.{
   type GuildCreate, Available, ReadyGuild, Unavailable,
 }
 import fluxer_gateway/core/id.{type GuildId}
+import fluxer_gateway/core/json_scan
 import fluxer_gateway/core/presence.{type Presence}
 import fluxer_gateway/core/raw_json.{type RawJson}
 import fluxer_gateway/gateway/sharding
 import fluxer_gateway/session/payload
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{type Decoder}
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/set
 
 pub type ReadyData {
   ReadyData(
     fields: List(#(String, RawJson)),
+    thread_capable: Bool,
     relationships: List(RawJson),
     users: Dict(Int, RawJson),
     sessions: RawJson,
@@ -51,6 +56,7 @@ const replaced_fields = [
 pub fn empty() -> ReadyData {
   ReadyData(
     fields: [],
+    thread_capable: False,
     relationships: [],
     users: dict.new(),
     sessions: no_sessions(),
@@ -106,6 +112,19 @@ pub fn assemble(build: Build) -> Built {
     list.filter(build.data.fields, fn(entry) {
       !list.contains(replaced_fields, entry.0)
       && { build.staff || entry.0 != "_timings" }
+    })
+    |> list.map(fn(entry) {
+      case entry.0 {
+        "read_states" -> #(
+          "read_states",
+          filter_read_states(
+            entry.1,
+            build.data.thread_capable,
+            promoted_visible_channels(guilds),
+          ),
+        )
+        _ -> entry
+      }
     })
   let fields =
     list.flatten([
@@ -190,5 +209,168 @@ pub fn user_decoder() -> Decoder(#(Int, RawJson)) {
   case guild_create.partial_user(dict.to_list(fields)) {
     Ok(found) -> decode.success(found)
     Error(Nil) -> decode.failure(#(0, raw_json.null()), "user id")
+  }
+}
+
+const read_state_guild_channel_flag = 1
+
+const read_state_thread_flag = 2
+
+fn promoted_visible_channels(guilds: List(RawJson)) -> set.Set(Int) {
+  list.flat_map(guilds, fn(guild) {
+    raw_json.field(guild, "channels")
+    |> result.try(raw_json.items)
+    |> result.unwrap([])
+    |> list.filter_map(fn(channel) {
+      use _ <- result.try(raw_json.field(channel, "thread_promotion"))
+      raw_json.field(channel, "id") |> result.try(raw_json.snowflake)
+    })
+  })
+  |> set.from_list
+}
+
+fn rewrite_flags(
+  row: BitArray,
+  start: Int,
+  end: Int,
+  bits: Int,
+) -> ReadStateRow {
+  let bits =
+    int.bitwise_or(
+      int.bitwise_and(bits, int.bitwise_not(read_state_thread_flag)),
+      read_state_guild_channel_flag,
+    )
+  case
+    bit_array.slice(row, 0, start),
+    bit_array.slice(row, end, bit_array.byte_size(row) - end)
+  {
+    Ok(head), Ok(tail) ->
+      Replaced(<<head:bits, int.to_string(bits):utf8, tail:bits>>)
+    _, _ -> Unchanged
+  }
+}
+
+fn filter_read_states(
+  value: RawJson,
+  capable: Bool,
+  promoted: set.Set(Int),
+) -> RawJson {
+  case capable && set.is_empty(promoted) {
+    True -> value
+    False ->
+      case json_scan.array(raw_json.to_bits(value)) {
+        Error(Nil) -> value
+        Ok(rows) ->
+          case filter_rows(rows, capable, promoted, False, False, []) {
+            #(False, _) -> value
+            #(True, pieces) ->
+              [<<"[">>, ..list.reverse([<<"]">>, ..pieces])]
+              |> bit_array.concat
+              |> raw_json.wrap
+          }
+      }
+  }
+}
+
+type ReadStateRow {
+  Unchanged
+  Stripped(head: BitArray, tail: BitArray)
+  Replaced(row: BitArray)
+  Dropped
+}
+
+fn filter_rows(
+  rows: List(BitArray),
+  capable: Bool,
+  promoted: set.Set(Int),
+  started: Bool,
+  changed: Bool,
+  pieces: List(BitArray),
+) -> #(Bool, List(BitArray)) {
+  case rows {
+    [] -> #(changed, pieces)
+    [row, ..rest] -> {
+      let separated = case started {
+        True -> [<<",">>, ..pieces]
+        False -> pieces
+      }
+      case filter_read_state(row, capable, promoted) {
+        Unchanged ->
+          filter_rows(rest, capable, promoted, True, changed, [row, ..separated])
+        Stripped(head:, tail:) ->
+          filter_rows(rest, capable, promoted, True, True, [
+            tail,
+            head,
+            ..separated
+          ])
+        Replaced(row) ->
+          filter_rows(rest, capable, promoted, True, True, [row, ..separated])
+        Dropped -> filter_rows(rest, capable, promoted, started, True, pieces)
+      }
+    }
+  }
+}
+
+fn filter_read_state(
+  row: BitArray,
+  capable: Bool,
+  promoted: set.Set(Int),
+) -> ReadStateRow {
+  case json_scan.locate(row, "flags") {
+    Ok(json_scan.Found(value_start:, value_end:, cut_start:, cut_end:)) ->
+      case read_flags(row, value_start, value_end) {
+        Ok(bits) -> {
+          let thread = int.bitwise_and(bits, read_state_thread_flag) != 0
+          let is_promoted =
+            raw_json.wrap(row)
+            |> raw_json.field("id")
+            |> result.try(raw_json.snowflake)
+            |> result.map(set.contains(promoted, _))
+            |> result.unwrap(False)
+          case capable, thread, is_promoted {
+            True, True, True -> rewrite_flags(row, value_start, value_end, bits)
+            True, _, _ -> Unchanged
+            False, True, False -> Dropped
+            False, _, _ -> stripped(row, cut_start, cut_end)
+          }
+        }
+        Error(Nil) if !capable -> stripped(row, cut_start, cut_end)
+        Error(Nil) -> Unchanged
+      }
+    _ -> Unchanged
+  }
+}
+
+fn read_flags(bytes: BitArray, start: Int, end: Int) -> Result(Int, Nil) {
+  case bit_array.slice(bytes, start, end - start) {
+    Ok(<<"-", digits:bytes>>) -> natural(digits, 0) |> result.map(int.negate)
+    Ok(digits) -> natural(digits, 0)
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+fn natural(digits: BitArray, value: Int) -> Result(Int, Nil) {
+  case digits {
+    <<digit, rest:bytes>> if digit >= 48 && digit <= 57 ->
+      more_digits(rest, value * 10 + digit - 48)
+    _ -> Error(Nil)
+  }
+}
+
+fn more_digits(digits: BitArray, value: Int) -> Result(Int, Nil) {
+  case digits {
+    <<>> -> Ok(value)
+    _ -> natural(digits, value)
+  }
+}
+
+fn stripped(bytes: BitArray, cut_start: Int, cut_end: Int) -> ReadStateRow {
+  let size = bit_array.byte_size(bytes)
+  case
+    bit_array.slice(bytes, 0, cut_start),
+    bit_array.slice(bytes, cut_end, size - cut_end)
+  {
+    Ok(head), Ok(tail) -> Stripped(head:, tail:)
+    _, _ -> Unchanged
   }
 }

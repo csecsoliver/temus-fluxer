@@ -67,6 +67,7 @@ pub fn request(
     flags: session.IdentifyFlags(
       debounce_message_reactions: False,
       channel_threads: True,
+      thread_promotion: False,
       guild_visits: True,
     ),
     class:,

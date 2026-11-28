@@ -201,3 +201,38 @@ pub fn unavailable_wire_reads_as_unavailable_test() {
   )
   |> should.equal(created.Unavailable(guild(7), True))
 }
+
+pub fn ready_preserves_a_stale_thread_cursor_for_a_visible_promoted_channel_test() {
+  let fields = [
+    #(
+      "read_states",
+      raw(
+        "[{\"id\":\"100\",\"flags\":3,\"last_message_id\":\"98\",\"mention_count\":2,\"last_pin_timestamp\":\"2026-11-28T08:00:00.000Z\"},{\"id\":\"101\",\"flags\":3}]",
+      ),
+    ),
+  ]
+  let data = ready.empty()
+  let payload =
+    ready.build(Build(
+      data: ready.ReadyData(..data, fields:),
+      session_id: "abc",
+      version: 1,
+      shard: None,
+      bot: False,
+      staff: False,
+      guilds: [guild(3)],
+      collected: [
+        created.from_wire(
+          guild(3),
+          raw(
+            "{\"id\":\"3\",\"channels\":[{\"id\":\"100\",\"type\":0,\"thread_promotion\":{\"promotion_id\":\"400\"}}],\"threads\":[{\"id\":\"101\"}]}",
+          ),
+        ),
+      ],
+      presences: [],
+      timings: None,
+    ))
+  let assert Ok(read_states) = raw_json.field(payload, "read_states")
+  assert text(read_states)
+    == "[{\"id\":\"100\",\"last_message_id\":\"98\",\"mention_count\":2,\"last_pin_timestamp\":\"2026-11-28T08:00:00.000Z\"}]"
+}

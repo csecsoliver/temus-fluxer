@@ -56,6 +56,14 @@ fn user_permissions(params: Params) -> Result(Json, RpcError) {
       perms.reply_json(view.reader, perms_query.UserPermissions(user, channel))
       |> result.map(raw_json.to_json)
       |> result.replace_error(RpcFailed("permissions_error"))
+      |> checked_view(view, RpcFailed("permissions_error"))
+  }
+}
+
+fn checked_view(answer: Result(a, e), view: View, failure: e) -> Result(a, e) {
+  case read_model.is_live(view) {
+    True -> answer
+    False -> Error(failure)
   }
 }
 
@@ -105,6 +113,7 @@ fn check(params: Params) -> Result(Json, RpcError) {
       )
       |> result.map(raw_json.to_json)
       |> result.replace_error(RpcFailed("permission_check_error"))
+      |> checked_view(view, RpcFailed("permission_check_error"))
   }
 }
 
@@ -196,6 +205,7 @@ fn local_bits(
       perms.permissions(view.reader, user, scope)
       |> result.map(core_permissions.to_int)
       |> result.replace_error(Nil)
+      |> checked_view(view, Nil)
     }
   }
 }

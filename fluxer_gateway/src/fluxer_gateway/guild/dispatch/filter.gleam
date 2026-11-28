@@ -152,32 +152,40 @@ pub fn in_audience(
   wanted: audience.Need,
   candidates: List(Entry),
 ) -> #(GuildState, List(Entry)) {
+  in_audience_checked(state, channel_id, wanted, candidates)
+  |> result.unwrap(#(state, []))
+}
+
+pub fn in_audience_checked(
+  state: GuildState,
+  channel_id: ChannelId,
+  wanted: audience.Need,
+  candidates: List(Entry),
+) -> Result(#(GuildState, List(Entry)), perms.PermsError) {
   let reader = guild_state.perms_reader(state)
-  case perms.audience(reader, channel_id, wanted) {
-    Error(_) -> #(state, [])
-    Ok(found) -> {
-      let revision = perms.revision(reader)
-      let sessions = guild_state.sessions(state)
-      let #(groups, allowed) =
-        list.fold(
-          candidates,
-          #(table.groups(sessions, revision), []),
-          fn(acc, item) {
-            let #(groups, allowed) = acc
-            let #(groups, group) = group_of(reader, groups, item)
-            case member_of(found, group) {
-              True -> #(groups, [item, ..allowed])
-              False -> #(groups, allowed)
-            }
-          },
-        )
-      let state =
-        guild_state.set_sessions(
-          state,
-          table.set_groups(sessions, revision, groups),
-        )
-      #(state, list.reverse(allowed))
-    }
+  use found <- result.map(perms.audience(reader, channel_id, wanted))
+  {
+    let revision = perms.revision(reader)
+    let sessions = guild_state.sessions(state)
+    let #(groups, allowed) =
+      list.fold(
+        candidates,
+        #(table.groups(sessions, revision), []),
+        fn(acc, item) {
+          let #(groups, allowed) = acc
+          let #(groups, group) = group_of(reader, groups, item)
+          case member_of(found, group) {
+            True -> #(groups, [item, ..allowed])
+            False -> #(groups, allowed)
+          }
+        },
+      )
+    let state =
+      guild_state.set_sessions(
+        state,
+        table.set_groups(sessions, revision, groups),
+      )
+    #(state, list.reverse(allowed))
   }
 }
 

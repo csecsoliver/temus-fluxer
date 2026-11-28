@@ -16,8 +16,11 @@ import fluxer_gateway/session/presence_link
 import fluxer_gateway/session/presence_view
 import fluxer_gateway/session/reactions.{Buffered}
 import fluxer_gateway/session/relations
+import fluxer_gateway/session/replay_buffer
 import fluxer_gateway/session/state.{type State, FlushReactions, State} as st
+import gleam/bool
 import gleam/dict
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -43,6 +46,10 @@ pub fn incoming(
   payload: RawJson,
   facts: DispatchFacts,
 ) -> State {
+  use <- bool.guard(
+    event == "THREAD_PROMOTED" || event == "THREAD_PROMOTE",
+    state,
+  )
   let state = track_user(state, facts)
   case thread_backstop(state, event, payload, facts) {
     Error(Nil) -> state
@@ -60,6 +67,60 @@ pub fn incoming(
   }
 }
 
+pub fn promoted(
+  state: State,
+  guild: GuildId,
+  channel: id.ChannelId,
+  purge: Bool,
+  event: String,
+  payload: RawJson,
+) -> State {
+  let guild = id.guild_id_to_int(guild)
+  let channel = id.channel_id_to_int(channel)
+  let state =
+    State(
+      ..state,
+      reactions: reactions.discard_channel(state.reactions, guild, channel),
+    )
+  let state = case purge {
+    False -> state
+    True -> {
+      let floor =
+        replay_buffer.to_list(state.replay)
+        |> list.fold(state.replay_floor, fn(floor, entry) {
+          let matches = case replay_buffer.scope(entry) {
+            Some(scope) -> scope.guild == guild && scope.channel == channel
+            None -> False
+          }
+          case
+            matches
+            || {
+              entry.event == "FORUM_UNREADS"
+              && dispatch_facts.scan(entry.event, entry.payload).guild_id
+              == Some(guild)
+            }
+          {
+            True -> int.max(floor, entry.seq)
+            False -> floor
+          }
+        })
+      State(
+        ..state,
+        replay: replay_buffer.ack(state.replay, floor),
+        replay_floor: floor,
+      )
+    }
+  }
+  let scope =
+    replay_buffer.infer_scope(
+      event,
+      payload,
+      Some(guild),
+      replay_buffer.RegularFrame,
+    )
+  st.deliver_scoped(state, event, payload, scope)
+}
+
 fn thread_backstop(
   state: State,
   event: String,
@@ -69,6 +130,7 @@ fn thread_backstop(
   let capable = state.bot || state.flags.channel_threads
   case !capable && is_thread_event(event), facts.thread, capable {
     True, _, _ -> Error(Nil)
+    False, dispatch_facts.Regular, _ -> Ok(payload)
     False, Unmarked, _ -> Ok(payload)
     False, Scoped, True -> Ok(without(payload, dispatch_facts.scoped_marker))
     False, Scoped, False -> Error(Nil)
@@ -254,7 +316,23 @@ fn after_reactions(
         False -> deliver_presence(state, payload, facts)
       }
     }
-    _ -> deliver(state, event, payload, facts)
+    _ -> {
+      let scope = case source {
+        FromGuild(guild) ->
+          replay_buffer.infer_scope(
+            event,
+            payload,
+            Some(id.guild_id_to_int(guild)),
+            case facts.thread {
+              Scoped -> replay_buffer.ThreadFrame
+              dispatch_facts.Regular -> replay_buffer.RegularFrame
+              _ -> replay_buffer.UnknownFrame
+            },
+          )
+        _ -> None
+      }
+      deliver_scoped(state, event, payload, facts, scope)
+    }
   }
 }
 
@@ -322,7 +400,17 @@ fn deliver(
   payload: RawJson,
   facts: DispatchFacts,
 ) -> State {
-  let state = st.deliver(state, event, payload)
+  deliver_scoped(state, event, payload, facts, None)
+}
+
+fn deliver_scoped(
+  state: State,
+  event: String,
+  payload: RawJson,
+  facts: DispatchFacts,
+  scope: option.Option(replay_buffer.Scope),
+) -> State {
+  let state = st.deliver_scoped(state, event, payload, scope)
   let state =
     State(
       ..state,

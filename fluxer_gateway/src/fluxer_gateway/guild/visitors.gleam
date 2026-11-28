@@ -65,6 +65,7 @@ pub fn admit(
               monitor: process.monitor(pid),
               adult:,
               thread_viewer:,
+              thread_promotion: request.flags.thread_promotion,
               operator:,
               tier: table.tier_from_wire(Some(tier)),
               ip_key: table.ip_key(ip_key),

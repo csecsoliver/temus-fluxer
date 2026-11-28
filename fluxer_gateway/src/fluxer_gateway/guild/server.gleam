@@ -24,6 +24,7 @@ import fluxer_gateway/guild/data/decode as data_decode
 import fluxer_gateway/guild/dispatch
 import fluxer_gateway/guild/dispatch/broadcast
 import fluxer_gateway/guild/dispatch/model
+import fluxer_gateway/guild/dispatch/promotion
 import fluxer_gateway/guild/dispatch/send
 import fluxer_gateway/guild/handoff/catch_up.{type CatchUp}
 import fluxer_gateway/guild/handoff/codec as guild_codec
@@ -44,9 +45,12 @@ import fluxer_gateway/guild/presence/reconcile
 import fluxer_gateway/guild/presence/rows
 import fluxer_gateway/guild/push/dispatch as push_dispatch
 import fluxer_gateway/guild/push/engaged
+import fluxer_gateway/guild/push/state as guild_push_state
 import fluxer_gateway/guild/query
+import fluxer_gateway/guild/read_model
 import fluxer_gateway/guild/remains.{type Remains}
 import fluxer_gateway/guild/requests
+import fluxer_gateway/guild/requests/forum_unreads
 import fluxer_gateway/guild/requests/online
 import fluxer_gateway/guild/sessions.{type Sessions} as guild_sessions
 import fluxer_gateway/guild/sessions/connect
@@ -67,12 +71,13 @@ import fluxer_gateway/handoff/precopy
 import fluxer_gateway/member_list
 import fluxer_gateway/perms
 import fluxer_gateway/presence/client as presence_client
+import fluxer_gateway/push/server as push_server
 import fluxer_gateway/session/control
 import fluxer_gateway/telemetry/memory_stats
 import fluxer_gateway/telemetry/metrics
 import fluxer_gateway/telemetry/rollout_metrics
 import fluxer_gateway/threads/message.{type ThreadMsg}
-import fluxer_gateway/threads/store.{type Handoff}
+import fluxer_gateway/threads/store.{type Handoff} as thread_store
 import fluxer_gateway/util/decode as id_decode
 import fluxer_gateway/voice/guild_handler.{
   type GuildVoice, type VoiceContext, type VoiceEffect, type VoiceRequest,
@@ -526,6 +531,16 @@ fn handle_message(
       process.send(reply, 0)
       actor.continue(server)
     }
+    Private(inbox.CheckPromotionReplay(_, _, _, reply)), mode
+      if mode != Serving
+    -> {
+      process.send(reply, False)
+      actor.continue(server)
+    }
+    Private(inbox.PromoteThread(_, _, reply)), mode if mode != Serving -> {
+      process.send(reply, Error(inbox.QueryFailed("guild_promotion_retry")))
+      actor.continue(server)
+    }
     _, Staged(..) -> actor.continue(server)
     _, Serving -> next(run(server, message))
     _, Arriving(applied:, early:, stash:) ->
@@ -927,7 +942,7 @@ fn freeze(
     guild_codec.Tail(
       loaded: Loaded(data: guild_state.guild_data(state), members: rows),
       sessions: guild_sessions.session_refs(guild_state.sessions(state)),
-      threads: store.export_handoff(guild_state.threads(state)),
+      threads: thread_store.export_handoff(guild_state.threads(state)),
       voice:,
       table: Some(guild_state.sessions(state)),
       staged:,
@@ -1196,6 +1211,18 @@ fn route(server: Server, message: Message) -> Step {
     Public(request) -> Continue(public(server, request))
     Private(control) -> private(server, control)
     Voice(request) -> Continue(voice_request(server, request))
+    Push(guild_push_state.SubmitThreadPush(thread, create)) -> {
+      case thread_store.is_retired(guild_state.threads(server.state), thread) {
+        True ->
+          metrics.counter(
+            "fluxer_gateway_retired_thread_push_dropped_total",
+            [],
+            1,
+          )
+        False -> push_server.handle_message_create(create)
+      }
+      Continue(server)
+    }
     Push(request) -> Continue(push_message(server, request))
     Threads(request) ->
       Continue(with_state(server, guild_threads.handle(server.state, request)))
@@ -1566,12 +1593,31 @@ fn private(server: Server, control: Control) -> Step {
     inbox.Dispatch(event, payload) ->
       Continue(incoming(server, [#(event, payload)]))
     inbox.DispatchMany(events) -> Continue(incoming(server, events))
-    inbox.Replay(events) ->
-      list.fold(events, server, fn(acc, pair) {
-        apply_event(acc, pair.0, pair.1, dispatch.replay_event)
-      })
-      |> end_replay_wait
-      |> Continue
+    inbox.ForumUnreadsReady(ref, forum, entries) -> {
+      forum_unreads.deliver_checked(server.state, ref, forum, entries)
+      Continue(server)
+    }
+    inbox.CheckPromotionReplay(ref, frames, deadline_ms, reply) -> {
+      process.send(
+        reply,
+        clock.monotonic_ms() <= deadline_ms
+          && option.is_none(server.awaiting_replay)
+          && promotion.replay_safe(server.state, ref, frames),
+      )
+      Continue(server)
+    }
+    inbox.PromoteThread(payload, deadline_ms, reply) ->
+      case
+        clock.monotonic_ms() > deadline_ms
+        || option.is_some(server.awaiting_replay)
+      {
+        True -> {
+          process.send(reply, Error(inbox.QueryFailed("guild_promotion_retry")))
+          Continue(server)
+        }
+        False -> promote(server, payload, Some(reply))
+      }
+    inbox.Replay(events) -> replay_guild_events(server, events)
     inbox.Ask(asked, deadline_ms, reply) ->
       case clock.monotonic_ms() > deadline_ms {
         True -> Continue(server)
@@ -1672,6 +1718,106 @@ fn private(server: Server, control: Control) -> Step {
   }
 }
 
+fn replay_guild_events(
+  server: Server,
+  events: List(#(String, Dynamic)),
+) -> Step {
+  case events {
+    [] -> Continue(end_replay_wait(server))
+    [#(event, payload), ..rest] if event == promotion.operation ->
+      case promote(server, payload, None) {
+        Continue(updated) -> replay_guild_events(updated, rest)
+        other -> other
+      }
+    [#(event, payload), ..rest] ->
+      replay_guild_events(
+        apply_event(server, event, payload, dispatch.replay_event),
+        rest,
+      )
+  }
+}
+
+fn promote(
+  server: Server,
+  payload: Dynamic,
+  reply: Option(Subject(inbox.QueryReply)),
+) -> Step {
+  let guild = guild_state.guild_id(server.state)
+  flush_broadcast(server.state)
+  read_model.delete(guild, server.handle.pid)
+  let #(state, outcome) = promotion.apply(server.state, payload)
+  let server = with_state(server, state)
+  let step = settle_perms(server)
+  let #(step, answer) = case step, outcome {
+    Continue(updated), Ok(promotion.Applied(promotion_id, deliver)) -> {
+      let updated = with_state(updated, deliver(updated.state))
+      flush_broadcast(updated.state)
+      #(
+        Continue(publish(updated)),
+        Ok(promotion_receipt("applied", promotion_id)),
+      )
+    }
+    Continue(updated), Ok(promotion.AlreadyApplied(promotion_id)) -> {
+      maintenance.publish_view(updated.state, updated.handle)
+      #(step, Ok(promotion_receipt("already_applied", promotion_id)))
+    }
+    Continue(updated), Error(failure) -> {
+      maintenance.publish_view(updated.state, updated.handle)
+      #(
+        step,
+        Error(
+          inbox.QueryFailed(case failure {
+            promotion.Invalid -> "validation_invalid_params"
+            promotion.Conflict -> "guild_promotion_conflict"
+            promotion.Retry -> "guild_promotion_retry"
+          }),
+        ),
+      )
+    }
+    _, _ -> #(step, Error(inbox.QueryFailed("guild_promotion_retry")))
+  }
+  case reply {
+    Some(reply) -> process.send(reply, answer)
+    None -> Nil
+  }
+  case step, outcome {
+    Continue(updated), Ok(promotion.Applied(..)) ->
+      Continue(record_promotion(updated, payload))
+    Continue(updated), Ok(promotion.AlreadyApplied(_)) if reply == None ->
+      Continue(record_promotion(updated, payload))
+    Continue(updated), Error(_) if reply == None ->
+      Crash(updated, "guild_replayed_promotion_rejected")
+    _, _ -> step
+  }
+}
+
+fn promotion_receipt(field: String, promotion_id: Int) -> json.Json {
+  json.object([
+    #(field, json.bool(True)),
+    #("promotion_id", id.json(promotion_id)),
+  ])
+}
+
+fn record_promotion(server: Server, payload: Dynamic) -> Server {
+  let server = case server.frozen {
+    Some(frozen) ->
+      Server(
+        ..server,
+        frozen: Some(hold.record_event(frozen, promotion.operation, payload)),
+      )
+    None -> server
+  }
+  Server(
+    ..server,
+    catch_up: catch_up.record(
+      server.catch_up,
+      promotion.operation,
+      payload,
+      clock.monotonic_ms(),
+    ),
+  )
+}
+
 fn incoming(server: Server, events: List(#(String, Dynamic))) -> Server {
   case server.awaiting_replay {
     Some(queued) ->
@@ -1728,7 +1874,7 @@ fn export_state(
         members: members.to_list(guild_state.members_table(state)),
       ),
       sessions: guild_sessions.session_refs(guild_state.sessions(state)),
-      threads: store.export_handoff(guild_state.threads(state)),
+      threads: thread_store.export_handoff(guild_state.threads(state)),
       voice:,
     ),
     successor,
@@ -1826,7 +1972,20 @@ fn catch_up_joined(server: Server) -> Server {
               "guild handoff catch-up overflowed for a rejoining session",
             )
         }
-        let state = dispatch.catch_up(acc.state, session, taken.events)
+        let state = case taken.crossed_promotion {
+          False -> dispatch.catch_up(acc.state, session, taken.events)
+          True -> {
+            // A missing session has no reliable pre-cutover audience.
+            case guild_sessions.get(guild_state.sessions(acc.state), session) {
+              Some(found) -> {
+                flush_broadcast(acc.state)
+                relay.send([entry.ref(found)], session.FreshIdentify)
+              }
+              None -> Nil
+            }
+            acc.state
+          }
+        }
         Server(..acc, state:, catch_up: taken.catch_up)
       })
     }
@@ -2025,6 +2184,7 @@ fn reload(server: Server, loaded: Loaded) -> Step {
   let state =
     guild_state.set_guild_data(state, next_data)
     |> guild_state.set_push(init.push_info(guild_state.push(state), next_data))
+    |> guild_threads.prune_regular
   let snapshot =
     init.reload_snapshot(
       next_data,

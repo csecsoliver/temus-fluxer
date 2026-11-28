@@ -20,6 +20,7 @@ fn visitor(thread_viewer: Bool) -> visitor_table.Visitor {
     monitor: process.monitor(process.self()),
     adult: True,
     thread_viewer:,
+    thread_promotion: False,
     operator: False,
     tier: visitor_table.Verified,
     ip_key: None,

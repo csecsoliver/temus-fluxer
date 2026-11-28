@@ -3,10 +3,70 @@
 import fluxer_gateway/core/raw_json.{type RawJson}
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, Some}
+import gleam/result
 import gleam/string
 
 pub type Entry {
   Entry(seq: Int, event: String, payload: RawJson)
+  GuildEntry(seq: Int, event: String, payload: RawJson, scope: Scope)
+}
+
+pub type Scope {
+  Scope(guild: Int, channel: Int, kind: Kind)
+}
+
+pub type Kind {
+  ThreadFrame
+  RegularFrame
+  UnknownFrame
+  PromotionFrame
+}
+
+pub fn scope(entry: Entry) -> Option(Scope) {
+  case entry {
+    GuildEntry(scope:, ..) -> Some(scope)
+    Entry(event:, payload:, ..) ->
+      infer_scope(
+        event,
+        payload,
+        snowflake_field(payload, "guild_id"),
+        UnknownFrame,
+      )
+  }
+}
+
+pub fn infer_scope(
+  event: String,
+  payload: RawJson,
+  guild: Option(Int),
+  kind: Kind,
+) -> Option(Scope) {
+  use guild <- option.then(guild)
+  let #(target, kind) = case event {
+    "THREAD_PROMOTED" -> #(
+      snowflake_field(payload, "channel_id"),
+      PromotionFrame,
+    )
+    "THREAD_CREATE"
+    | "THREAD_UPDATE"
+    | "THREAD_DELETE"
+    | "THREAD_MEMBER_UPDATE"
+    | "THREAD_MEMBERS_UPDATE" -> #(snowflake_field(payload, "id"), ThreadFrame)
+    "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE" -> #(
+      snowflake_field(payload, "id"),
+      kind,
+    )
+    _ -> #(snowflake_field(payload, "channel_id"), kind)
+  }
+  use channel <- option.map(target)
+  Scope(guild:, channel:, kind:)
+}
+
+fn snowflake_field(payload: RawJson, key: String) -> Option(Int) {
+  raw_json.field(payload, key)
+  |> result.try(raw_json.snowflake)
+  |> option.from_result
 }
 
 pub opaque type ReplayBuffer {

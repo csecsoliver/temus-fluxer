@@ -18,6 +18,7 @@ import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Monitor, type Subject}
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
 
@@ -40,6 +41,7 @@ pub fn hold(
   create: MessageCreate,
   held: List(#(Int, List(SessionRef))),
   guild: Subject(GuildMessage),
+  thread: Option(Int),
 ) -> Nil {
   case held {
     [] -> Nil
@@ -57,7 +59,14 @@ pub fn hold(
         )
       let _ =
         process.spawn_unlinked(fn() {
-          deliver_after_grace(held_create, held, users, recheck_at, guild)
+          deliver_after_grace(
+            held_create,
+            held,
+            users,
+            recheck_at,
+            guild,
+            thread,
+          )
         })
       Nil
     }
@@ -70,6 +79,7 @@ fn deliver_after_grace(
   users: List(Int),
   recheck_at: Int,
   guild: Subject(GuildMessage),
+  thread: Option(Int),
 ) -> Nil {
   let _ = process_flag(atom.create("priority"), atom.create("low"))
   let already_offline = offline(users)
@@ -104,8 +114,22 @@ fn deliver_after_grace(
     )
   case recipients {
     [] -> Nil
-    _ ->
-      server.handle_message_create(message.with_recipients(create, recipients))
+    _ -> submit(message.with_recipients(create, recipients), guild, thread)
+  }
+}
+
+pub fn submit(
+  create: MessageCreate,
+  guild: Subject(GuildMessage),
+  thread: Option(Int),
+) -> Nil {
+  case thread {
+    None -> server.handle_message_create(create)
+    Some(thread) ->
+      process.send(
+        current_inbox(create.guild, guild),
+        state.SubmitThreadPush(thread, create),
+      )
   }
 }
 

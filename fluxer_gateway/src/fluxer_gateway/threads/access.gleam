@@ -31,7 +31,23 @@ pub fn thread_permissions(
   user: UserId,
   entry: Thread,
 ) -> Permissions {
-  let parent = case thread.parent(entry) {
+  source_permissions(
+    ctx,
+    user,
+    thread.parent(entry),
+    thread.is_private(entry),
+    is_thread_member(threads, entry, user),
+  )
+}
+
+pub fn source_permissions(
+  ctx: Context,
+  user: UserId,
+  parent: Option(id.ChannelId),
+  private: Bool,
+  is_member: Bool,
+) -> Permissions {
+  let parent = case parent {
     Some(parent) ->
       case ctx.channel(parent) {
         Some(_) -> Some(parent)
@@ -53,8 +69,8 @@ pub fn thread_permissions(
         ctx.reader,
         user,
         parent,
-        thread.is_private(entry),
-        is_thread_member(threads, entry, user),
+        private,
+        is_member,
         timed_out,
       )
       |> result.unwrap(permissions.none())

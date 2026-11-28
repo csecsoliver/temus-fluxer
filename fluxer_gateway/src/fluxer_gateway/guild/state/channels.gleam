@@ -19,14 +19,38 @@ pub fn guild_update(guild_data: GuildData, event: Dynamic) -> GuildData {
 
 pub fn create(guild_data: GuildData, event: Dynamic) -> GuildData {
   case data_decode.decode_channel(event) {
-    Ok(row) ->
-      GuildData(..guild_data, channels: [
-        row,
-        ..list.filter(guild_data.channels, fn(old) {
-          channel.id(old) != channel.id(row)
-        })
-      ])
+    Ok(row) -> upsert_created(guild_data, row)
     Error(_) -> guild_data
+  }
+}
+
+pub fn upsert_created(
+  guild_data: GuildData,
+  row: channel.Channel,
+) -> GuildData {
+  let guild_data = data.drop_channel_patches(guild_data, channel.id(row))
+  GuildData(..guild_data, channels: [
+    row,
+    ..list.filter(guild_data.channels, fn(old) {
+      channel.id(old) != channel.id(row)
+    })
+  ])
+}
+
+pub fn set_last_message(
+  guild_data: GuildData,
+  target: id.ChannelId,
+  last_message: option.Option(Int),
+) -> GuildData {
+  case data.find_channel(guild_data, target) {
+    None -> guild_data
+    Some(row) ->
+      guild_data
+      |> data.put_channel(channel.set_last_message(row, last_message))
+      |> data.set_channel_field(target, "last_message_id", case last_message {
+        None -> raw_json.null()
+        Some(value) -> raw_json.from_json(id.json(value))
+      })
   }
 }
 
@@ -42,9 +66,30 @@ fn replace_existing(guild_data: GuildData, row: channel.Channel) -> GuildData {
     True ->
       data.put_channel(
         data.drop_channel_patches(guild_data, channel.id(row)),
-        row,
+        preserve_promotion(guild_data, row),
       )
     False -> guild_data
+  }
+}
+
+fn preserve_promotion(
+  guild_data: GuildData,
+  row: channel.Channel,
+) -> channel.Channel {
+  let existing =
+    data.find_channel(guild_data, channel.id(row))
+    |> option.to_result(Nil)
+    |> result.try(fn(old) {
+      raw_json.field(channel.raw(old), "thread_promotion")
+    })
+  case existing {
+    Ok(info) ->
+      channel.set_raw(
+        row,
+        raw_json.with_field(channel.raw(row), "thread_promotion", info)
+          |> result.unwrap(channel.raw(row)),
+      )
+    Error(Nil) -> row
   }
 }
 

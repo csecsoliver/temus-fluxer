@@ -14,6 +14,7 @@ pub opaque type CatchUp {
     events: List(#(String, Dynamic)),
     count: Int,
     overflowed: Bool,
+    crossed_promotion: Bool,
     until_ms: Int,
   )
 }
@@ -31,6 +32,7 @@ pub fn new(sessions: List(SessionId), now_ms: Int, window_ms: Int) -> CatchUp {
         events: [],
         count: 0,
         overflowed: False,
+        crossed_promotion: False,
         until_ms: now_ms + window_ms,
       )
   }
@@ -65,6 +67,8 @@ pub fn record(
         events: [#(event, payload), ..list.take(events, max_events - 1)],
         count: max_events,
         overflowed: True,
+        crossed_promotion: catch_up.crossed_promotion
+          || event == "THREAD_PROMOTE",
       )
     Waiting(events:, count:, overflowed:, ..) ->
       Waiting(
@@ -72,28 +76,40 @@ pub fn record(
         events: [#(event, payload), ..events],
         count: count + 1,
         overflowed: overflowed || count >= max_events,
+        crossed_promotion: catch_up.crossed_promotion
+          || event == "THREAD_PROMOTE",
       )
   }
 }
 
 pub type Taken {
-  Taken(catch_up: CatchUp, events: List(#(String, Dynamic)), complete: Bool)
+  Taken(
+    catch_up: CatchUp,
+    events: List(#(String, Dynamic)),
+    complete: Bool,
+    crossed_promotion: Bool,
+  )
 }
 
 pub fn take(catch_up: CatchUp, session: SessionId, now_ms: Int) -> Taken {
   case catch_up {
-    Idle -> Taken(Idle, [], True)
-    Waiting(until_ms:, ..) if now_ms > until_ms -> Taken(Idle, [], True)
+    Idle -> Taken(Idle, [], True, False)
+    Waiting(until_ms:, ..) if now_ms > until_ms -> Taken(Idle, [], True, False)
     Waiting(sessions:, events:, overflowed:, ..) ->
       case set.contains(sessions, session) {
-        False -> Taken(catch_up, [], True)
+        False -> Taken(catch_up, [], True, False)
         True -> {
           let left = set.delete(sessions, session)
           let next = case set.is_empty(left) {
             True -> Idle
             False -> Waiting(..catch_up, sessions: left)
           }
-          Taken(next, list.reverse(list.take(events, max_events)), !overflowed)
+          Taken(
+            next,
+            list.reverse(list.take(events, max_events)),
+            !overflowed,
+            catch_up.crossed_promotion,
+          )
         }
       }
   }

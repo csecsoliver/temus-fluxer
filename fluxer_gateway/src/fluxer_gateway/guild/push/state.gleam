@@ -6,12 +6,14 @@ import fluxer_gateway/guild/push/engagement.{type Engagement}
 import fluxer_gateway/guild/push/guild_info.{type GuildInfo}
 import fluxer_gateway/guild/push/masks.{type Class}
 import fluxer_gateway/guild/push/profiles.{type Profiles}
+import fluxer_gateway/push/message.{type MessageCreate}
 import fluxer_gateway/push/settings.{type Settings}
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{type Option, None}
 
 pub type GuildMessage {
+  SubmitThreadPush(thread: Int, create: MessageCreate)
   HeldSessions(sessions: List(String), reply: Subject(Holds))
   ProfileSynced(user: Int)
   ProfilesFetched(key: masks.Key, classes: List(FetchedClass))

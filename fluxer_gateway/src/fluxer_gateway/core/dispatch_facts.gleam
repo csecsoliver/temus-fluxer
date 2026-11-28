@@ -26,6 +26,7 @@ pub type ThreadMarker {
   Unmarked
   Scoped
   Unscoped
+  Regular
 }
 
 pub type Detail {

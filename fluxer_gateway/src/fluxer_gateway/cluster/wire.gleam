@@ -22,16 +22,7 @@ pub type Bridge {
   Bridge(from: Int, types: List(#(String, String)))
 }
 
-pub const bridges: List(Bridge) = [
-  Bridge(
-    from: 5,
-    types: [
-      #("src/fluxer_gateway/core/session.gleam", "SessionInbox"),
-      #("src/fluxer_gateway/guild/inbox.gleam", "Control"),
-      #("src/fluxer_gateway/guild/manager/shard.gleam", "Message"),
-    ],
-  ),
-]
+pub const bridges: List(Bridge) = []
 
 pub const move_forms_epoch = 5
 

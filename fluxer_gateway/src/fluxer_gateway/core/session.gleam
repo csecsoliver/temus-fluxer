@@ -27,6 +27,7 @@ pub type IdentifyFlags {
   IdentifyFlags(
     debounce_message_reactions: Bool,
     channel_threads: Bool,
+    thread_promotion: Bool,
     guild_visits: Bool,
   )
 }
@@ -98,6 +99,13 @@ pub type SessionInbox {
     event: String,
     payload: RawJson,
     facts: DispatchFacts,
+  )
+  FreshIdentify
+  PromotionTransition(
+    guild: GuildId,
+    channel: id.ChannelId,
+    purge_replay: Bool,
+    event: Option(#(String, RawJson)),
   )
   PresenceFrame(user: UserId, payload: RawJson, facts: DispatchFacts)
   GuildDown(guild: GuildId, retry_after_ms: Int)
@@ -181,6 +189,7 @@ pub fn no_flags() -> IdentifyFlags {
   IdentifyFlags(
     debounce_message_reactions: False,
     channel_threads: False,
+    thread_promotion: False,
     guild_visits: False,
   )
 }

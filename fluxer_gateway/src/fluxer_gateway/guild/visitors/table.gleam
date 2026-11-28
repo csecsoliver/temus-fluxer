@@ -22,6 +22,7 @@ pub type Visitor {
     monitor: Monitor,
     adult: Bool,
     thread_viewer: Bool,
+    thread_promotion: Bool,
     operator: Bool,
     tier: Tier,
     ip_key: Option(String),

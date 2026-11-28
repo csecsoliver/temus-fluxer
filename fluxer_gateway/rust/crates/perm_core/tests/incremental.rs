@@ -701,3 +701,118 @@ fn a_small_snapshot_loads_on_the_normal_scheduler() {
     assert!(PermsShared::load_estimate(&big).get() > budget);
     load_within_estimate(&big, true);
 }
+
+#[test]
+fn thread_overlay_gives_way_to_same_id_channel_in_one_revision() {
+    use perm_core::{Scope, ThreadAccess};
+
+    let owner = UserId::new(1);
+    let member = UserId::new(2);
+    let moderator = UserId::new(3);
+    let outsider = UserId::new(4);
+    let parent = ChannelId::new(3001);
+    let target = ChannelId::new(3400);
+    let category = category(0);
+    let mut source = text(2, 1);
+    source.parent = None;
+    let mut snapshot = Snapshot::new(guild(), Some(owner));
+    snapshot.roles = role_specs(2);
+    snapshot.roles[1].permissions |= Permissions::MANAGE_THREADS;
+    snapshot.channels = vec![source, category.clone()];
+    snapshot.members = vec![
+        (member, RoleList::Roles(vec![])),
+        (moderator, RoleList::Roles(vec![RoleId::new(1)])),
+        (outsider, RoleList::Roles(vec![RoleId::new(2)])),
+    ];
+    let shared = PermsShared::new(guild(), Config::default());
+    shared.load(&snapshot).unwrap();
+    let overlay = |user, is_member| {
+        shared
+            .view()
+            .unwrap()
+            .thread_permissions(
+                user,
+                parent,
+                ThreadAccess {
+                    private: true,
+                    member: is_member,
+                    timed_out: false,
+                },
+            )
+            .unwrap()
+            .contains(Permissions::VIEW_CHANNEL)
+    };
+    assert!(overlay(member, true));
+    assert!(overlay(moderator, false));
+    assert!(!overlay(outsider, false));
+    assert!(shared.model().unwrap().channel_idx(target).is_none());
+
+    let mut destination = text(2, 400);
+    destination.parent = Some(category.id);
+    destination.overwrites = vec![
+        OverwriteSpec {
+            target: OverwriteTarget::Role(RoleId::new(GUILD)),
+            allow: Permissions::empty(),
+            deny: Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY,
+        },
+        OverwriteSpec {
+            target: OverwriteTarget::Role(RoleId::new(2)),
+            allow: Permissions::VIEW_CHANNEL,
+            deny: Permissions::empty(),
+        },
+        OverwriteSpec {
+            target: OverwriteTarget::Member(member),
+            allow: Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY,
+            deny: Permissions::empty(),
+        },
+    ];
+    let revision = shared.revision();
+    let order = vec![parent, category.id, target];
+    let effects = normal(
+        &shared,
+        &[
+            Event::ChannelUpsert(destination.clone(), ChannelCause::Created),
+            Event::ChannelOrder(order.clone()),
+        ],
+    );
+    assert_eq!(shared.revision(), revision + 1);
+    let table = effects.after().channels();
+    assert_eq!(
+        table
+            .in_order()
+            .map(|(_, channel)| channel.id())
+            .collect::<Vec<_>>(),
+        order
+    );
+    let target_row = table
+        .in_order()
+        .find(|(_, row)| row.id() == target)
+        .unwrap()
+        .1;
+    assert_eq!(target_row.parent_id(), Some(category.id));
+
+    let view = shared.view().unwrap();
+    let bits = |user| view.permissions(user, Scope::Channel(target)).unwrap();
+    let read = Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
+    assert!(bits(member).contains(read));
+    assert!(bits(outsider).contains(Permissions::VIEW_CHANNEL));
+    assert!(!bits(outsider).contains(Permissions::READ_MESSAGE_HISTORY));
+    assert!(!bits(moderator).contains(Permissions::VIEW_CHANNEL));
+    drop(view);
+
+    destination.overwrites.clear();
+    shared
+        .apply_dirty(&[Event::ChannelUpsert(destination, ChannelCause::Updated)])
+        .unwrap();
+    assert!(
+        shared
+            .view()
+            .unwrap()
+            .visible(moderator, target)
+            .contains(Visible::VIEW)
+    );
+    shared.apply_dirty(&[Event::ChannelDelete(target)]).unwrap();
+    assert!(shared.model().unwrap().channel_idx(target).is_none());
+    assert!(overlay(moderator, false));
+    assert!(!overlay(outsider, false));
+}

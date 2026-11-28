@@ -24,7 +24,6 @@ import fluxer_gateway/push/message.{type MessageCreate}
 import fluxer_gateway/push/metrics
 import fluxer_gateway/push/permit
 import fluxer_gateway/push/rule
-import fluxer_gateway/push/server
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
@@ -413,12 +412,13 @@ fn deliver(
     [], [] -> Nil
     _, _ -> {
       let create = plan.build(capture, routed, forum)
+      let thread = option.map(capture.thread, fn(scope) { scope.thread })
       case routed.eligible, evaluate {
         [], _ -> Nil
-        _, False -> server.handle_message_create(create)
+        _, False -> grace.submit(create, capture.inbox, thread)
         _, True -> evaluate_and_send(capture, create)
       }
-      grace.hold(create, routed.held, capture.inbox)
+      grace.hold(create, routed.held, capture.inbox, thread)
     }
   }
 }
@@ -512,11 +512,12 @@ fn evaluate_and_send(capture: Capture, create: MessageCreate) -> Nil {
         }
       }
     })
-  send_class(create, direct, message.FilteredDirect)
-  send_class(create, bulk, message.FilteredBulk)
+  send_class(capture, create, direct, message.FilteredDirect)
+  send_class(capture, create, bulk, message.FilteredBulk)
 }
 
 fn send_class(
+  capture: Capture,
   create: MessageCreate,
   users: List(Int),
   prefilter: message.Prefilter,
@@ -524,8 +525,10 @@ fn send_class(
   case users {
     [] -> Nil
     _ ->
-      server.handle_message_create(
+      grace.submit(
         message.MessageCreate(..create, recipients: users, prefilter:),
+        capture.inbox,
+        option.map(capture.thread, fn(scope) { scope.thread }),
       )
   }
 }
@@ -537,6 +540,7 @@ pub fn on_permit(
   message: PushGuildMsg,
 ) -> GuildPush {
   case message {
+    state.SubmitThreadPush(..) -> push
     state.ProfileSynced(user) -> {
       let _ =
         masks.update(member_list, [

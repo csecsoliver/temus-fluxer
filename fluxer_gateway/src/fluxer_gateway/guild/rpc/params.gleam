@@ -24,6 +24,11 @@ pub fn of_object(raw: RawJson) -> Result(Params, Nil) {
   |> result.map(fn(fields) { Params(dict.from_list(fields)) })
 }
 
+pub fn to_raw(params: Params) -> RawJson {
+  let Params(fields) = params
+  raw_json.object(dict.to_list(fields))
+}
+
 pub fn field(params: Params, key: String) -> Result(RawJson, RpcError) {
   dict.get(params.fields, key)
   |> result.replace_error(error.RpcInternalError)

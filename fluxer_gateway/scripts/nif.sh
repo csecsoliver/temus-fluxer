@@ -6,6 +6,7 @@ set -eu
 
 root="$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)"
 target="$root/priv/gateway_nif.so"
+build_dir="${CARGO_TARGET_DIR:-$root/rust/target}"
 
 stale() {
 	[ ! -f "$target" ] && return 0
@@ -21,8 +22,8 @@ echo 'nif: rust sources are newer than priv/gateway_nif.so, rebuilding.' >&2
 cargo build --release -p gateway_nif --manifest-path "$root/rust/Cargo.toml"
 
 case "$(uname -s)" in
-Darwin) library="$root/rust/target/release/libgateway_nif.dylib" ;;
-*) library="$root/rust/target/release/libgateway_nif.so" ;;
+Darwin) library="$build_dir/release/libgateway_nif.dylib" ;;
+*) library="$build_dir/release/libgateway_nif.so" ;;
 esac
 
 if [ ! -f "$library" ]; then

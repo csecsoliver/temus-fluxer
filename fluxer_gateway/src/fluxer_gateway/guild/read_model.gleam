@@ -40,7 +40,13 @@ pub fn get(guild: GuildId) -> Result(View, Nil) {
 }
 
 pub fn is_live(view: View) -> Bool {
-  process.is_alive(view.handle.pid) && members.is_alive(view.members)
+  process.is_alive(view.handle.pid)
+  && members.is_alive(view.members)
+  && case table.lookup(rows(), id.guild_id_to_int(view.handle.ref.guild)) {
+    Ok(current) ->
+      current.handle.pid == view.handle.pid && current.version == view.version
+    Error(Nil) -> False
+  }
 }
 
 pub fn delete(guild: GuildId, owner: process.Pid) -> Nil {

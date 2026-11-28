@@ -38,6 +38,7 @@ pub opaque type ThreadStore {
     recent: Dict(Int, List(Int)),
     effects: List(Effect),
     counted: Int,
+    retired: Dict(Int, Int),
   )
 }
 
@@ -47,6 +48,7 @@ pub opaque type Handoff {
     at_ms: Int,
     sync_sessions: List(String),
     dirty_lists: List(Int),
+    retired: Dict(Int, Int),
   )
 }
 
@@ -64,6 +66,7 @@ pub fn new() -> ThreadStore {
     recent: dict.new(),
     effects: [],
     counted: 0,
+    retired: dict.new(),
   )
 }
 
@@ -74,7 +77,18 @@ pub fn install_payload(
   let store =
     set_rows(
       store,
-      row_table.load(store.rows, payload.threads, payload.members),
+      row_table.load(
+        store.rows,
+        list.filter(payload.threads, fn(row) {
+          !is_retired(store, thread_model.id_int(row))
+        }),
+        list.filter(payload.members, fn(member) {
+          !is_retired(
+            store,
+            id.channel_id_to_int(thread_model.member_thread(member)),
+          )
+        }),
+      ),
     )
   case payload.parent_settings {
     [] -> store
@@ -96,9 +110,99 @@ pub fn apply(
   data: Object,
   mode: Mode,
 ) -> ThreadStore {
-  store
-  |> queue_while_loading(event, data, mode, True)
-  |> apply_rows(event, data, mode)
+  case stale_event(store, event, data) {
+    True -> store
+    False ->
+      store
+      |> queue_while_loading(event, data, mode, True)
+      |> apply_rows(event, data, mode)
+  }
+}
+
+pub fn is_retired(store: ThreadStore, thread_id: Int) -> Bool {
+  dict.has_key(store.retired, thread_id)
+}
+
+pub fn promotion_id(store: ThreadStore, thread_id: Int) -> Option(Int) {
+  case dict.get(store.retired, thread_id) {
+    Ok(value) if value > 0 -> Some(value)
+    _ -> None
+  }
+}
+
+pub fn register_regular(
+  store: ThreadStore,
+  thread_id: Int,
+  promotion: Int,
+) -> ThreadStore {
+  case row_table.has_thread(store.rows, thread_id) {
+    True -> retire(store, thread_id, promotion)
+    False ->
+      ThreadStore(
+        ..store,
+        retired: dict.insert(store.retired, thread_id, promotion),
+      )
+  }
+}
+
+pub fn retire(
+  store: ThreadStore,
+  thread_id: Int,
+  promotion: Int,
+) -> ThreadStore {
+  let subs = store.subs
+  let store = set_rows(store, row_table.remove_thread(store.rows, thread_id))
+  ThreadStore(
+    ..store,
+    retired: dict.insert(store.retired, thread_id, promotion),
+    recent: dict.delete(store.recent, thread_id),
+    viewers: dict.map_values(store.viewers, fn(_, viewer) {
+      state.Viewer(
+        ..viewer,
+        member_lists: without_id(viewer.member_lists, thread_id),
+      )
+    }),
+    subs: state.Subs(
+      ..subs,
+      list_dirty: set.delete(subs.list_dirty, thread_id),
+      list_sessions: dict.delete(subs.list_sessions, thread_id),
+      presence_users: dict.map_values(subs.presence_users, fn(_, ids) {
+          without_id(ids, thread_id)
+        })
+        |> dict.filter(fn(_, ids) { ids != [] }),
+    ),
+    effects: list.filter(store.effects, fn(effect) {
+      case effect {
+        state.ForumLastMessage(thread:, ..) ->
+          id.channel_id_to_int(thread) != thread_id
+        _ -> True
+      }
+    }),
+  )
+}
+
+fn without_id(ids: List(Int), target: Int) -> List(Int) {
+  list.filter(ids, fn(found) { found != target })
+}
+
+pub fn stale_event(store: ThreadStore, event: String, data: Object) -> Bool {
+  let context = value.object_field(data, "_fluxer_thread")
+  let marker =
+    option.is_some(context)
+    || value.is_true(data, "__thread_scoped")
+    || value.is_true(data, "__thread_only_update")
+  let primary = case is_thread_event(event) {
+    True -> value.snowflake_field(data, "id")
+    False -> None
+  }
+  let scoped = case marker || is_thread_event(event) {
+    True -> value.snowflake_field(data, "channel_id")
+    False -> None
+  }
+  let embedded =
+    context
+    |> option.then(fn(row) { value.snowflake_field(row, "id") })
+  list.any(option.values([primary, scoped, embedded]), is_retired(store, _))
 }
 
 pub fn apply_guild_event(
@@ -107,10 +211,15 @@ pub fn apply_guild_event(
   data: Object,
   guild_channel: fn(Int) -> Bool,
 ) -> ThreadStore {
-  let queued = !regular_channel_event(event, data, guild_channel)
-  store
-  |> queue_while_loading(event, data, Live, queued)
-  |> apply_rows(event, data, Live)
+  case stale_event(store, event, data) {
+    True -> store
+    False -> {
+      let queued = !regular_channel_event(event, data, guild_channel)
+      store
+      |> queue_while_loading(event, data, Live, queued)
+      |> apply_rows(event, data, Live)
+    }
+  }
 }
 
 fn regular_channel_event(
@@ -628,6 +737,7 @@ pub fn export_handoff(store: ThreadStore) -> Handoff {
     at_ms: clock.system_ms(),
     sync_sessions: dict.keys(store.subs.sync_pending),
     dirty_lists: set.to_list(store.subs.list_dirty),
+    retired: store.retired,
   )
 }
 
@@ -642,5 +752,9 @@ pub fn restore_handoff(
       new()
     }
   }
-  #(store, handoff.sync_sessions, handoff.dirty_lists)
+  #(
+    ThreadStore(..store, retired: handoff.retired),
+    handoff.sync_sessions,
+    handoff.dirty_lists,
+  )
 }

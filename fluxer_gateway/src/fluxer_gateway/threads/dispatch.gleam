@@ -792,6 +792,13 @@ fn thread_or_context(
   data: Object,
 ) -> Option(Thread) {
   use <- option.lazy_or(viewers.thread_or_context(threads, thread_id, data))
+  case store.is_retired(threads, thread_id) {
+    True -> None
+    False -> fallback_thread(thread_id, data)
+  }
+}
+
+fn fallback_thread(thread_id: Int, data: Object) -> Option(Thread) {
   case
     value.has(data, "parent_id"),
     value.has(data, "type"),

@@ -2,8 +2,10 @@
 
 import fluxer_gateway/core/guild.{type GuildRef}
 import fluxer_gateway/core/id.{type ChannelId, type RoleId, type UserId}
+import fluxer_gateway/core/session.{type SessionRef}
 import fluxer_gateway/guild/data.{type Loaded}
 import fluxer_gateway/guild/handoff/transfer.{type Transfer}
+import fluxer_gateway/session/replay_buffer
 import fluxer_gateway/telemetry/memory_stats.{type GuildDescription}
 import fluxer_gateway/voice/guild_handler.{type VoiceRequest}
 import gleam/dynamic.{type Dynamic}
@@ -60,6 +62,18 @@ pub type QueryReply =
 pub type Control {
   Dispatch(event: String, data: Dynamic)
   DispatchMany(events: List(#(String, Dynamic)))
+  ForumUnreadsReady(
+    session: SessionRef,
+    forum: Int,
+    entries: List(#(Int, List(#(String, Json)))),
+  )
+  CheckPromotionReplay(
+    session: SessionRef,
+    frames: List(replay_buffer.Entry),
+    deadline_ms: Int,
+    reply: Subject(Bool),
+  )
+  PromoteThread(data: Dynamic, deadline_ms: Int, reply: Subject(QueryReply))
   Replay(events: List(#(String, Dynamic)))
   Ask(query: Query, deadline_ms: Int, reply: Subject(QueryReply))
   AskThreadBits(

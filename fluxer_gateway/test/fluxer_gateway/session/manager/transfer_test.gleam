@@ -71,6 +71,7 @@ fn sample_seed() -> Seed {
       flags: session.IdentifyFlags(
         debounce_message_reactions: False,
         channel_threads: False,
+        thread_promotion: False,
         guild_visits: False,
       ),
       ignored_events: [],

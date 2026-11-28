@@ -46,6 +46,7 @@ pub fn install(state: GuildState, handoff: Option(Handoff)) -> GuildState {
     Some(saved) -> runtime.restore(saved, guild_state.thread_context(state))
     None -> store.new()
   }
+  let threads = prune_channels(state, threads)
   guild_sessions.entries(guild_state.sessions(state))
   |> list.fold(threads, fn(acc, found) {
     viewers.session_joined(
@@ -56,6 +57,37 @@ pub fn install(state: GuildState, handoff: Option(Handoff)) -> GuildState {
     )
   })
   |> settle(state, _)
+}
+
+pub fn prune_regular(state: GuildState) -> GuildState {
+  guild_state.set_threads(
+    state,
+    prune_channels(state, guild_state.threads(state)),
+  )
+}
+
+fn prune_channels(state: GuildState, threads: ThreadStore) -> ThreadStore {
+  list.fold(guild_state.guild_data(state).channels, threads, fn(acc, row) {
+    case channel.is_thread_kind(channel.kind(row)) {
+      True -> acc
+      False -> {
+        let key = id.channel_id_to_int(channel.id(row))
+        case canonical_promotion(row), store.is_retired(acc, key) {
+          Some(promotion), _ -> store.register_regular(acc, key, promotion)
+          None, False -> store.register_regular(acc, key, 0)
+          None, True -> acc
+        }
+      }
+    }
+  })
+}
+
+pub fn canonical_promotion(row: channel.Channel) -> Option(Int) {
+  channel.raw(row)
+  |> raw_json.field("thread_promotion")
+  |> result.try(raw_json.field(_, "promotion_id"))
+  |> result.try(raw_json.snowflake)
+  |> option.from_result
 }
 
 pub fn handle(state: GuildState, message: ThreadMsg) -> GuildState {
@@ -215,7 +247,13 @@ fn forum_last_message(
     data.find_channel(guild_data, parent)
     |> option.map(fn(row) { channel.is_thread_only_kind(channel.kind(row)) })
     |> option.unwrap(False)
-  case forum {
+  case
+    forum
+    && !store.is_retired(
+      guild_state.threads(state),
+      id.channel_id_to_int(thread_id),
+    )
+  {
     True ->
       guild_state.set_guild_data(
         state,

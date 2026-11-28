@@ -115,6 +115,18 @@ fn matches(entry: Reaction, removal: ReactionFacts) -> Bool {
   && entry.facts.emoji_name == removal.emoji_name
 }
 
+pub fn discard_channel(
+  reactions: Reactions,
+  guild: Int,
+  channel: Int,
+) -> Reactions {
+  let held =
+    list.filter(reactions.held, fn(item) {
+      item.key.guild != Some(guild) || item.key.channel != Some(channel)
+    })
+  Reactions(held:, count: list.length(held))
+}
+
 pub fn flush(reactions: Reactions) -> #(Reactions, List(#(String, RawJson))) {
   let frames =
     reactions.held
