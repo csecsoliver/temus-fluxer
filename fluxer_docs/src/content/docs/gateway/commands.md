@@ -119,6 +119,7 @@ Identify closes the connection on these faults.
 | 1 &lt;&lt; 1 | DEBOUNCE_MESSAGE_REACTIONS | Merges runs of reactions into [Message Reaction Add Many](/gateway/events/#message-reaction-add-many) |
 | 1 &lt;&lt; 2 | [CHANNEL_THREADS](/gateway/threads/#session-flag) | The client can parse thread, forum and media channels |
 | 1 &lt;&lt; 3 | GUILD_VISITS | The session receives the guilds the account is [visiting](/http-api/guilds/#visiting-guilds) |
+| 1 &lt;&lt; 4 | THREAD_PROMOTION | The client can apply [Thread Promoted](/gateway/events/#thread-promoted) when a thread is promoted into a channel |
 
 Undefined bits are ignored.
 

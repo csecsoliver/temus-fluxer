@@ -346,6 +346,12 @@ These are the values of the top-level `code`, the `APIErrorCode` schema in the [
 | `THREAD_ALREADY_CREATED_FOR_MESSAGE` | A thread has already been created for this message |
 | `THREAD_ARCHIVED` | This thread is archived |
 | `THREAD_LOCKED` | This thread is locked |
+| `THREAD_PROMOTION_CONFLICT` | This thread changed during promotion. Refresh the channel and try again |
+| `THREAD_PROMOTION_IN_PROGRESS` | This thread is already being promoted. Try again in a moment |
+| `THREAD_PROMOTION_NAME_CONFLICT` | A channel already has this name in the selected location. Choose another name |
+| `THREAD_PROMOTION_OVERWRITE_LIMIT` | Promoting this thread would exceed the channel limit of {limit} permission overwrites |
+| `THREAD_PROMOTION_SOURCE_UNAVAILABLE` | The source of this thread is unavailable for promotion |
+| `THREAD_PROMOTION_VISIBILITY_CONFLICT` | The thread cannot be promoted with the selected channel visibility |
 | `TWO_FACTOR_REQUIRED` | Two-factor authentication is required |
 | `TWO_FA_ALREADY_ENABLED` | Two-factor authentication is already enabled |
 | `UNAUTHORIZED` | Unauthorized |

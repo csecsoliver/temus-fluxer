@@ -56,6 +56,8 @@ Every channel has `id` and `type`, and the other fields are present only on the 
 | default_sort_order? | ?integer | The default [sort order](/http-api/forums/#forum-sort-orders) of posts (forum and media channels) |
 | default_forum_layout? | integer | The default [layout](/http-api/forums/#forum-layouts) of posts (forum channels) |
 | default_tag_setting? | string | The default [tag matching](/http-api/forums/#forum-tag-settings) of a post search (forum and media channels) |
+| thread_promotion? | [thread promotion](/http-api/threads/#thread-promotion-info-object) object | The promotion that created this guild text channel |
+| thread_promotion_source? | [thread promotion source](/http-api/threads/#thread-promotion-source-object) object | The thread the channel was promoted from, only on [Get channel](#get-channel) and the [promote response](/http-api/threads/#promote-response-object) for a caller who can view the source parent channel |
 
 A [thread](/http-api/threads/#thread-object) or [forum channel](/http-api/forums/#forum-channel-fields) has extra fields on top of these.
 
