@@ -2,6 +2,12 @@
 
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
 import {Locales} from '@fluxer/constants/src/Locales';
+import {ThreadPromotionConflictError} from '@fluxer/errors/src/domains/channel/ThreadPromotionConflictError';
+import {ThreadPromotionInProgressError} from '@fluxer/errors/src/domains/channel/ThreadPromotionInProgressError';
+import {ThreadPromotionNameConflictError} from '@fluxer/errors/src/domains/channel/ThreadPromotionNameConflictError';
+import {ThreadPromotionOverwriteLimitError} from '@fluxer/errors/src/domains/channel/ThreadPromotionOverwriteLimitError';
+import {ThreadPromotionSourceUnavailableError} from '@fluxer/errors/src/domains/channel/ThreadPromotionSourceUnavailableError';
+import {ThreadPromotionVisibilityConflictError} from '@fluxer/errors/src/domains/channel/ThreadPromotionVisibilityConflictError';
 import {AppErrorHandler, type BaseHonoEnv} from '@fluxer/errors/src/domains/core/ErrorHandlers';
 import {Hono} from 'hono';
 import {describe, expect, it} from 'vitest';
@@ -52,5 +58,30 @@ describe('AppErrorHandler i18n fallbacks', () => {
 		const response = await createApp(error, requestLocale, requestId).request('/test', {headers});
 		expect(response.status).toBe(500);
 		expect(await response.json()).toEqual({code: APIErrorCodes.INTERNAL_SERVER_ERROR, message});
+	});
+});
+
+describe('thread promotion errors', () => {
+	it.each([
+		[new ThreadPromotionConflictError(), APIErrorCodes.THREAD_PROMOTION_CONFLICT, {}],
+		[new ThreadPromotionInProgressError(), APIErrorCodes.THREAD_PROMOTION_IN_PROGRESS, {}],
+		[new ThreadPromotionNameConflictError(), APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT, {}],
+		[
+			new ThreadPromotionNameConflictError(['team-chat-2']),
+			APIErrorCodes.THREAD_PROMOTION_NAME_CONFLICT,
+			{suggestions: ['team-chat-2']},
+		],
+		[new ThreadPromotionOverwriteLimitError(100), APIErrorCodes.THREAD_PROMOTION_OVERWRITE_LIMIT, {limit: 100}],
+		[new ThreadPromotionSourceUnavailableError(), APIErrorCodes.THREAD_PROMOTION_SOURCE_UNAVAILABLE, {}],
+		[new ThreadPromotionVisibilityConflictError(), APIErrorCodes.THREAD_PROMOTION_VISIBILITY_CONFLICT, {}],
+	])('returns HTTP 409 with %s', async (error, code, data) => {
+		const response = await createApp(error).request('/test');
+		const body = await response.json();
+		expect(response.status).toBe(409);
+		expect(body).toEqual({code, message: expect.any(String), ...data});
+		expect(body).not.toHaveProperty('message', code);
+		if ('limit' in data) {
+			expect(body).toHaveProperty('message', expect.stringContaining(String(data.limit)));
+		}
 	});
 });

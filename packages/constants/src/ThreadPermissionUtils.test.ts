@@ -9,6 +9,7 @@ import {
 	canJoinThread,
 	canLeave,
 	canListArchivedThreads,
+	canPromoteThread,
 	canRemoveThreadMember,
 	canSetTags,
 	canUnarchive,
@@ -146,6 +147,67 @@ describe('thread permission bits', () => {
 		expect(threadViewPermissions(threadSender) & Permissions.SEND_MESSAGES).toBe(Permissions.SEND_MESSAGES);
 		expect(threadViewPermissions(Permissions.ADMINISTRATOR) & Permissions.SEND_MESSAGES).toBe(
 			Permissions.SEND_MESSAGES,
+		);
+	});
+});
+
+describe('canPromoteThread', () => {
+	const ctx = {
+		permissions: Permissions.VIEW_CHANNEL,
+		guildPermissions: Permissions.MANAGE_CHANNELS,
+		isOwner: false,
+		timedOut: false,
+		isThreadOwner: true,
+		isMember: true,
+		thread: {type: ChannelTypes.PUBLIC_THREAD, archived: false, locked: false, invitable: true},
+	};
+
+	it.each([ChannelTypes.ANNOUNCEMENT_THREAD, ChannelTypes.PUBLIC_THREAD, ChannelTypes.PRIVATE_THREAD])(
+		'allows the owner of thread type %i with guild-level manage channels',
+		(type) => {
+			expect(canPromoteThread({...ctx, thread: {...ctx.thread, type}})).toBeNull();
+		},
+	);
+
+	it('allows a thread moderator with guild-level manage channels', () => {
+		expect(
+			canPromoteThread({
+				...ctx,
+				permissions: ThreadPermissionFlags.MANAGE_THREADS,
+				isThreadOwner: false,
+				isMember: false,
+			}),
+		).toBeNull();
+	});
+
+	it('requires thread authority even for participants with guild-level manage channels', () => {
+		expect(canPromoteThread({...ctx, isThreadOwner: false})).toBe('missing_thread_authority');
+	});
+
+	it('requires guild-level manage channels even when the channel grants it', () => {
+		expect(
+			canPromoteThread({...ctx, permissions: ctx.permissions | Permissions.MANAGE_CHANNELS, guildPermissions: 0n}),
+		).toBe('missing_manage_channels');
+	});
+
+	it('blocks an archived thread even for the guild owner', () => {
+		expect(canPromoteThread({...ctx, isOwner: true, thread: {...ctx.thread, archived: true}})).toBe('archived');
+	});
+
+	it('blocks a timed-out thread owner without administrator permissions', () => {
+		expect(canPromoteThread({...ctx, timedOut: true})).toBe('timed_out');
+	});
+
+	it.each([
+		{actor: 'guild administrator', isOwner: false, guildPermissions: Permissions.ADMINISTRATOR},
+		{actor: 'guild owner', isOwner: true, guildPermissions: 0n},
+	])('allows a timed-out $actor without manage channels or thread ownership', ({isOwner, guildPermissions}) => {
+		expect(canPromoteThread({...ctx, guildPermissions, isOwner, isThreadOwner: false, timedOut: true})).toBeNull();
+	});
+
+	it('blocks a non-thread channel even for the guild owner', () => {
+		expect(canPromoteThread({...ctx, isOwner: true, thread: {...ctx.thread, type: ChannelTypes.GUILD_TEXT}})).toBe(
+			'not_thread',
 		);
 	});
 });

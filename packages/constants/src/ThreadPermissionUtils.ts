@@ -2,6 +2,7 @@
 
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
 import {ALL_PERMISSIONS, ChannelTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
+import {THREAD_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 
 export const ThreadPermissionFlags = {
 	MANAGE_THREADS: 1n << 34n,
@@ -24,6 +25,13 @@ export type ThreadDenial =
 	| typeof APIErrorCodes.THREAD_ARCHIVED
 	| typeof APIErrorCodes.THREAD_LOCKED
 	| typeof APIErrorCodes.UNKNOWN_THREAD_MEMBER;
+
+export type ThreadPromoteBlock =
+	| 'not_thread'
+	| 'archived'
+	| 'timed_out'
+	| 'missing_manage_channels'
+	| 'missing_thread_authority';
 
 export interface ThreadActor {
 	permissions: bigint;
@@ -78,6 +86,15 @@ function isCommunicationBlocked(actor: ThreadActor): boolean {
 
 function isModerator(actor: ThreadActor): boolean {
 	return isThreadModerator(withImplicitThreadBits(actor.permissions), actor);
+}
+
+export function canPromoteThread(ctx: ThreadActorContext & {guildPermissions: bigint}): ThreadPromoteBlock | null {
+	if (!THREAD_CHANNEL_TYPES.has(ctx.thread.type)) return 'not_thread';
+	if (ctx.thread.archived) return 'archived';
+	if (ctx.isOwner || has(ctx.guildPermissions, Permissions.ADMINISTRATOR)) return null;
+	if (ctx.timedOut) return 'timed_out';
+	if (!has(ctx.guildPermissions, Permissions.MANAGE_CHANNELS)) return 'missing_manage_channels';
+	return ctx.isThreadOwner || isThreadModerator(ctx.permissions, ctx) ? null : 'missing_thread_authority';
 }
 
 export function threadViewPermissions(parentPerms: bigint): bigint {

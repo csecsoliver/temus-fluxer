@@ -45,6 +45,7 @@ const THREAD_AUDIT_LOG_ACTION_TYPE_PAIRS = [
 	[AuditLogActionType.THREAD_CREATE, 'THREAD_CREATE', 'Thread was created'],
 	[AuditLogActionType.THREAD_UPDATE, 'THREAD_UPDATE', 'Thread was updated'],
 	[AuditLogActionType.THREAD_DELETE, 'THREAD_DELETE', 'Thread was deleted'],
+	[AuditLogActionType.THREAD_PROMOTE, 'THREAD_PROMOTE', 'Thread was promoted to a channel'],
 ] as const;
 
 export const AuditLogActionTypeSchema = createInt32EnumType(

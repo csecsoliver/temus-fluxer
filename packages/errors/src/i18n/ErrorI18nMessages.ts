@@ -724,6 +724,13 @@ export const ERROR_I18N_MESSAGES = {
 	'threads.max_thread_members_reached': 'This thread is at its member limit of {count}.',
 	'threads.no_tags_available_to_non_moderators':
 		'A tag is required, but only moderators can apply the tags in this channel.',
+	'threads.promotion_conflict': 'This thread changed during promotion. Refresh the channel and try again.',
+	'threads.promotion_in_progress': 'This thread is already being promoted. Try again in a moment.',
+	'threads.promotion_name_conflict': 'A channel already has this name in the selected location. Choose another name.',
+	'threads.promotion_overwrite_limit':
+		'Promoting this thread would exceed the channel limit of {limit} permission overwrites.',
+	'threads.promotion_source_unavailable': 'The source of this thread is unavailable for promotion.',
+	'threads.promotion_visibility_conflict': 'The thread cannot be promoted with the selected channel visibility.',
 	'threads.search_index_not_ready': "The search index isn't ready yet. Try again in a moment.",
 	'threads.thread_already_created_for_message': 'A thread has already been created for this message.',
 	'threads.thread_archived': 'This thread is archived.',
