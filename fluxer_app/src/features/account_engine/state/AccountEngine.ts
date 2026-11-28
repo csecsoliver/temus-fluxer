@@ -47,6 +47,7 @@ const logger = new Logger('AccountEngine');
 const ACCOUNT_ENGINE_IDENTIFY_FLAGS =
 	GatewayIdentifyFlags.DEBOUNCE_MESSAGE_REACTIONS |
 	GatewayIdentifyFlags.CHANNEL_THREADS |
+	GatewayIdentifyFlags.THREAD_PROMOTION |
 	GatewayIdentifyFlags.GUILD_VISITS;
 
 interface AccountEngineHost {

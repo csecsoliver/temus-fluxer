@@ -12,6 +12,7 @@ import {filterViewableChannels} from '@app/features/messaging/utils/ChannelShare
 import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
+import {toPromotedChannelRow} from '@app/features/threads/utils/ThreadPromotionUtils';
 import Users from '@app/features/user/state/Users';
 import {ME} from '@fluxer/constants/src/AppConstants';
 import {
@@ -22,6 +23,7 @@ import {
 } from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_CHANNEL_TYPES, THREAD_FEATURE_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
+import type {ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
 import type {Message as WireMessage} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import type {UserPartial} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import * as SnowflakeUtils from '@fluxer/snowflake/src/SnowflakeUtils';
@@ -60,6 +62,18 @@ const insertSorted = (channels: ReadonlyArray<Channel>, channel: Channel): Array
 
 function personalNotesEnabled(): boolean {
 	return RuntimeConfig.getSnapshotOrNull()?.community.personal_notes_enabled ?? true;
+}
+
+function retainPromotionSource(existing: Channel | undefined, next: Channel): Channel {
+	if (
+		existing?.threadPromotionSource == null ||
+		next.threadPromotion == null ||
+		next.threadPromotionSource != null ||
+		existing.threadPromotion?.promotion_id !== next.threadPromotion.promotion_id
+	) {
+		return next;
+	}
+	return next.withUpdates({thread_promotion_source: existing.threadPromotionSource});
 }
 
 class Channels {
@@ -152,11 +166,12 @@ class Channels {
 	}
 
 	private setChannel(channel: Channel | ChannelWire): void {
-		const record = channel instanceof Channel ? channel : new Channel(channel);
+		let record = channel instanceof Channel ? channel : new Channel(channel);
 		if (THREAD_FEATURE_CHANNEL_TYPES.has(record.type) && !ThreadGuilds.isActive(record.guildId)) {
 			return;
 		}
 		const existing = this.channelsById.get(record.id);
+		record = retainPromotionSource(existing, record);
 		if (existing && existing !== record && existing.equals(record)) {
 			return;
 		}
@@ -339,6 +354,11 @@ class Channels {
 
 	handleChannelCreate({channel}: {channel: ChannelWire}): void {
 		this.setChannel(channel);
+	}
+
+	promoteThread(channel: ChannelWire, source?: ThreadPromotionSource): Channel | undefined {
+		this.setChannel(toPromotedChannelRow(source ? {...channel, thread_promotion_source: source} : channel));
+		return this.channelsById.get(channel.id);
 	}
 
 	upsertThread(channel: ChannelWire): void {

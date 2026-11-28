@@ -6,11 +6,13 @@ import Channels from '@app/features/channel/state/Channels';
 import {http} from '@app/features/platform/transport/RestTransport';
 import {HttpError} from '@app/features/platform/types/EndpointError';
 import {Logger} from '@app/features/platform/utils/AppLogger';
+import {applyThreadPromotion} from '@app/features/threads/events/ThreadPromoted';
 import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import ThreadMemberships from '@app/features/threads/state/ThreadMemberships';
 import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_CHANNEL_TYPES, THREAD_SEARCH_MAX_LIMIT} from '@fluxer/constants/src/ThreadConstants';
+import type {PromoteThreadResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import type {ThreadMemberResponse} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 
 const logger = new Logger('Threads');
@@ -80,6 +82,65 @@ export async function createThread(
 	const payload = body.type === ChannelTypes.PRIVATE_THREAD ? withDuration : {...withDuration, invitable: undefined};
 	const response = await http.post<ChannelWire>(Endpoints.CHANNEL_THREADS(parent.id), {body: payload});
 	return ingestThread(response.body, parent.guildId);
+}
+
+export interface PromoteThreadBody {
+	idempotency_key: string;
+	name?: string;
+	category_id?: string | null;
+}
+
+/**
+ * Promotes a thread to a regular text channel with the same id. The response goes through the same in-place
+ * transition as the `THREAD_PROMOTED` dispatch, so it does not matter which of the two arrives first.
+ */
+export async function promoteThread(thread: Channel, body: PromoteThreadBody): Promise<Channel | undefined> {
+	const guildId = thread.guildId;
+	if (!guildId) throw new Error('Cannot promote a thread outside a community');
+	const response = await http.post<PromoteThreadResponse>(Endpoints.CHANNEL_THREAD_PROMOTE(thread.id), {body});
+	const result = response.body;
+	return applyThreadPromotion(
+		{
+			guild_id: result.channel.guild_id ?? guildId,
+			channel_id: result.channel_id,
+			promotion_id: result.channel.thread_promotion.promotion_id,
+			channel: result.channel as ChannelWire,
+			source: result.source,
+		},
+		{notify: false},
+	);
+}
+
+/**
+ * Fetches the authenticated single-channel view of a promoted channel, which is the only read that carries
+ * `thread_promotion_source` (after the server checked the viewer can see the original parent).
+ */
+const promotionSourceRequests = new Map<string, Promise<void>>();
+
+export function fetchPromotionSource(channel: Channel): Promise<void> {
+	const key = `${channel.id}:${channel.threadPromotion?.promotion_id ?? ''}`;
+	const pending = promotionSourceRequests.get(key);
+	if (pending) return pending;
+	const request = (async () => {
+		try {
+			const response = await http.get<ChannelWire>(Endpoints.CHANNEL(channel.id));
+			const wire = response.body;
+			const current = Channels.getChannel(channel.id);
+			if (
+				!wire?.thread_promotion_source ||
+				!current?.threadPromotion ||
+				current.isThread() ||
+				wire.thread_promotion?.promotion_id !== current.threadPromotion.promotion_id
+			) {
+				return;
+			}
+			Channels.promoteThread(current.toJSON(), wire.thread_promotion_source);
+		} catch (error) {
+			logger.warn(`Failed to load promotion source for ${channel.id}`, error);
+		}
+	})();
+	promotionSourceRequests.set(key, request);
+	return request;
 }
 
 async function fetchThread(guildId: string, threadId: string): Promise<Channel | undefined> {

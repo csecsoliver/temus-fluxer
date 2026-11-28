@@ -15,6 +15,7 @@ import {
 import Navigation from '@app/features/navigation/state/Navigation';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {closeThreadPanel, openThreadFullView} from '@app/features/threads/commands/ThreadNavigation';
+import {openPromoteThreadModal} from '@app/features/threads/components/PromoteThreadModal';
 import {ThreadComposerArea} from '@app/features/threads/components/ThreadComposerArea';
 import {ThreadContextMenu} from '@app/features/threads/components/ThreadContextMenu';
 import {ThreadCreatePane} from '@app/features/threads/components/ThreadCreatePane';
@@ -24,6 +25,7 @@ import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import ThreadPanel from '@app/features/threads/state/ThreadPanel';
 import ThreadPanelWidth from '@app/features/threads/state/ThreadPanelWidth';
+import {canPromoteThreadChannel} from '@app/features/threads/utils/ThreadActionRules';
 import * as D from '@app/features/threads/utils/ThreadMessageDescriptors';
 import * as ContextMenuCommands from '@app/features/ui/commands/ContextMenuCommands';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
@@ -32,7 +34,14 @@ import {ArrowLeftIcon} from '@app/features/ui/icons/DirectionalIcons';
 import {Popout} from '@app/features/ui/popover/PopoverPopout';
 import MobileLayout from '@app/features/ui/state/MobileLayout';
 import {useLingui} from '@lingui/react/macro';
-import {ArrowsOutSimpleIcon, ChatsIcon, DotsThreeIcon, UsersIcon, XIcon} from '@phosphor-icons/react';
+import {
+	ArrowSquareOutIcon,
+	ArrowsOutSimpleIcon,
+	ChatsIcon,
+	DotsThreeIcon,
+	UsersIcon,
+	XIcon,
+} from '@phosphor-icons/react';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
 import {useCallback, useRef} from 'react';
@@ -143,6 +152,14 @@ const PanelHeader = observer(({thread, title}: {thread?: Channel; title: string}
 							data-flx="threads.thread-side-panel.panel-header.channel-header-icon.full-view"
 						/>
 					</>
+				)}
+				{thread && !post && !mobile && canPromoteThreadChannel(thread) && (
+					<ChannelHeaderIcon
+						icon={ArrowSquareOutIcon}
+						label={i18n._(D.PROMOTE_THREAD_DESCRIPTOR)}
+						onClick={() => openPromoteThreadModal(thread)}
+						data-flx="threads.thread-side-panel.panel-header.channel-header-icon.promote"
+					/>
 				)}
 				{thread && !mobile && (
 					<ChannelPinsButton channel={thread} data-flx="threads.thread-side-panel.panel-header.channel-pins-button" />

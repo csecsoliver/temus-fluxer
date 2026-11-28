@@ -477,12 +477,26 @@ export class BackgroundReadStateReducer implements BackgroundSnapshotSink {
 				this.storeChannel(payload);
 				return;
 			case 'CHANNEL_DELETE':
-			case 'THREAD_DELETE':
 				this.applyChannelDelete(payload);
 				return;
+			case 'THREAD_DELETE': {
+				const knownType = this.channelDetails.get(asString(payload.id) ?? '')?.type ?? null;
+				if (knownType !== null && !THREAD_CHANNEL_TYPES.has(knownType)) {
+					return;
+				}
+				this.applyChannelDelete(payload);
+				return;
+			}
 			case 'THREAD_LIST_SYNC':
 				for (const entry of asArray(payload.threads)) {
 					this.storeChannel(entry);
+				}
+				return;
+			case 'THREAD_PROMOTED':
+				if (payload.action === 'upsert') {
+					this.storeChannel(payload.channel);
+				} else if (payload.action === 'remove_thread_view') {
+					this.applyChannelDelete({id: payload.channel_id});
 				}
 				return;
 			case 'GUILD_CREATE':

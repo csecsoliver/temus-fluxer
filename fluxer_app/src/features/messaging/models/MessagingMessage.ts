@@ -166,6 +166,7 @@ export class Message {
 	readonly referencedMessage?: Message | null;
 	readonly messageSnapshots?: ReadonlyArray<MessageSnapshot>;
 	readonly call: TransformedMessageCall | null;
+	readonly promotedChannel: {readonly id: string; readonly guildId: string} | null;
 	readonly state: string;
 	readonly nonce?: string;
 	readonly blocked: boolean;
@@ -238,6 +239,9 @@ export class Message {
 			: undefined;
 		this.messageSnapshots = message.message_snapshots ? Object.freeze(message.message_snapshots) : undefined;
 		this.call = transformMessageCall(message.call);
+		this.promotedChannel = message.promoted_channel
+			? {id: message.promoted_channel.id, guildId: message.promoted_channel.guild_id}
+			: null;
 		const embeddableCodeLinkContent = extractEmbeddableCodeLinkContent(message.content);
 		this.invites = Object.freeze(InviteUtils.findInvites(embeddableCodeLinkContent));
 		this.gifts = Object.freeze(GiftCodeUtils.findGifts(embeddableCodeLinkContent));
@@ -339,6 +343,7 @@ export class Message {
 				referenced_message: updates.referenced_message ?? this.referencedMessage?.toJSON(),
 				message_snapshots: updates.message_snapshots ?? this.messageSnapshots,
 				call: updates.call ?? this.call,
+				promoted_channel: 'promoted_channel' in updates ? updates.promoted_channel : this.promotedChannelWire(),
 				state: updates.state ?? this.state,
 				nonce: updates.nonce ?? this.nonce,
 				blocked: updates.blocked ?? this.blocked,
@@ -477,6 +482,7 @@ export class Message {
 				}
 			}
 		}
+		if (this.promotedChannel?.id !== other.promotedChannel?.id) return false;
 		if (this.call !== other.call) {
 			if (!this.call || !other.call) return false;
 			if (
@@ -518,12 +524,17 @@ export class Message {
 			referenced_message: this.referencedMessage?.toJSON(),
 			message_snapshots: this.messageSnapshots,
 			call: this.call,
+			promoted_channel: this.promotedChannelWire(),
 			state: this.state,
 			nonce: this.nonce,
 			blocked: this.blocked,
 			_allowedMentions: this._allowedMentions,
 			_favoriteMemeId: this._favoriteMemeId,
 		};
+	}
+
+	private promotedChannelWire(): {id: string; guild_id: string} | undefined {
+		return this.promotedChannel ? {id: this.promotedChannel.id, guild_id: this.promotedChannel.guildId} : undefined;
 	}
 
 	toBootStateJSON(): WireMessage {

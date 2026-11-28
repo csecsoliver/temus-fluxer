@@ -31,6 +31,11 @@ const THREAD_DELETE_SUMMARY = msg({
 	comment:
 		'Activity log summary when a thread was deleted. {actor} is the member who made the change, shown as a clickable user chip, or the word System. {channel} is the thread, shown as a channel chip with its recorded name.',
 });
+const THREAD_PROMOTE_SUMMARY = msg({
+	message: '{actor} promoted a thread to the channel {channel}',
+	comment:
+		'Activity log summary when a thread was turned into a regular text channel. {actor} is the member who made the change, shown as a clickable user chip, or the word System. {channel} is the new channel, shown as a channel chip with its name.',
+});
 const THREAD_NAME_CHANGED_ROW = msg({
 	message: 'Changed the name from {oldName} to {newName}',
 	comment:
@@ -147,6 +152,17 @@ export function presentThreadUpdate(entry: GuildAuditLogEntryResponse): AuditLog
 			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue')},
 		},
 		rows,
+		blocks: [],
+	};
+}
+
+export function presentThreadPromote(entry: GuildAuditLogEntryResponse): AuditLogDomainResult {
+	return {
+		summary: {
+			descriptor: THREAD_PROMOTE_SUMMARY,
+			values: {actor: actorPlaceholder(entry), channel: threadPlaceholder(entry, 'newValue')},
+		},
+		rows: [nameRow(entry)].filter((row): row is AuditLogDetailRow => row !== null),
 		blocks: [],
 	};
 }

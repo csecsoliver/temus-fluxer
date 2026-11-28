@@ -18,6 +18,7 @@ import * as ReadStateCommands from '@app/features/read_state/commands/ReadStateC
 import ReadStates from '@app/features/read_state/state/ReadStates';
 import * as ThreadCommands from '@app/features/threads/commands/ThreadCommands';
 import {openThread, openThreadFullView} from '@app/features/threads/commands/ThreadNavigation';
+import {PromoteThreadModal} from '@app/features/threads/components/PromoteThreadModal';
 import {ThreadSettingsModal} from '@app/features/threads/components/ThreadSettingsModal';
 import ThreadMemberships from '@app/features/threads/state/ThreadMemberships';
 import {
@@ -25,6 +26,7 @@ import {
 	canJoinThreadChannel,
 	canLeaveThreadChannel,
 	canPatchThread,
+	canPromoteThreadChannel,
 	canUnarchiveThread,
 	isThreadModeratorFor,
 } from '@app/features/threads/utils/ThreadActionRules';
@@ -55,7 +57,14 @@ import UserSettings from '@app/features/user/state/UserSettings';
 import * as FormUtils from '@app/lib/forms';
 import type {I18n} from '@lingui/core';
 import {useLingui} from '@lingui/react/macro';
-import {ArchiveIcon, ArrowsOutSimpleIcon, LockSimpleIcon, LockSimpleOpenIcon, SignInIcon} from '@phosphor-icons/react';
+import {
+	ArchiveIcon,
+	ArrowSquareOutIcon,
+	ArrowsOutSimpleIcon,
+	LockSimpleIcon,
+	LockSimpleOpenIcon,
+	SignInIcon,
+} from '@phosphor-icons/react';
 
 export function reportThreadActionError(i18n: I18n, error: unknown): void {
 	ToastCommands.createToast({
@@ -199,6 +208,20 @@ export function useThreadMenuData(thread: Channel, {onClose}: {onClose: () => vo
 			onClick: () => {
 				openThreadSettings(thread);
 				onClose();
+			},
+		});
+	}
+	if (canPromoteThreadChannel(thread)) {
+		manageItems.push({
+			icon: <ArrowSquareOutIcon size={20} data-flx="threads.use-thread-menu-data.promote-icon" />,
+			label: i18n._(D.PROMOTE_THREAD_DESCRIPTOR),
+			onClick: () => {
+				ModalCommands.pushAfterBottomSheetClose(
+					onClose,
+					modal(() => (
+						<PromoteThreadModal threadId={thread.id} data-flx="threads.use-thread-menu-data.promote-thread-modal" />
+					)),
+				);
 			},
 		});
 	}

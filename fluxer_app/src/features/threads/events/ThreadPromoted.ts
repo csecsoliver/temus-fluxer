@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import {Routes} from '@app/app/Routes';
+import type {Channel, ChannelWire} from '@app/features/channel/models/Channel';
+import Channels from '@app/features/channel/state/Channels';
+import type {GatewayHandlerContext} from '@app/features/gateway/events/EventRouter';
+import GuildReadState from '@app/features/guild/state/GuildReadState';
+import Messages from '@app/features/messaging/state/MessagingMessages';
+import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
+import Permission from '@app/features/permissions/state/Permission';
+import ReadStates from '@app/features/read_state/state/ReadStates';
+import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
+import ChannelThreads from '@app/features/threads/state/ChannelThreads';
+import * as PromotionTransition from '@app/features/threads/state/PromotionTransition';
+import type {ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
+import type {ThreadPromotedDispatch} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
+import * as SnowflakeUtils from '@fluxer/snowflake/src/SnowflakeUtils';
+import {runInAction} from 'mobx';
+
+export type ThreadPromotedPayload = ThreadPromotedDispatch;
+
+export interface ThreadPromotionInput {
+	readonly guild_id: string;
+	readonly channel_id: string;
+	readonly promotion_id: string;
+	readonly channel: ChannelWire;
+	readonly source?: ThreadPromotionSource;
+}
+
+function newestId(a: string | null | undefined, b: string | null | undefined): string | null {
+	if (a == null) return b ?? null;
+	if (b == null) return a;
+	return SnowflakeUtils.compare(a, b) >= 0 ? a : b;
+}
+
+function isAlreadyApplied(prior: Channel | undefined, data: ThreadPromotionInput): boolean {
+	return (
+		prior != null &&
+		!prior.isThread() &&
+		prior.threadPromotion?.promotion_id === data.promotion_id &&
+		!ChannelThreads.hasThread(data.channel_id)
+	);
+}
+
+/**
+ * Applies a thread-to-channel promotion in place. Shared by the `THREAD_PROMOTED` gateway dispatch and the REST
+ * response of `POST /channels/:id/promote`, so whichever arrives first does the work and the other is a no-op
+ * (apart from attaching a `source` the first one lacked).
+ *
+ * Deliberately never calls `cleanupChannelLocalState`, `Drafts.deleteChannelDraft` or `Messages.handleCleanup`:
+ * the timeline, draft, pins, slowmode and read cursor all stay keyed by the unchanged id.
+ */
+export function applyThreadPromotion(
+	data: ThreadPromotionInput,
+	{notify = true}: {notify?: boolean} = {},
+): Channel | undefined {
+	const channelId = data.channel_id;
+	const prior = Channels.getChannel(channelId);
+	if (prior && isAlreadyApplied(prior, data)) {
+		if (data.source && prior.threadPromotionSource == null) {
+			return Channels.promoteThread(prior.toJSON(), data.source);
+		}
+		return prior;
+	}
+	const view = PromotionTransition.capture(channelId);
+	const threadName = (prior?.isThread() ? prior.name : null) ?? data.source?.thread_name ?? null;
+	const previousParentId = (prior?.isThread() ? prior.parentId : null) ?? data.source?.parent_id ?? null;
+	const wire: ChannelWire = {
+		...data.channel,
+		id: channelId,
+		guild_id: data.channel.guild_id ?? data.guild_id,
+		last_message_id: newestId(data.channel.last_message_id, prior?.lastMessageId),
+	};
+	let promoted: Channel | undefined;
+	runInAction(() => {
+		const {wasMember} = ChannelThreads.promote(channelId);
+		promoted = Channels.promoteThread(wire, data.source);
+		Permission.handleChannelUpdate(channelId);
+		ReadStates.handleThreadPromoted(channelId, wire, {wasMember});
+		GuildReadState.handleGenericUpdate(channelId);
+		if (previousParentId && previousParentId !== channelId) {
+			GuildReadState.handleGenericUpdate(previousParentId);
+		}
+	});
+	PromotionTransition.apply(view, {channel_id: channelId, guild_id: data.guild_id}, {threadName, notify});
+	QuickSwitcher.recomputeIfOpen();
+	return promoted;
+}
+
+/**
+ * Removes a thread the viewer could see but can no longer access after its promotion. Nothing about the destination
+ * channel is revealed: the view simply closes like a removed private thread.
+ */
+export function removePromotedThreadView(data: {
+	readonly guild_id: string;
+	readonly channel_id: string;
+	readonly promotion_id: string;
+}): void {
+	const channelId = data.channel_id;
+	const prior = Channels.getChannel(channelId);
+	if (prior && !prior.isThread() && prior.threadPromotion?.promotion_id !== data.promotion_id) {
+		return;
+	}
+	const view = PromotionTransition.capture(channelId);
+	const parentId = prior?.isThread() ? prior.parentId : null;
+	if (view.fullView && parentId) {
+		RouterUtils.replaceWith(Routes.guildChannel(data.guild_id, parentId));
+	}
+	runInAction(() => {
+		ChannelThreads.removePromotedThreadView(channelId);
+		if (parentId) GuildReadState.handleGenericUpdate(parentId);
+	});
+	Messages.handleCleanup();
+	PromotionTransition.closeRemovedThreadView(view);
+	QuickSwitcher.recomputeIfOpen();
+}
+
+export function handleThreadPromoted(data: ThreadPromotedPayload, _context: GatewayHandlerContext): void {
+	if (data.action === 'upsert') {
+		applyThreadPromotion({
+			guild_id: data.guild_id,
+			channel_id: data.channel_id,
+			promotion_id: data.promotion_id,
+			channel: data.channel as ChannelWire,
+			source: data.source,
+		});
+		return;
+	}
+	removePromotedThreadView(data);
+}

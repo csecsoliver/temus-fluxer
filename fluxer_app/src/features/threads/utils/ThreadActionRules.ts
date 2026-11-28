@@ -17,6 +17,7 @@ import {
 	canDeleteThread,
 	canJoinThread,
 	canLeave,
+	canPromoteThread,
 	canRemoveThreadMember,
 	canUnarchive,
 	canViewThread,
@@ -127,6 +128,18 @@ export function canLeaveThreadChannel(thread: Channel): boolean {
 export function canRemoveThreadMembers(thread: Channel): boolean {
 	const ctx = getThreadActorContext(thread);
 	return ctx != null && canRemoveThreadMember(ctx) === null;
+}
+
+/**
+ * Advisory UI gate for "Promote to channel" (the server re-checks): an unarchived thread, guild-level
+ * MANAGE_CHANNELS, and thread authority (owner of the thread or a thread moderator).
+ */
+export function canPromoteThreadChannel(thread: Channel): boolean {
+	if (!thread.isThread() || !thread.guildId || !ThreadGuilds.isActive(thread.guildId)) return false;
+	const ctx = getThreadActorContext(thread);
+	if (ctx == null) return false;
+	const guildPermissions = withImplicitThreadBits(Permission.getGuildPermissions(thread.guildId) ?? 0n);
+	return canPromoteThread({...ctx, guildPermissions}) === null;
 }
 
 export function canDeleteThreadChannel(thread: Channel): boolean {

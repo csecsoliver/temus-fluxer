@@ -45,6 +45,7 @@ const targetTypeMap: Partial<Record<AuditLogActionType, AuditLogTargetType>> = {
 	[AuditLogActionType.THREAD_CREATE]: AuditLogTargetType.CHANNEL,
 	[AuditLogActionType.THREAD_UPDATE]: AuditLogTargetType.CHANNEL,
 	[AuditLogActionType.THREAD_DELETE]: AuditLogTargetType.CHANNEL,
+	[AuditLogActionType.THREAD_PROMOTE]: AuditLogTargetType.CHANNEL,
 };
 
 export function getTargetType(actionType: AuditLogActionType): AuditLogTargetType {
@@ -62,6 +63,7 @@ const createActions = new Set<AuditLogActionType>([
 	AuditLogActionType.BOT_ADD,
 	AuditLogActionType.MESSAGE_PIN,
 	AuditLogActionType.THREAD_CREATE,
+	AuditLogActionType.THREAD_PROMOTE,
 ]);
 const updateActions = new Set<AuditLogActionType>([
 	AuditLogActionType.GUILD_UPDATE,

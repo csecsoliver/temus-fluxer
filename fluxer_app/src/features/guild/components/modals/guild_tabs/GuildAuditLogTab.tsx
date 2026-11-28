@@ -161,6 +161,7 @@ const actionIconMap: Partial<Record<AuditLogActionType, IconComponent>> = {
 	[AuditLogActionType.THREAD_CREATE]: ChatsIcon,
 	[AuditLogActionType.THREAD_UPDATE]: ChatsIcon,
 	[AuditLogActionType.THREAD_DELETE]: ChatsIcon,
+	[AuditLogActionType.THREAD_PROMOTE]: ChatsIcon,
 };
 const targetIconMap: Record<AuditLogTargetType, IconComponent> = {
 	[AUDIT_LOG_TARGET_TYPES.ALL]: BuildingsIcon,

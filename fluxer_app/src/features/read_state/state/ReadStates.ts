@@ -708,6 +708,34 @@ class ReadStates {
 		this.notifyChange(action.channel.id);
 	}
 
+	/**
+	 * Re-targets a read state after its thread was promoted to a channel with the same id. The ack cursor, mention
+	 * count and pin acknowledgement are kept as-is; only the channel facts move forward. A viewer who never followed
+	 * the thread and has no cursor is caught up locally so the new channel does not light up as a wall of unreads.
+	 */
+	handleThreadPromoted(channelId: string, channel: ChannelPayload, {wasMember}: {wasMember: boolean}): void {
+		const state = this.get(channelId);
+		const incomingLastMessageId = channel.last_message_id ?? null;
+		if (state.lastMessageId == null || isNewerMessageId(incomingLastMessageId, state.lastMessageId)) {
+			state.lastMessageId = incomingLastMessageId ?? state.lastMessageId;
+		}
+		state.lastPinTimestamp = Math.max(state.lastPinTimestamp, parseTimestamp(channel.last_pin_timestamp));
+		state.storedGuildId = channel.guild_id ?? state.storedGuildId;
+		const archivedState = this.archivedStates.get(channelId as ChannelId);
+		if (archivedState != null) {
+			if (state.ackMessageId == null) {
+				state.ackMessageId = archivedState.ackMessageId;
+				state.acknowledgedPinTimestamp = archivedState.acknowledgedPinTimestamp;
+			}
+			this.archivedStates.delete(channelId as ChannelId);
+		}
+		if (!wasMember && state.ackMessageId == null && state.lastMessageId != null && state.mentionCount === 0) {
+			state.ackMessageId = state.lastMessageId;
+		}
+		this.clearUnreadStateIfRead(state);
+		this.notifyChange(channelId);
+	}
+
 	handlePassiveLastMessageUpdates(channels: Record<string, string>, guildId?: string): void {
 		const changedChannels: Array<ChannelId> = [];
 		for (const [channelId, lastMessageId] of Object.entries(channels)) {

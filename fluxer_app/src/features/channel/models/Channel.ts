@@ -9,6 +9,10 @@ import {VOICE_CHANNEL_CONNECTION_LIMIT_DEFAULT} from '@fluxer/constants/src/Limi
 import {THREAD_CHANNEL_TYPES, THREAD_ONLY_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {ChannelOverwrite, Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
 import type {
+	ThreadPromotionInfo,
+	ThreadPromotionSource,
+} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
+import type {
 	DefaultReactionEmojiResponse,
 	ForumTagResponse,
 	ThreadMemberResponse,
@@ -110,6 +114,22 @@ function threadFieldsEqual(a: ThreadChannelFields | null, b: ThreadChannelFields
 	return true;
 }
 
+function promotionSourceEqual(a: ThreadPromotionSource | null, b: ThreadPromotionSource | null): boolean {
+	if (a === b) return true;
+	if (a == null || b == null) return false;
+	return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function promotionInfoEqual(a: ThreadPromotionInfo | null, b: ThreadPromotionInfo | null): boolean {
+	if (a === b) return true;
+	if (a == null || b == null) return false;
+	return (
+		a.promotion_id === b.promotion_id &&
+		a.starter_message_id === b.starter_message_id &&
+		a.promoted_at === b.promoted_at
+	);
+}
+
 function getRecipientPartials(recipientIds: ReadonlyArray<string>): Array<UserPartial> {
 	return recipientIds
 		.map((id) => Users?.getUser(id)?.toJSON())
@@ -144,6 +164,8 @@ export class Channel {
 	readonly rateLimitPerUser: number;
 	readonly nicks: Readonly<Record<string, string>>;
 	readonly threadFields: ThreadChannelFields | null;
+	readonly threadPromotion: ThreadPromotionInfo | null;
+	readonly threadPromotionSource: ThreadPromotionSource | null;
 
 	constructor(channel: ChannelWire, options?: ChannelRecordOptions) {
 		this.instanceId = options?.instanceId ?? RuntimeConfig.localInstanceDomain;
@@ -174,6 +196,8 @@ export class Channel {
 		this.rateLimitPerUser = channel.rate_limit_per_user ?? 0;
 		this.nicks = channel.nicks ?? {};
 		this.threadFields = pickThreadFields(channel);
+		this.threadPromotion = channel.thread_promotion ?? null;
+		this.threadPromotionSource = this.threadPromotion ? (channel.thread_promotion_source ?? null) : null;
 		if ((this.type === ChannelTypes.DM || this.type === ChannelTypes.GROUP_DM) && channel.recipients) {
 			Users?.cacheUsers(Array.from(channel.recipients));
 		}
@@ -242,6 +266,10 @@ export class Channel {
 
 	isThreadOnly(): boolean {
 		return THREAD_ONLY_CHANNEL_TYPES.has(this.type);
+	}
+
+	isPromotedThread(): boolean {
+		return this.threadPromotion != null && !this.isThread();
 	}
 
 	get flags(): number {
@@ -345,6 +373,12 @@ export class Channel {
 					updates.content_warning_text !== undefined ? updates.content_warning_text : this.contentWarningText,
 				rate_limit_per_user: updates.rate_limit_per_user ?? this.rateLimitPerUser,
 				nicks: updates.nicks ?? this.nicks,
+				thread_promotion:
+					updates.thread_promotion !== undefined ? updates.thread_promotion : (this.threadPromotion ?? undefined),
+				thread_promotion_source:
+					updates.thread_promotion_source !== undefined
+						? updates.thread_promotion_source
+						: (this.threadPromotionSource ?? undefined),
 				...pickThreadFields(updates, this.threadFields),
 			},
 			{instanceId: this.instanceId},
@@ -377,6 +411,8 @@ export class Channel {
 		if (this.contentWarningText !== other.contentWarningText) return false;
 		if (this.rateLimitPerUser !== other.rateLimitPerUser) return false;
 		if (!threadFieldsEqual(this.threadFields, other.threadFields)) return false;
+		if (!promotionInfoEqual(this.threadPromotion, other.threadPromotion)) return false;
+		if (!promotionSourceEqual(this.threadPromotionSource, other.threadPromotionSource)) return false;
 		if (this.recipientIds.length !== other.recipientIds.length) return false;
 		for (let i = 0; i < this.recipientIds.length; i++) {
 			if (this.recipientIds[i] !== other.recipientIds[i]) return false;
@@ -423,6 +459,8 @@ export class Channel {
 			content_warning_text: this.contentWarningText,
 			rate_limit_per_user: this.rateLimitPerUser,
 			nicks: this.nicks,
+			...(this.threadPromotion ? {thread_promotion: this.threadPromotion} : {}),
+			...(this.threadPromotionSource ? {thread_promotion_source: this.threadPromotionSource} : {}),
 			...this.threadFields,
 		};
 	}

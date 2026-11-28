@@ -85,6 +85,7 @@ import {AddFriendsToGroupModal} from '@app/features/relationship/components/moda
 import Relationships from '@app/features/relationship/state/Relationships';
 import type {SearchSegment} from '@app/features/search/utils/SearchSegmentManager';
 import markupStyles from '@app/features/theme/styles/Markup.module.css';
+import {PromotedFromCrumb} from '@app/features/threads/components/PromotedFromBanner';
 import {ThreadContextMenu} from '@app/features/threads/components/ThreadContextMenu';
 import {ThreadNotificationSettingsButton, ThreadsButton} from '@app/features/threads/components/ThreadHeaderButtons';
 import {ThreadParentCrumb} from '@app/features/threads/components/ThreadParentCrumb';
@@ -870,6 +871,9 @@ export const ChannelHeader = observer(
 								{channelName}
 							</span>
 						</Tooltip>
+						{!isMobile && channel.isPromotedThread() && (
+							<PromotedFromCrumb channel={channel} data-flx="channel.channel-header.promoted-from-crumb" />
+						)}
 						{!isMobile && (
 							<ChannelFollowButton
 								channel={channel}

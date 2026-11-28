@@ -28,9 +28,11 @@ import {
 	isNewerMessageId,
 	parseTimestamp,
 } from '@app/features/read_state/state/read_states/shared';
+import {toPromotedChannelRow} from '@app/features/threads/utils/ThreadPromotionUtils';
 import {ChannelTypes, TEXT_BASED_CHANNEL_TYPES} from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_CHANNEL_TYPES, THREAD_ONLY_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
+import type {ThreadPromotedDispatch} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import type {ThreadMemberResponse} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 
 interface SnapshotChannelUserAuthority {
@@ -62,6 +64,8 @@ export interface SnapshotThreadDeletePayload {
 	readonly id: string;
 	readonly guild_id: string;
 }
+
+export type SnapshotThreadPromotedPayload = ThreadPromotedDispatch;
 
 export type SnapshotThreadMemberUpdatePayload = ThreadMemberResponse & {readonly guild_id: string};
 
@@ -165,6 +169,10 @@ export class SnapshotChannelReducer {
 		if (!wire.guild_id || !wire.parent_id || !THREAD_CHANNEL_TYPES.has(wire.type)) {
 			return;
 		}
+		const current = this.channels.get(wire.id);
+		if (current != null && !isThreadRow(current) && current.thread_promotion != null) {
+			return;
+		}
 		this.writeThread(emit, threadRow(wire, wire.guild_id, this.channels.get(wire.id)));
 		if (wire.newly_created !== true) {
 			return;
@@ -191,6 +199,36 @@ export class SnapshotChannelReducer {
 		if (existing != null && isThreadRow(existing)) {
 			this.deleteChannelAndReadState(emit, data.id);
 		}
+	}
+
+	/**
+	 * Replaces a thread row with its promoted `GUILD_TEXT` row in place. The row is replaced (not merged) so no
+	 * `thread_metadata`/`member` survives, while the read-state row keeps its ack cursor and mention count.
+	 */
+	applyThreadPromote(emit: SnapshotEmit, data: SnapshotThreadPromotedPayload): void {
+		const existing = this.channels.get(data.channel_id);
+		if (data.action === 'remove_thread_view') {
+			if (
+				existing != null &&
+				(isThreadRow(existing) || existing.thread_promotion?.promotion_id === data.promotion_id)
+			) {
+				this.deleteChannelAndReadState(emit, data.channel_id);
+			}
+			return;
+		}
+		const retainedSource =
+			existing?.thread_promotion?.promotion_id === data.promotion_id ? existing.thread_promotion_source : undefined;
+		const source = data.source ?? data.channel.thread_promotion_source ?? retainedSource;
+		const row: WireChannel = toPromotedChannelRow({
+			...(data.channel as WireChannel),
+			id: data.channel_id,
+			guild_id: data.channel.guild_id ?? data.guild_id,
+			last_message_id: newestMessageId(data.channel.last_message_id, existing?.last_message_id),
+			...(source ? {thread_promotion_source: source} : {}),
+		});
+		this.channels.set(row.id, row);
+		emit({kind: 'upsert', entity: 'channel', key: snapshotChannelKey(row.id), value: row});
+		this.syncReadStateFromChannel(emit, row);
 	}
 
 	applyThreadListSync(emit: SnapshotEmit, data: SnapshotThreadListSyncPayload): void {

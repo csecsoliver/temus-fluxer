@@ -369,6 +369,10 @@ export class SnapshotReducer {
 					this.channelReducer.applyThreadMembersUpdate(emit, dispatch.data);
 				}
 				return;
+			case 'THREAD_PROMOTED':
+				// Not gated on threadsActive: the result is an ordinary channel that must land even if threads are off.
+				this.channelReducer.applyThreadPromote(emit, dispatch.data);
+				return;
 			case 'MESSAGE_ACK':
 				this.channelReducer.applyMessageAck(emit, dispatch.data);
 				return;

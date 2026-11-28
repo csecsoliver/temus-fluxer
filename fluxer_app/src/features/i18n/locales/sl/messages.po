@@ -555,6 +555,11 @@ msgstr "Uporabnik {actor} je pripel sporočilo"
 msgid "{actor} pinned a message in {channel}"
 msgstr "Uporabnik {actor} je pripel sporočilo v kanalu {channel}"
 
+#. Activity log summary when a thread was turned into a regular text channel. {actor} is the member who made the change, shown as a clickable user chip, or the word System. {channel} is the new channel, shown as a channel chip with its name.
+#: src/features/guild/utils/guild_tabs/audit_log/AuditLogThreadPresentation.ts
+msgid "{actor} promoted a thread to the channel {channel}"
+msgstr ""
+
 #. Activity log summary for inactive members who were removed from the community in one go. {actor} is the member who started the prune, shown as a clickable user chip, or the word System.
 #: src/features/guild/utils/guild_tabs/audit_log/AuditLogMemberMessages.ts
 msgid "{actor} pruned inactive members"
@@ -2391,6 +2396,16 @@ msgstr "{theOtherPlatform} trenutno omejuje iskanje predlog. Poskusi znova čez 
 msgid "{thirtyMinutes} minutes"
 msgstr "{thirtyMinutes} minut"
 
+#. Intro text at the top of the promote thread modal. {threadName} is the name of the thread.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "{threadName} becomes a regular text channel. The conversation moves as it is, nothing is copied."
+msgstr ""
+
+#. Toast shown when a thread you are viewing was promoted to a channel. {threadName} is the name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "{threadName} is now a channel"
+msgstr ""
+
 #. Time window preset label shown as a standalone duration in option lists. The number is interpolated.
 #: src/features/app/config/TimeWindowPresets.ts
 msgid "{threeDays} days"
@@ -3011,6 +3026,11 @@ msgstr "anketa"
 #: src/features/premium/components/plutonium_page/PlutoniumPageMessages.ts
 msgid "A profile that stands out"
 msgstr "Profil, ki izstopa"
+
+#. Warning at the bottom of the promote thread modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "A promoted channel cannot be turned back into a thread."
+msgstr ""
 
 #. OAuth authorize page error shown when the bot scope requires a redirect_uri that is missing. Technical message; keep "redirect_uri" and "bot" untranslated.
 #: src/features/auth/components/pages/oauth_authorize_page/state/useAuthorizeFlow.ts
@@ -4395,6 +4415,11 @@ msgstr "Vsi jeziki"
 #: src/features/user/components/modals/tabs/accessibility_tab/VisualTab.tsx
 msgid "All messages"
 msgstr "Vsa sporočila"
+
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "All messages, attachments, reactions and pins"
+msgstr ""
 
 #: src/features/user/components/modals/tabs/component_gallery_tab/IndicatorsTab.tsx
 msgid "All status types"
@@ -7524,8 +7549,10 @@ msgid "category"
 msgstr "kategorija"
 
 #. Channel type chip label for a community category container.
+#. Label of the category picker in the promote thread modal.
 #: src/features/channel/utils/ChannelUtils.tsx
 #: src/features/guild/components/modals/guild_tabs/GuildDiscoveryTab.tsx
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "Category"
 msgstr "Kategorija"
 
@@ -8136,6 +8163,11 @@ msgstr "ID kanala je kopiran"
 msgid "Channel ID copied to clipboard"
 msgstr "ID kanala je kopiran v odložišče"
 
+#. Accessible label of the breadcrumb listing the channels a promoted channel came from.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Channel lineage"
+msgstr ""
+
 #. Short label in the messaging mention renderer. Keep it concise.
 #. Type chip suffix in tooltips for inline rendered channel mentions. Lowercase because it follows the channel name.
 #: src/features/messaging/components/markdown/renderers/LinkRenderer.tsx
@@ -8169,6 +8201,7 @@ msgid "Channel management"
 msgstr "Upravljanje kanalov"
 
 #. Channel overview settings tab label, control, or validation message (name, topic, slowmode, voice region, mature content gate).
+#. Label of the channel name field in the promote thread modal.
 #. Label of the name field in the channel create modal.
 #. Label of the name input in forum channel settings.
 #. Short label in the channel duplicate modal. Keep it concise.
@@ -8176,6 +8209,7 @@ msgstr "Upravljanje kanalov"
 #: src/features/channel/components/modals/ChannelCreateModal.tsx
 #: src/features/channel/components/modals/ChannelDuplicateModal.tsx
 #: src/features/forum/utils/ForumMessageDescriptors.ts
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "Channel name"
 msgstr "Ime kanala"
 
@@ -10975,6 +11009,11 @@ msgstr "Konfiguracije instance ni bilo mogoče naložiti. Poskusi znova naložit
 #: src/features/auth/flow/AuthRuntimeTargetBoundary.tsx
 msgid "Could not load this page"
 msgstr "Te strani ni bilo mogoče naložiti"
+
+#. Error shown when promoting a thread to a channel fails. {detail} is the server error message.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Could not promote the thread: {detail}"
+msgstr ""
 
 #. Body of the modal shown when a screen share attempt fails. Advises the user to try sharing the full screen.
 #: src/features/voice/components/alerts/ScreenShareFailedModal.tsx
@@ -16057,10 +16096,20 @@ msgstr "Vsi"
 msgid "Everyone in the call gets Plutonium stream quality for free, with up to 4K source resolution and 60 fps."
 msgstr "Vsi v klicu brezplačno dobijo kakovost pretakanja Plutonium z ločljivostjo vira do 4K in 60 sličicami na sekundo."
 
+#. Help text under the public visibility row in the promote thread modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Everyone who can see the parent channel will be able to see the new channel."
+msgstr ""
+
 #. Description of the single community option in the setup wizard.
 #: src/features/app/components/setup/SetupPolicySteps.tsx
 msgid "Everyone who signs up joins one community that you own, and nobody can create others. This suits a club, a team or a company."
 msgstr "Vsak, ki se registrira, se pridruži eni skupnosti, ki je tvoja, in nihče ne more ustvariti drugih. To je primerno za klub, ekipo ali podjetje."
+
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Everyone's unread position and mentions"
+msgstr ""
 
 #. Scope option (radio) that exports the user every message and metadata. Default.
 #: src/features/user/components/modals/tabs/privacy_safety_tab/data_request_modal/DataRequestModal.tsx
@@ -17819,6 +17868,11 @@ msgstr "Iz mape {folder}"
 #: src/features/premium/components/operator_pass/OperatorPassHoldingsSection.tsx
 msgid "From {name}"
 msgstr "Od {name}"
+
+#. Compact origin chip in the header of a promoted channel. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "from {parent}"
+msgstr ""
 
 #. Subline of a followed announcement channel. sourceGuildName is the community it comes from.
 #: src/features/webhook/components/FollowedChannelListItem.tsx
@@ -22880,6 +22934,11 @@ msgstr "Člani brez dovoljenja {readMessageHistoryPermissionLabel} lahko vidijo 
 msgid "Members, selected"
 msgstr "Člani, izbrano"
 
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Members' notification and mute settings"
+msgstr ""
+
 #. Action that inserts a mention of the selected user into the message composer.
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #. Voice participant menu action that inserts a mention of the selected user into the message composer.
@@ -24592,6 +24651,11 @@ msgstr "Nove nastavitve ostanejo tukaj 30 dni."
 msgid "New thread"
 msgstr "Nova nit"
 
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "New threads can be started from any message"
+msgstr ""
+
 #. Help text for the default thread auto archive duration setting on a text channel.
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "New threads will stop showing in the channel list after this period of inactivity."
@@ -24798,10 +24862,12 @@ msgstr "Ni najdenih kamer ali navideznih naprav"
 msgid "No capture devices found"
 msgstr "Ni najdenih naprav za zajem"
 
+#. Category picker option in the promote thread modal that places the new channel outside any category.
 #. Empty-state text in the invite list item.
 #. Subtext under a channel name in the notification overrides list when the channel has no parent category. Short standalone label.
 #: src/features/guild/components/modals/GuildNotificationSettingsModal.tsx
 #: src/features/invite/components/InviteListItem.tsx
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "No category"
 msgstr "Brez kategorije"
 
@@ -25975,6 +26041,11 @@ msgstr "Velja samo na širokih zaslonih."
 msgid "Only continue if you started this sign-in on a device you control."
 msgstr "Nadaljuj samo, če je bila ta prijava začeta v napravi, ki jo imaš pod nadzorom."
 
+#. Help text under the locked private visibility row in the promote thread modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Only current thread members and moderators will be able to see the new channel."
+msgstr ""
+
 #: src/features/voice/components/StreamSettingsMenuContent.tsx
 msgid "Only default speakers"
 msgstr "Samo privzeti zvočniki"
@@ -26137,6 +26208,11 @@ msgstr "Odpri"
 msgid "Open {appName} settings"
 msgstr "Odpri nastavitve aplikacije {appName}"
 
+#. Accessible label of the link to a channel promoted from a thread. {channel} is a name such as #ideas.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Open {channel}"
+msgstr ""
+
 #. Button or menu action label in the user settings voice activity card. Keep it concise. Preserve {contextName}; it is inserted by code.
 #: src/features/user/components/profile/VoiceActivityCard.tsx
 msgid "Open {contextName}"
@@ -26176,6 +26252,11 @@ msgstr "Odpri {landmarkName}"
 #: src/features/app/components/setup/SetupWizardSteps.tsx
 msgid "Open {name}"
 msgstr "Odpri {name}"
+
+#. Button in the origin banner of a promoted channel. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Open {parent}"
+msgstr ""
 
 #. Button on the settings card that opens the Plutonium page. premiumProductFullName is the full paid tier name.
 #: src/features/premium/components/plutonium_page/PlutoniumPageLinkCard.tsx
@@ -26928,6 +27009,11 @@ msgstr "Prepoved dostopa je prvotno izdal uporabnik {user} dne {date}"
 #: src/features/guild/utils/guild_tabs/audit_log/AuditLogMemberMessages.ts
 msgid "Originally banned on {date}"
 msgstr "Prepoved dostopa je bila prvotno izdana {date}"
+
+#. Detail line in the origin banner of a promoted channel. {threadName} is the former thread name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Originally the thread {threadName}"
+msgstr ""
 
 #. Catch-all category dropdown option in the "Explore" tab in community settings.
 #. Collapsible group heading in the "Colors and fonts" list in Settings > Themes, for tokens that fit no other group.
@@ -28609,6 +28695,11 @@ msgstr "Pravilnik o zasebnosti"
 msgid "Privacy settings"
 msgstr "Nastavitve zasebnosti"
 
+#. Locked visibility of a channel promoted from a private thread or a private parent channel.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Private"
+msgstr ""
+
 #. Switch in the channel create modal that limits who can view the new channel.
 #: src/features/channel/components/modals/ChannelCreateModal.tsx
 msgid "Private channel"
@@ -28751,6 +28842,36 @@ msgstr "Vrsta profila"
 #: src/features/user/components/modals/tabs/MyProfileTab.tsx
 msgid "Profile updated"
 msgstr "Profil je posodobljen"
+
+#. Title of the modal that turns a thread into a regular text channel.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promote thread to channel"
+msgstr ""
+
+#. Action that turns a thread into a regular text channel. Also the confirm button of the promotion modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promote to channel"
+msgstr ""
+
+#. Origin banner of a channel that used to be a thread. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted from {parent}"
+msgstr ""
+
+#. Origin banner of a channel that used to be a thread, when the original channel is not available.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted from a thread"
+msgstr ""
+
+#. Detail line in the origin banner of a promoted channel. {date} is a formatted date.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted on {date}"
+msgstr ""
+
+#. Label of the link on a parent message whose thread became a channel. {channel} is a name such as #ideas.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted to {channel}"
+msgstr ""
 
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #: src/features/user/components/settings_utils/search_index/ChatSettingsIndex.ts
@@ -31486,6 +31607,11 @@ msgstr "Ruščina"
 #: src/features/user/components/settings_utils/section_registry/PrivacySafetySections.ts
 msgid "Safety"
 msgstr "Varnost"
+
+#. Visibility of a channel promoted from a public thread: it is visible to the same people as the parent channel. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Same as {parent}"
+msgstr ""
 
 #. Regional format option that writes dates, times and numbers the way the interface language does. Keep it concise.
 #: src/features/user/components/modals/tabs/LanguageTab.tsx
@@ -37327,6 +37453,11 @@ msgstr "Število prepustnic se je spremenilo, zato znova označi polje za dostav
 msgid "The Operator badge"
 msgstr "Značka Operator"
 
+#. Item in the promote thread modal summary. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "The original message stays in {parent} with a link to the new channel"
+msgstr ""
+
 #. Activity log detail row under a removed channel permission override, listing the permissions it explicitly allowed before it was removed. It describes the removed override. It does not mean these permissions are allowed now. A permission override is a channel-level exception to the permissions of a role or member. It allows or denies chosen permissions in one channel or category only. Use the same word for override as the channel permissions settings, such as Add override. {permissions} is a list of permission names joined into one phrase, for example "View channel and Send messages". A long list ends with a count, for example "View channel, Send messages, and 3 more permissions".
 #: src/features/guild/utils/guild_tabs/audit_log/AuditLogChannelMessages.ts
 msgid "The override allowed {permissions}"
@@ -38771,6 +38902,11 @@ msgstr "Ta nit je zaprta. Če pošlješ sporočilo, se bo znova odprla."
 msgid "This thread is locked. Only moderators can send messages."
 msgstr "Ta nit je zaklenjena. Sporočila lahko pošiljajo samo moderatorji."
 
+#. Toast shown when a thread you were viewing was moved somewhere you do not have access to.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "This thread is no longer available."
+msgstr ""
+
 #: src/features/user/components/popouts/LimitedProfileNotice.tsx
 msgid "This user has limited their profile. Some details are hidden from people who aren't their friends."
 msgstr "Ta uporabnik je omejil svoj profil. Nekateri podatki so skriti pred ljudmi, ki niso njegovi prijatelji."
@@ -38950,6 +39086,11 @@ msgstr "Člani niti"
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "Thread name"
 msgstr "Ime niti"
+
+#. Activity log action filter option for threads that were turned into regular text channels.
+#: src/features/app/config/AuditLogConstants.ts
+msgid "Thread promoted to channel"
+msgstr ""
 
 #. Title of the thread settings modal.
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
@@ -42275,6 +42416,11 @@ msgstr "Prikaži profil člana {displayName}"
 msgid "View or regenerate backup codes"
 msgstr "Oglej si ali znova ustvari rezervne kode"
 
+#. Button in the origin banner of a promoted channel that jumps to the message that started the thread.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "View original message"
+msgstr ""
+
 #. Tooltip and accessibility label for opening an authorized app permissions modal.
 #: src/features/user/components/modals/tabs/AuthorizedAppsTab.tsx
 msgid "View permissions"
@@ -42346,7 +42492,9 @@ msgctxt "us-state"
 msgid "Virginia"
 msgstr "Virginija"
 
+#. Label of the read-only visibility row in the promote thread modal.
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 #: src/features/user/components/settings_utils/section_registry/AccessibilitySections.ts
 msgid "Visibility"
 msgstr "Vidnost"
@@ -43215,6 +43363,7 @@ msgid "Welcome me in #operators"
 msgstr "Pozdravite me v #operators"
 
 #: src/features/channel/components/ChannelWelcomeSection.tsx
+#: src/features/threads/components/PromotedFromBanner.tsx
 msgid "Welcome to {channelDisplayName}"
 msgstr "Dobrodošli v kanalu {channelDisplayName}"
 
@@ -43305,6 +43454,11 @@ msgstr "Dobrodošli! Nastavimo tvoj profil"
 msgctxt "us-state"
 msgid "West Virginia"
 msgstr "Zahodna Virginija"
+
+#. Heading of the list explaining what moves into the promoted channel.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "What carries over"
+msgstr ""
 
 #. Accessible name of the slideshow on the left side of the Operator Pass checkout dialog, which shows what comes with the pass one slide at a time. Operator Pass is a product name and stays untranslated. Never use a word that means bonus, perks, gift, included or free.
 #: src/features/premium/components/operator_pass/checkout/OperatorPassShowcase.tsx
