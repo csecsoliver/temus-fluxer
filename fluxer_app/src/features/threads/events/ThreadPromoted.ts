@@ -5,6 +5,7 @@ import type {Channel, ChannelWire} from '@app/features/channel/models/Channel';
 import Channels from '@app/features/channel/state/Channels';
 import type {GatewayHandlerContext} from '@app/features/gateway/events/EventRouter';
 import GuildReadState from '@app/features/guild/state/GuildReadState';
+import * as MessageCommands from '@app/features/messaging/commands/MessageCommands';
 import Messages from '@app/features/messaging/state/MessagingMessages';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import Permission from '@app/features/permissions/state/Permission';
@@ -12,6 +13,9 @@ import ReadStates from '@app/features/read_state/state/ReadStates';
 import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import * as PromotionTransition from '@app/features/threads/state/PromotionTransition';
+import {MessageTypes} from '@fluxer/constants/src/ChannelConstants';
+import {MAX_MESSAGES_PER_CHANNEL} from '@fluxer/constants/src/LimitConstants';
+import type {MessageId} from '@fluxer/schema/src/branded/WireIds';
 import type {ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
 import type {ThreadPromotedDispatch} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import * as SnowflakeUtils from '@fluxer/snowflake/src/SnowflakeUtils';
@@ -83,8 +87,26 @@ export function applyThreadPromotion(data: ThreadPromotionInput, {notify = true}
 		}
 	});
 	PromotionTransition.apply(view, {channel_id: channelId, guild_id: data.guild_id}, {threadName, notify});
+	refreshPromotedStarter(channelId, wire.thread_promotion?.starter_message_id ?? null);
 	QuickSwitcher.recomputeIfOpen();
 	return promoted != null;
+}
+
+/**
+ * Replaces a cached synthetic `THREAD_STARTER_MESSAGE` (or fills a missing materialized starter on a freshly
+ * created thread) without flashing a loading skeleton, so the promoted channel shows the real normal message #1
+ * immediately instead of waiting for a reload.
+ */
+function refreshPromotedStarter(channelId: string, starterId: string | null): void {
+	if (!starterId) return;
+	const cachedMessages = Messages.getMessages(channelId);
+	const cachedStarter = Messages.getMessage(channelId, starterId);
+	const hasSyntheticStarter = cachedStarter?.type === MessageTypes.THREAD_STARTER_MESSAGE;
+	const missingStarterAtStart = cachedMessages.ready && !cachedMessages.hasMoreBefore && cachedStarter == null;
+	if (!hasSyntheticStarter && !missingStarterAtStart) return;
+	const jump =
+		hasSyntheticStarter && cachedMessages.hasMoreAfter ? {messageId: starterId as MessageId, flash: false} : undefined;
+	void MessageCommands.fetchMessages(channelId, null, null, MAX_MESSAGES_PER_CHANNEL, jump, {staleRefetch: true});
 }
 
 /**
