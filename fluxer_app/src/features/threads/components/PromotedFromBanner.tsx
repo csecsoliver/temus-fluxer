@@ -64,7 +64,14 @@ function resolveOrigin(channel: Channel): PromotionOrigin {
  * case the banner keeps its neutral "Promoted from a thread" fallback.
  */
 function usePromotionSource(channel: Channel): void {
-	const needsSource = channel.isPromotedThread() && channel.threadPromotionSource == null;
+	const source = channel.threadPromotionSource;
+	const parent = source ? Channels.getChannel(source.parent_id) : undefined;
+	const missingLineage =
+		source != null &&
+		source.lineage == null &&
+		parent?.isPromotedThread() === true &&
+		parent.threadPromotionSource == null;
+	const needsSource = channel.isPromotedThread() && (source == null || missingLineage);
 	useEffect(() => {
 		if (needsSource) void ThreadCommands.fetchPromotionSource(channel);
 	}, [needsSource, channel]);

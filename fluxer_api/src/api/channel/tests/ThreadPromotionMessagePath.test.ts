@@ -142,8 +142,8 @@ describe('thread promotion message path', () => {
 		expect(await links.getLinkedThread(channelId(thread.id), messageId(reply.id))).toBe(channelId(replyThread.id));
 		const recursive = await promote(owner.token, child.id).expect(200).execute();
 		expect(recursive.source?.lineage).toEqual([
-			{channel_id: thread.id, name: 'topic'},
 			{channel_id: parent.id, name: 'parent'},
+			{channel_id: thread.id, name: 'topic'},
 		]);
 		const channel = await threadsRequest<ChannelResponse>(harness, owner.token)
 			.get(`/channels/${child.id}`)

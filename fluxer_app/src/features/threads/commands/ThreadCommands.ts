@@ -158,8 +158,14 @@ export function fetchPromotionSource(channel: Channel): Promise<void> {
 				return;
 			}
 			// The record now carries the source, so `needsSource` goes false and the banner stops asking.
+			// If a lineage-upgrade fetch returned no lineage (e.g. grandparent hidden), cool down retries.
+			const hadSource = current.threadPromotionSource != null;
 			Channels.promoteThread(current.toJSON(), wire.thread_promotion_source);
-			promotionSourceRetryAt.delete(key);
+			if (hadSource && wire.thread_promotion_source.lineage == null) {
+				promotionSourceRetryAt.set(key, Date.now() + PROMOTION_SOURCE_RETRY_MS);
+			} else {
+				promotionSourceRetryAt.delete(key);
+			}
 		} catch (error) {
 			logger.warn(`Failed to load promotion source for ${channel.id}`, error);
 			promotionSourceRetryAt.set(key, Date.now() + PROMOTION_SOURCE_RETRY_MS);

@@ -49,6 +49,6 @@ export async function getThreadPromotionSource(
 			break;
 		}
 	}
-	if (source && lineage.length > 1) source.lineage = lineage;
+	if (source && lineage.length > 1) source.lineage = lineage.reverse();
 	return source;
 }

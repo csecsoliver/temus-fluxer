@@ -61,7 +61,11 @@ export function applyThreadPromotion(data: ThreadPromotionInput, {notify = true}
 	const channelId = data.channel_id;
 	const prior = Channels.getChannel(channelId);
 	if (prior && isAlreadyApplied(prior, data)) {
-		if (data.source && prior.threadPromotionSource == null) {
+		const needsSourceUpgrade =
+			data.source != null &&
+			(prior.threadPromotionSource == null ||
+				(data.source.lineage != null && prior.threadPromotionSource.lineage == null));
+		if (needsSourceUpgrade) {
 			Channels.promoteThread(prior.toJSON(), data.source);
 		}
 		return false;
