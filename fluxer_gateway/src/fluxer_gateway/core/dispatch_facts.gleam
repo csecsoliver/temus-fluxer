@@ -26,6 +26,9 @@ pub type ThreadMarker {
   Unmarked
   Scoped
   Unscoped
+  Regular
+  /// A regular channel that the guild records as a promoted thread.
+  Promoted
 }
 
 pub type Detail {

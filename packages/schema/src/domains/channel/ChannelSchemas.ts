@@ -2,6 +2,7 @@
 
 import {CONTENT_WARNING_TEXT_MAX_LENGTH} from '@fluxer/constants/src/GuildConstants';
 import {MAX_GROUP_DM_OTHER_RECIPIENTS, MAX_GROUP_DM_RECIPIENTS} from '@fluxer/constants/src/LimitConstants';
+import {ThreadPromotionInfo, ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
 import {ThreadChannelFields, ThreadParentChannelFields} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 import {type UserPartial, UserPartialResponse} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import {ChannelOverwriteTypeSchema, ChannelTypeSchema} from '@fluxer/schema/src/primitives/ChannelValidators';
@@ -115,6 +116,10 @@ export const ChannelResponse = z.object({
 		.describe('Custom nicknames for users in this channel (for group DMs)'),
 	...ThreadChannelFields,
 	...ThreadParentChannelFields,
+	thread_promotion: ThreadPromotionInfo.optional().describe('Promotion information for this channel'),
+	thread_promotion_source: ThreadPromotionSource.optional().describe(
+		'Original thread information, included when the viewer can see the source parent channel',
+	),
 });
 
 export type ChannelResponse = z.infer<typeof ChannelResponse>;
@@ -182,6 +187,8 @@ export interface Channel {
 	readonly content_warning_text?: string | null;
 	readonly rate_limit_per_user?: number;
 	readonly nicks?: Readonly<Record<string, string>>;
+	readonly thread_promotion?: ThreadPromotionInfo;
+	readonly thread_promotion_source?: ThreadPromotionSource;
 }
 
 export const ChannelListResponse = z.array(ChannelResponse);

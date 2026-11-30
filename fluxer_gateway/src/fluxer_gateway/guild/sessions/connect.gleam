@@ -394,6 +394,7 @@ pub fn promoted_flags(found: visitor_table.Visitor) -> IdentifyFlags {
     ..session.no_flags(),
     guild_visits: True,
     channel_threads: found.thread_viewer,
+    thread_promotion: found.thread_promotion,
   )
 }
 

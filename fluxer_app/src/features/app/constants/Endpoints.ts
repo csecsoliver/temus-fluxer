@@ -112,6 +112,7 @@ export const Endpoints = {
 	CHANNEL_THREAD_MEMBER: (channelId: string, userId = ME) => `/channels/${channelId}/thread-members/${userId}`,
 	CHANNEL_THREAD_MEMBER_SETTINGS: (channelId: string) => `/channels/${channelId}/thread-members/@me/settings`,
 	CHANNEL_THREADS_SEARCH: (channelId: string) => `/channels/${channelId}/threads/search`,
+	CHANNEL_THREAD_PROMOTE: (threadId: string) => `/channels/${threadId}/promote`,
 	CHANNEL_POST_DATA: (channelId: string) => `/channels/${channelId}/post-data`,
 	CHANNEL_TAGS: (channelId: string) => `/channels/${channelId}/tags`,
 	CHANNEL_TAG: (channelId: string, tagId: string) => `/channels/${channelId}/tags/${tagId}`,

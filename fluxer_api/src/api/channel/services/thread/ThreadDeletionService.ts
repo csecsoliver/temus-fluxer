@@ -2,6 +2,7 @@
 
 import {createMessageID, type UserID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import {buildBroadcastMessageData} from '@app/api/channel/services/message/MessageGatewayDispatch';
 import {MessageWriteLock} from '@app/api/channel/services/message/MessageWriteLock';
 import {
@@ -14,6 +15,7 @@ import type {ThreadServiceContext} from '@app/api/channel/services/thread/Thread
 import {loadThreadViews} from '@app/api/channel/services/thread/ThreadViews';
 import type {Channel} from '@app/api/models/Channel';
 import type {ThreadState} from '@app/api/models/ThreadState';
+import {Logger} from '@app/api/Logger';
 import {queueChannelMessageSearchDocumentDeletion} from '@app/api/search/MessageSearchIndexCleanup';
 import {queueThreadSearchDocumentDeletion} from '@app/api/search/thread/ThreadSearchService';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
@@ -34,16 +36,21 @@ export async function clearThreadSourceFlag(
 	if (!state.hasStarter) return [];
 	const parentChannel = parent ?? (await channelRepository.channelData.findUnique(state.parentId));
 	if (!parentChannel || !TEXT_THREAD_PARENT_CHANNEL_TYPES.has(parentChannel.type)) return [];
+	const messageId = state.sourceMessageId ?? createMessageID(BigInt(state.threadId));
+	const links = new ThreadPromotionRepository();
 	const updated = await new MessageWriteLock(cacheService, channelRepository.messages).withFreshMessage(
 		parentChannel.id,
-		createMessageID(BigInt(state.threadId)),
-		async (source) =>
-			source && (source.flags & ServerMessageFlags.HAS_THREAD) !== 0
-				? channelRepository.messages.upsertMessage(
-						{...source.toRow(), flags: source.flags & ~ServerMessageFlags.HAS_THREAD},
-						source.toRow(),
-					)
-				: null,
+		messageId,
+		async (source) => {
+			const target = await links.getLinkedThread(parentChannel.id, messageId);
+			if (target !== null && target !== state.threadId) return null;
+			await links.unlink(parentChannel.id, messageId, state.threadId);
+			if (!source || (source.flags & ServerMessageFlags.HAS_THREAD) === 0) return null;
+			return channelRepository.messages.upsertMessage(
+				{...source.toRow(), flags: source.flags & ~ServerMessageFlags.HAS_THREAD},
+				source.toRow(),
+			);
+		},
 	);
 	if (!updated) return [];
 	return [
@@ -74,9 +81,19 @@ export class ThreadDeletionService {
 		const members = state
 			? await this.ctx.channelRepository.threads.listMembers(thread.id, {limit: MAX_THREAD_MEMBERS})
 			: [];
-		queueChannelMessageSearchDocumentDeletion(thread.id, {context: {source: 'thread_delete'}});
-		await this.ctx.purgeChannelAttachments(thread);
-		await this.ctx.channelRepository.threads.purgeThread(thread.id);
+		const purged = await this.ctx.channelRepository.threads.purgeThread(thread.id, thread, async () => {
+			queueChannelMessageSearchDocumentDeletion(thread.id, {context: {source: 'thread_delete'}});
+			await this.ctx.purgeChannelAttachments(thread);
+		});
+		if (!purged) {
+			// Consistent with the modify path (which throws UnknownChannelError here): the channel is no
+			// longer a canonical thread (e.g. it was promoted), so log instead of silently no-oping.
+			Logger.warn(
+				{threadId: thread.id.toString(), guildId: guildId.toString()},
+				'Skipped thread deletion: channel is no longer a canonical thread (possibly promoted)',
+			);
+			return;
+		}
 		await this.ctx.archiveQueue.remove(guildId, thread.id);
 		queueThreadSearchDocumentDeletion([thread.id]);
 		if (state) {

@@ -255,3 +255,145 @@ export const THREAD_SEARCH_FAILED_DESCRIPTOR = msg({
 	message: "Couldn't search threads. Try again later.",
 	comment: 'Error state of the thread browser search.',
 });
+export const PROMOTE_THREAD_DESCRIPTOR = msg({
+	message: 'Promote to channel',
+	comment: 'Action that turns a thread into a regular text channel. Also the confirm button of the promotion modal.',
+});
+export const PROMOTE_THREAD_TITLE_DESCRIPTOR = msg({
+	message: 'Promote thread to channel',
+	comment: 'Title of the modal that turns a thread into a regular text channel.',
+});
+export const PROMOTE_THREAD_INTRO_DESCRIPTOR = msg({
+	message: '{threadName} becomes a regular text channel. The conversation moves as it is, nothing is copied.',
+	comment: 'Intro text at the top of the promote thread modal. {threadName} is the name of the thread.',
+});
+export const PROMOTE_CHANNEL_NAME_DESCRIPTOR = msg({
+	message: 'Channel name',
+	comment: 'Label of the channel name field in the promote thread modal.',
+});
+export const PROMOTE_CATEGORY_DESCRIPTOR = msg({
+	message: 'Category',
+	comment: 'Label of the category picker in the promote thread modal.',
+});
+export const PROMOTE_NO_CATEGORY_DESCRIPTOR = msg({
+	message: 'No category',
+	comment: 'Category picker option in the promote thread modal that places the new channel outside any category.',
+});
+export const PROMOTE_VISIBILITY_DESCRIPTOR = msg({
+	message: 'Visibility',
+	comment: 'Label of the read-only visibility row in the promote thread modal.',
+});
+export const PROMOTE_VISIBILITY_PUBLIC_DESCRIPTOR = msg({
+	message: 'Same as {parent}',
+	comment:
+		'Visibility of a channel promoted from a public thread: it is visible to the same people as the parent channel. {parent} is a channel name such as #general.',
+});
+export const PROMOTE_VISIBILITY_PUBLIC_HINT_DESCRIPTOR = msg({
+	message: 'Everyone who can see the parent channel will be able to see the new channel.',
+	comment: 'Help text under the public visibility row in the promote thread modal.',
+});
+export const PROMOTE_VISIBILITY_PRIVATE_DESCRIPTOR = msg({
+	message: 'Private',
+	comment: 'Locked visibility of a channel promoted from a private thread or a private parent channel.',
+});
+export const PROMOTE_VISIBILITY_PRIVATE_HINT_DESCRIPTOR = msg({
+	message: 'Only current thread members and moderators will be able to see the new channel.',
+	comment: 'Help text under the locked private visibility row in the promote thread modal.',
+});
+export const PROMOTE_VISIBILITY_CATEGORY_DESCRIPTOR = msg({
+	message: 'Same as {category}',
+	comment:
+		'Visibility of a channel promoted from a public thread into a category narrower than the parent channel: it follows the selected category. {category} is a category name such as Staff.',
+});
+export const PROMOTE_VISIBILITY_CATEGORY_HINT_DESCRIPTOR = msg({
+	message:
+		'Only members who can see the {category} category will be able to see the new channel; everyone else will lose access.',
+	comment:
+		'Help text under the category visibility row in the promote thread modal. {category} is a category name such as Staff.',
+});
+export const PROMOTE_NAME_SUGGESTIONS_DESCRIPTOR = msg({
+	message: 'That name is already taken. Try one of these:',
+	comment:
+		'Label above the clickable name suggestions shown in the promote thread modal after the server rejects the chosen channel name.',
+});
+export const PROMOTE_NAME_SUGGESTION_USE_DESCRIPTOR = msg({
+	message: 'Use {name}',
+	comment:
+		'Accessible label of a clickable name suggestion pill in the promote thread modal. {name} is the suggested channel name.',
+});
+export const PROMOTE_SUMMARY_TITLE_DESCRIPTOR = msg({
+	message: 'What carries over',
+	comment: 'Heading of the list explaining what moves into the promoted channel.',
+});
+export const PROMOTE_SUMMARY_HISTORY_DESCRIPTOR = msg({
+	message: 'All messages, attachments, reactions and pins',
+	comment: 'Item in the promote thread modal summary.',
+});
+export const PROMOTE_SUMMARY_READ_STATE_DESCRIPTOR = msg({
+	message: "Everyone's unread position and mentions",
+	comment: 'Item in the promote thread modal summary.',
+});
+export const PROMOTE_SUMMARY_NOTIFICATIONS_DESCRIPTOR = msg({
+	message: "Members' notification and mute settings",
+	comment: 'Item in the promote thread modal summary.',
+});
+export const PROMOTE_SUMMARY_THREADS_DESCRIPTOR = msg({
+	message: 'New threads can be started from any message',
+	comment: 'Item in the promote thread modal summary.',
+});
+export const PROMOTE_SUMMARY_PARENT_DESCRIPTOR = msg({
+	message: 'The original message stays in {parent} with a link to the new channel',
+	comment: 'Item in the promote thread modal summary. {parent} is a channel name such as #general.',
+});
+export const PROMOTE_IRREVERSIBLE_DESCRIPTOR = msg({
+	message: 'A promoted channel cannot be turned back into a thread.',
+	comment: 'Warning at the bottom of the promote thread modal.',
+});
+export const THREAD_PROMOTED_TOAST_DESCRIPTOR = msg({
+	message: '{threadName} is now a channel',
+	comment: 'Toast shown when a thread you are viewing was promoted to a channel. {threadName} is the name.',
+});
+export const THREAD_VIEW_REMOVED_TOAST_DESCRIPTOR = msg({
+	message: 'This thread is no longer available.',
+	comment: 'Toast shown when a thread you were viewing was moved somewhere you do not have access to.',
+});
+export const PROMOTED_TO_CHANNEL_DESCRIPTOR = msg({
+	message: 'Promoted to {channel}',
+	comment: 'Label of the link on a parent message whose thread became a channel. {channel} is a name such as #ideas.',
+});
+export const OPEN_PROMOTED_CHANNEL_DESCRIPTOR = msg({
+	message: 'Open {channel}',
+	comment: 'Accessible label of the link to a channel promoted from a thread. {channel} is a name such as #ideas.',
+});
+export const PROMOTED_FROM_DESCRIPTOR = msg({
+	message: 'Promoted from {parent}',
+	comment: 'Origin banner of a channel that used to be a thread. {parent} is a channel name such as #general.',
+});
+export const PROMOTED_FROM_THREAD_DESCRIPTOR = msg({
+	message: 'Promoted from a thread',
+	comment: 'Origin banner of a channel that used to be a thread, when the original channel is not available.',
+});
+export const PROMOTED_FROM_THREAD_NAME_DESCRIPTOR = msg({
+	message: 'Originally the thread {threadName}',
+	comment: 'Detail line in the origin banner of a promoted channel. {threadName} is the former thread name.',
+});
+export const PROMOTED_ON_DESCRIPTOR = msg({
+	message: 'Promoted on {date}',
+	comment: 'Detail line in the origin banner of a promoted channel. {date} is a formatted date.',
+});
+export const PROMOTED_FROM_CRUMB_DESCRIPTOR = msg({
+	message: 'from {parent}',
+	comment: 'Compact origin chip in the header of a promoted channel. {parent} is a channel name such as #general.',
+});
+export const PROMOTION_LINEAGE_DESCRIPTOR = msg({
+	message: 'Channel lineage',
+	comment: 'Accessible label of the breadcrumb listing the channels a promoted channel came from.',
+});
+export const VIEW_ORIGINAL_MESSAGE_DESCRIPTOR = msg({
+	message: 'View original message',
+	comment: 'Button in the origin banner of a promoted channel that jumps to the message that started the thread.',
+});
+export const OPEN_PARENT_CHANNEL_DESCRIPTOR = msg({
+	message: 'Open {parent}',
+	comment: 'Button in the origin banner of a promoted channel. {parent} is a channel name such as #general.',
+});

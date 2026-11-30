@@ -22,12 +22,10 @@ pub type Bridge {
   Bridge(from: Int, types: List(#(String, String)))
 }
 
-pub const bridges: List(Bridge) = [
-  Bridge(
-    from: 6,
-    types: [#("src/fluxer_gateway/voice/call/manager.gleam", "Message")],
-  ),
-]
+/// The combined thread-promotion and room-key wire format starts at epoch
+/// 10. Its session, replay and handoff terms differ from both epoch 7 and
+/// the promotion branch's epoch 8, so the gap keeps both peers out.
+pub const bridges: List(Bridge) = []
 
 pub const move_forms_epoch = 5
 

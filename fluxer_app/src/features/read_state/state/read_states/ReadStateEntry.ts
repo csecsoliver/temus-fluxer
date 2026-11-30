@@ -115,14 +115,15 @@ export class ReadStateEntry {
 	}
 
 	private get ackFloorTimestamp(): number {
+		const promotedAt = parseTimestamp(Channels.getChannel(this.channelId)?.threadPromotion?.promoted_at);
 		const guildId = this.guildId;
 		if (guildId != null) {
 			const joinedAt = parseTimestamp(Guilds.getGuild(guildId)?.joinedAt);
 			if (joinedAt !== 0) {
-				return joinedAt;
+				return Math.max(joinedAt, promotedAt);
 			}
 		}
-		return snowflakeTimestamp(this.channelId);
+		return Math.max(snowflakeTimestamp(this.channelId), promotedAt);
 	}
 
 	isNewerThanAck(messageId: string): boolean {

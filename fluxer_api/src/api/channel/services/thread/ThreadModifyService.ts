@@ -253,9 +253,11 @@ export class ThreadModifyService {
 		thread.enforceMfa(ThreadPermissionFlags.MANAGE_THREADS);
 		const view = await loadThreadView(this.deps.channelRepository, channel, thread.state, thread.parent);
 		const members = await this.deps.channelRepository.threads.listMembers(channel.id, {limit: MAX_THREAD_MEMBERS});
-		await this.deps.utils.purgeChannelAttachments(channel);
-		queueChannelMessageSearchDocumentDeletion(channel.id, {context: {source: 'thread_delete'}});
-		await this.deps.channelRepository.threads.purgeThread(channel.id);
+		const purged = await this.deps.channelRepository.threads.purgeThread(channel.id, thread.state, async () => {
+			await this.deps.utils.purgeChannelAttachments(channel);
+			queueChannelMessageSearchDocumentDeletion(channel.id, {context: {source: 'thread_delete'}});
+		});
+		if (!purged) throw new UnknownChannelError();
 		await getKVThreadAutoArchiveQueue().remove(thread.state.guildId, channel.id);
 		queueThreadSearchDocumentDeletion([channel.id]);
 		requestCache.channels.delete(channel.id);

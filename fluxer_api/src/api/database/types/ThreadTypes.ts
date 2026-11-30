@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {ChannelID, GuildID, UserID} from '@app/api/BrandedTypes';
+import type {ChannelID, GuildID, MessageID, UserID} from '@app/api/BrandedTypes';
 import type {MuteConfig} from '@app/api/database/types/UserTypes';
 
 export interface ForumTagUdt {
@@ -27,6 +27,7 @@ export interface ThreadStateRow {
 	member_count: number;
 	member_ids_preview: Array<UserID> | null;
 	has_starter: boolean;
+	source_message_id?: MessageID | null;
 	state_version: number;
 }
 
@@ -46,6 +47,7 @@ export const THREAD_STATE_COLUMNS = [
 	'member_count',
 	'member_ids_preview',
 	'has_starter',
+	'source_message_id',
 	'state_version',
 ] as const satisfies ReadonlyArray<keyof ThreadStateRow>;
 
@@ -204,3 +206,31 @@ export const GUILD_THREAD_STATE_COLUMNS = [
 	'perms_seeded_at',
 	'search_backfilled_at',
 ] as const satisfies ReadonlyArray<keyof GuildThreadStateRow>;
+
+export interface ThreadPromotionRow {
+	thread_id: ChannelID;
+	promotion_id: bigint;
+	idempotency_key: string;
+	actor_id: UserID;
+	name: string;
+	category_id: ChannelID | null;
+	reason: string | null;
+	member_ids: Set<UserID> | null;
+	settings_member_ids: Set<UserID> | null;
+	source_parent_name: string | null;
+	source_parent_updated: boolean;
+	source_parent_last_message_id: MessageID | null;
+	starter_row: Buffer | null;
+	phase: 'prepared' | 'detached' | 'published';
+}
+
+export interface ThreadMessageLinkRow {
+	parent_channel_id: ChannelID;
+	parent_message_id: MessageID;
+	thread_id: ChannelID;
+}
+
+export interface ThreadTransitionLockRow {
+	thread_id: ChannelID;
+	token: string;
+}

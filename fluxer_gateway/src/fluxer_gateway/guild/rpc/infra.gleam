@@ -7,6 +7,7 @@ import fluxer_gateway/core/error.{type RpcError, RpcFailed, RpcTimeout}
 import fluxer_gateway/core/id.{type ChannelId, type GuildId, type UserId}
 import fluxer_gateway/core/node
 import fluxer_gateway/core/raw_json
+import fluxer_gateway/guild/dispatch/promotion
 import fluxer_gateway/guild/health
 import fluxer_gateway/guild/inbox.{type Handle, type Query}
 import fluxer_gateway/guild/manager
@@ -99,9 +100,14 @@ fn answer_live(
 ) -> Result(Json, RpcError) {
   use found <- result.try(view(guild))
   let reply = query.answer(found, asked)
-  case read_model.is_live(found) || left <= 1 {
-    True -> reply |> result.map_error(query_error)
-    False -> answer_live(guild, asked, left - 1)
+  case read_model.is_live(found), left <= 1 {
+    True, _ -> reply |> result.map_error(query_error)
+    False, True ->
+      case read_model.is_owned(found) {
+        True -> reply |> result.map_error(query_error)
+        False -> Error(RpcTimeout)
+      }
+    False, False -> answer_live(guild, asked, left - 1)
   }
 }
 
@@ -147,6 +153,25 @@ fn query_error(error: inbox.QueryError) -> RpcError {
   }
 }
 
+pub fn promote_thread(params: Params) -> Result(Json, RpcError) {
+  use guild <- result.try(rpc_params.guild(params))
+  use payload <- result.try(
+    edge.decode_json(raw_json.to_bits(rpc_params.to_raw(params)))
+    |> result.replace_error(RpcFailed("validation_invalid_params")),
+  )
+  use deadline_ms, reply <- ask_with(guild)
+  inbox.PromoteThread(payload, deadline_ms, reply)
+}
+
+fn reject_reserved(events: List(String)) -> Result(Nil, RpcError) {
+  case
+    list.any(events, fn(name) { promotion.reserved(string.uppercase(name)) })
+  {
+    True -> Error(RpcFailed("validation_invalid_params"))
+    False -> Ok(Nil)
+  }
+}
+
 pub fn dispatch(params: Params) -> Result(Json, RpcError) {
   use guild <- result.try(rpc_params.guild(params))
   use event <- result.try(rpc_params.field(params, "event"))
@@ -155,6 +180,7 @@ pub fn dispatch(params: Params) -> Result(Json, RpcError) {
     rpc_params.string(event)
     |> result.replace_error(error.RpcInternalError),
   )
+  use _ <- result.try(reject_reserved([event_name]))
   use payload <- result.try(
     edge.decode_json(raw_json.to_bits(data))
     |> result.replace_error(error.RpcInternalError),
@@ -174,6 +200,7 @@ pub fn dispatch_many(params: Params) -> Result(Json, RpcError) {
       |> result.replace_error(RpcFailed("validation_invalid_params"))
     }),
   )
+  use _ <- result.try(reject_reserved(list.map(events, fn(pair) { pair.0 })))
   use found <- result.try(handle(guild))
   process.send(found.control, inbox.DispatchMany(events))
   Ok(json.bool(True))

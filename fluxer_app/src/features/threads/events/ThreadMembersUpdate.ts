@@ -10,6 +10,7 @@ import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import ThreadMemberships from '@app/features/threads/state/ThreadMemberships';
 import {isThreadModeratorFor} from '@app/features/threads/utils/ThreadActionRules';
+import {isPromotedOrNonThread} from '@app/features/threads/utils/ThreadPromotionUtils';
 import type {ThreadMemberResponse} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 
 interface ThreadMembersUpdatePayload {
@@ -23,6 +24,8 @@ interface ThreadMembersUpdatePayload {
 export function handleThreadMembersUpdate(data: ThreadMembersUpdatePayload, _context: GatewayHandlerContext): void {
 	if (!ThreadGuilds.isActive(data.guild_id)) return;
 	const thread = Channels.getChannel(data.id);
+	// Late member events for a promoted thread must neither resurrect memberships nor delete the promoted channel.
+	if (isPromotedOrNonThread(thread)) return;
 	if (thread?.isThread() && thread.memberCount !== data.member_count) {
 		Channels.upsertThread(thread.withUpdates({member_count: data.member_count}).toJSON());
 	}

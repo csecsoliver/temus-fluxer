@@ -85,6 +85,7 @@ A single Dispatch over about 2 MiB is sent but [never kept for replay](/gateway/
 | [Channel Update](#channel-update) | A visible channel changes |
 | [Channel Update Bulk](#channel-update-bulk) | One operation changes several channels together |
 | [Channel Delete](#channel-delete) | A channel leaves the session's visibility |
+| [Thread Promoted](#thread-promoted) | A thread is promoted into a channel, keeping its ID |
 | [Channel Recipient Add](#channel-recipient-add) | A user joins a group direct message the session belongs to |
 | [Channel Recipient Remove](#channel-recipient-remove) | A user leaves a group direct message the session belongs to |
 | [Webhooks Update](#webhooks-update) | The webhook set of a viewable guild channel changes |
@@ -344,6 +345,7 @@ The current user unsaved a message.
 | Field | Type | Description |
 | --- | --- | --- |
 | message_id | snowflake | The message that is no longer saved |
+| channel_id? | snowflake | The channel the saved entry lived in; present when the entry was saved from a thread or promoted channel |
 
 ### <span id="recent-mention-delete"></span>RECENT_MENTION_DELETE
 
@@ -489,6 +491,52 @@ Several channels changed at once, usually in a reorder. Each session gets only t
 ### <span id="channel-delete"></span>CHANNEL_DELETE
 
 A channel was deleted or the session can no longer see it. The payload is the [channel object](/http-api/channels/#channel-object) as it was before. Fluxer sends no [Thread Delete](/gateway/threads/#thread-delete) for the channel's threads. Remove every thread whose `parent_id` is the channel yourself.
+
+### <span id="thread-promoted"></span>THREAD_PROMOTED
+
+A thread was promoted into a guild text channel with the [promote thread](/http-api/threads/#promote-thread-to-channel) route. The channel keeps the thread's ID, so its messages, reactions, pins and read states stay in place. Only a session with the `THREAD_PROMOTION` [session flag](/gateway/commands/#session-flags) receives it, and the payload has one of two `action` values.
+
+#### Upsert
+
+The session can view the promoted channel. Replace the thread with the channel, at the same ID, and drop every thread-specific field you stored for it. The `channel` is a [channel object](/http-api/channels/#channel-object) of type `0` with [thread promotion](/http-api/threads/#thread-promotion-info-object) information, and it never has `thread_metadata`, `member`, `message_count`, `member_count` or `total_message_sent`.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| action | string | Always `upsert` |
+| guild_id | snowflake | Guild the channel belongs to |
+| channel_id | snowflake | The promoted channel, which has the thread's ID |
+| promotion_id | snowflake | The ID of the promotion |
+| channel | [channel](/http-api/channels/#channel-object) object | The promoted channel |
+| source? | [thread promotion source](/http-api/threads/#thread-promotion-source-object) object | The thread the channel was promoted from, only when the session can also view the channel named by `parent_id` |
+
+When `source` is present, its `parent_message_id` is `null` unless the session also has `READ_MESSAGE_HISTORY` in the source parent channel.
+
+#### Remove thread view
+
+The session could view the old thread but cannot view the promoted channel.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| action | string | Always `remove_thread_view` |
+| guild_id | snowflake | Guild the channel belongs to |
+| channel_id | snowflake | The promoted channel, which has the thread's ID |
+| promotion_id | snowflake | The ID of the promotion |
+
+Remove the thread and create no channel. The session keeps no view of the promoted channel.
+
+#### Sessions without the flag
+
+A session that did not set `THREAD_PROMOTION` gets one of the fallbacks below instead. A bot session counts as thread-capable here even without `CHANNEL_THREADS`.
+
+| Session | Receives |
+| --- | --- |
+| Thread-incapable, can view the promoted channel | [Channel Create](#channel-create) with the promoted channel |
+| Thread-capable, could view the thread, can view the promoted channel | No event. Fluxer closes the connection with [`4009`](/gateway/opcodes-and-close-codes/#close-codes), reason `Guild channel state changed`, and the client identifies again so [Ready](#ready) rebuilds the guild state |
+| Thread-capable, could not view the thread, can view the promoted channel | [Channel Create](#channel-create) with the promoted channel |
+| Thread-capable, could view the thread, cannot view the promoted channel | [Thread Delete](/gateway/threads/#thread-delete) with the promoted channel's ID and the thread's `parent_id` and `type` |
+| Could not view the thread and cannot view the promoted channel | Nothing |
+
+Sessions that can view the source parent channel also get a [Channel Update](#channel-update) for it when its `last_message_id` changed, and each promoted thread member gets a [User Guild Settings Update](#user-guild-settings-update) for the notification settings that moved to the channel.
 
 ### <span id="channel-recipient-add"></span>CHANNEL_RECIPIENT_ADD
 

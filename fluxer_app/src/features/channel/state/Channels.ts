@@ -12,6 +12,7 @@ import {filterViewableChannels} from '@app/features/messaging/utils/ChannelShare
 import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
+import {toPromotedChannelRow} from '@app/features/threads/utils/ThreadPromotionUtils';
 import Users from '@app/features/user/state/Users';
 import {ME} from '@fluxer/constants/src/AppConstants';
 import {
@@ -22,10 +23,11 @@ import {
 } from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_CHANNEL_TYPES, THREAD_FEATURE_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
+import type {ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
 import type {Message as WireMessage} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import type {UserPartial} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import * as SnowflakeUtils from '@fluxer/snowflake/src/SnowflakeUtils';
-import {makeAutoObservable, observableRef, observableShallow, reaction} from 'mobx';
+import {makeAutoObservable, observable, observableRef, observableShallow, reaction} from 'mobx';
 
 const EMPTY_CHANNELS: ReadonlyArray<Channel> = Object.freeze([]);
 const sortDMs = (a: Channel, b: Channel) => {
@@ -62,16 +64,43 @@ function personalNotesEnabled(): boolean {
 	return RuntimeConfig.getSnapshotOrNull()?.community.personal_notes_enabled ?? true;
 }
 
+function retainPromotionSource(existing: Channel | undefined, next: Channel): Channel {
+	if (
+		existing?.threadPromotionSource == null ||
+		next.threadPromotion == null ||
+		next.threadPromotionSource != null ||
+		existing.threadPromotion?.promotion_id !== next.threadPromotion.promotion_id
+	) {
+		return next;
+	}
+	return next.withUpdates({thread_promotion_source: existing.threadPromotionSource});
+}
+
+/**
+ * Index key for the `parent_id:parent_message_id` pair a promotion source points at, or `null` for a record that is
+ * not a promoted channel with a known starter message.
+ */
+function promotionSourceKey(channel: Channel | undefined): string | null {
+	const source = channel?.threadPromotionSource;
+	if (channel == null || channel.threadPromotion == null || source?.parent_message_id == null) return null;
+	return `${source.parent_id}:${source.parent_message_id}`;
+}
+
 class Channels {
 	private readonly channelsById = new Map<string, Channel>();
 	private readonly channelsByGuildId = new Map<string, ReadonlyArray<Channel>>();
 	private privateChannelList: ReadonlyArray<Channel> = EMPTY_CHANNELS;
 	private readonly optimisticChannelBackups = new Map<string, Channel>();
+	/**
+	 * `parent_id:parent_message_id` -> promoted channel id. Keeps resolving the channel a parent message's thread was
+	 * promoted into O(1); `thread_promotion_source` is the only field that can answer it for a nested promotion.
+	 */
+	private readonly promotedIdBySourceMessage = observable.map<string, string>();
 
 	constructor() {
-		makeAutoObservable<this, 'channelsByGuildId' | 'privateChannelList'>(
+		makeAutoObservable<this, 'channelsByGuildId' | 'privateChannelList' | 'promotedIdBySourceMessage'>(
 			this,
-			{channelsByGuildId: observableShallow, privateChannelList: observableRef},
+			{channelsByGuildId: observableShallow, privateChannelList: observableRef, promotedIdBySourceMessage: false},
 			{autoBind: true},
 		);
 		reaction(personalNotesEnabled, (enabled) => this.syncPersonalNotesChannel(Authentication.currentUserId, enabled));
@@ -106,6 +135,14 @@ class Channels {
 
 	getGuildChannels(guildId: string): ReadonlyArray<Channel> {
 		return this.channelsByGuildId.get(guildId) ?? EMPTY_CHANNELS;
+	}
+
+	/**
+	 * The channel a `parent_id`/`parent_message_id` pair was promoted into, if any. O(1) and reactive, so per-message
+	 * permission and chip lookups never have to scan the guild's channel list.
+	 */
+	getPromotedChannelIdForSourceMessage(parentId: string, messageId: string): string | undefined {
+		return this.promotedIdBySourceMessage.get(`${parentId}:${messageId}`);
 	}
 
 	getPrivateChannels(): ReadonlyArray<Channel> {
@@ -147,22 +184,40 @@ class Channels {
 		this.channelsById.delete(channelId);
 		if (channel) {
 			this.removeChannelFromIndex(channel);
+			this.unindexPromotionSource(channel);
 		}
 		ChannelDisplayName.removeChannel(channelId);
 	}
 
 	private setChannel(channel: Channel | ChannelWire): void {
-		const record = channel instanceof Channel ? channel : new Channel(channel);
+		let record = channel instanceof Channel ? channel : new Channel(channel);
 		if (THREAD_FEATURE_CHANNEL_TYPES.has(record.type) && !ThreadGuilds.isActive(record.guildId)) {
 			return;
 		}
 		const existing = this.channelsById.get(record.id);
+		record = retainPromotionSource(existing, record);
 		if (existing && existing !== record && existing.equals(record)) {
 			return;
 		}
 		this.channelsById.set(record.id, record);
 		this.indexChannel(existing, record);
+		this.indexPromotionSource(existing, record);
 		ChannelDisplayName.syncChannel(record);
+	}
+
+	private indexPromotionSource(previous: Channel | undefined, next: Channel): void {
+		const nextKey = promotionSourceKey(next);
+		if (previous != null && promotionSourceKey(previous) !== nextKey) {
+			this.unindexPromotionSource(previous);
+		}
+		if (nextKey != null) this.promotedIdBySourceMessage.set(nextKey, next.id);
+	}
+
+	private unindexPromotionSource(channel: Channel): void {
+		const key = promotionSourceKey(channel);
+		if (key != null && this.promotedIdBySourceMessage.get(key) === channel.id) {
+			this.promotedIdBySourceMessage.delete(key);
+		}
 	}
 
 	private indexChannel(previous: Channel | undefined, next: Channel): void {
@@ -276,6 +331,7 @@ class Channels {
 		this.channelsByGuildId.clear();
 		this.privateChannelList = EMPTY_CHANNELS;
 		this.optimisticChannelBackups.clear();
+		this.promotedIdBySourceMessage.clear();
 		ChannelDisplayName.clear();
 		const allRecipients = channels
 			.filter((channel) => channel.recipients && channel.recipients.length > 0)
@@ -339,6 +395,11 @@ class Channels {
 
 	handleChannelCreate({channel}: {channel: ChannelWire}): void {
 		this.setChannel(channel);
+	}
+
+	promoteThread(channel: ChannelWire, source?: ThreadPromotionSource): Channel | undefined {
+		this.setChannel(toPromotedChannelRow(source ? {...channel, thread_promotion_source: source} : channel));
+		return this.channelsById.get(channel.id);
 	}
 
 	upsertThread(channel: ChannelWire): void {

@@ -7,6 +7,7 @@ import {enqueueCrosspostSourceRemoval} from '@app/api/channel/services/message/C
 import {decrementThreadMessageCount, purgeMessageAttachments} from '@app/api/channel/services/message/MessageHelpers';
 import type {Message} from '@app/api/models/Message';
 import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import {chunkArray} from '@app/api/utils/ArrayUtils';
 import {getWorkerDependencies} from '@app/api/worker/WorkerContext';
 import type {WorkerTaskHandler} from '@pkgs/worker/src/contracts/WorkerTask';
@@ -131,7 +132,7 @@ const messageShredTask: WorkerTaskHandler = async (payload, helpers) => {
 				);
 				processedCount += deletionChunk.length;
 				await deleteMessageSearchDocuments(
-					deletionChunk.map(({messageId}) => messageId),
+					deletionChunk.map(({message}) => messageSearchKey(message)),
 					{context: {source: 'message_shred', jobId: data.job_id}},
 				);
 				const messagesByChannel = new Map<ChannelID, Array<Message>>();

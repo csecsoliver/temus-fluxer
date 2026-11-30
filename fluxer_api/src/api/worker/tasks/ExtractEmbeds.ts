@@ -24,6 +24,7 @@ import {Logger} from '@app/api/Logger';
 import type {Channel} from '@app/api/models/Channel';
 import {Message} from '@app/api/models/Message';
 import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import * as UnfurlerUtils from '@app/api/utils/UnfurlerUtils';
 import {getWorkerDependencies} from '@app/api/worker/WorkerContext';
 import {MessageFlags} from '@fluxer/constants/src/ChannelConstants';
@@ -501,7 +502,9 @@ const extractEmbeds: WorkerTaskHandler = async (payload, helpers) => {
 						latestExpectedMessage.pinnedTimestamp || undefined,
 					);
 					await decrementThreadMessageCount(channelRepository, channel, [messageId]);
-					await deleteMessageSearchDocuments([messageId], {context: {source: 'blocked_embed_unfurl'}});
+					await deleteMessageSearchDocuments([messageSearchKey(latestExpectedMessage)], {
+						context: {source: 'blocked_embed_unfurl'},
+					});
 
 					await dispatchChannelEvent({
 						gatewayService,

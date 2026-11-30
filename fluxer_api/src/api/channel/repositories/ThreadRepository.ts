@@ -3,6 +3,7 @@
 import {type ChannelID, channelIdToMessageId, type GuildID, type MessageID, type UserID} from '@app/api/BrandedTypes';
 import type {ChannelDataRepository} from '@app/api/channel/repositories/ChannelDataRepository';
 import type {MessageRepository} from '@app/api/channel/repositories/MessageRepository';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import {
 	BatchBuilder,
 	deleteOneOrMany,
@@ -72,6 +73,7 @@ export interface CreateThreadParams {
 	flags: number;
 	appliedTags: Array<bigint>;
 	hasStarter: boolean;
+	sourceMessageId?: MessageID;
 	createdAt: Date;
 	members: Array<CreateThreadMember>;
 }
@@ -307,6 +309,7 @@ export class ThreadRepository {
 			member_count: memberIds.length,
 			member_ids_preview: listOrNull(previewWith([], memberIds)),
 			has_starter: params.hasStarter,
+			source_message_id: params.sourceMessageId ?? null,
 			state_version: 1,
 		};
 		const claim = await this.claimState(stateRow);
@@ -329,7 +332,9 @@ export class ThreadRepository {
 			if (!inserted) throw new ServiceUnavailableError();
 		}
 		const batch = new BatchBuilder();
-		batch.addPrepared(Channels.upsertAll(channel));
+		if (!(await executeConditional(Channels.insertIfNotExists(channel)))) {
+			throw new ThreadAlreadyCreatedForMessageError();
+		}
 		batch.addPrepared(
 			ActiveThreadsByGuild.upsertAll({guild_id: guildId, thread_id: threadId, parent_id: parentId, type: channel.type}),
 		);
@@ -393,9 +398,17 @@ export class ThreadRepository {
 		threadId: ChannelID,
 		mutate: (current: ThreadState) => ThreadStatePatch | null,
 	): Promise<ThreadStateTransition | null> {
+		return new ThreadPromotionRepository().withTransition(threadId, () => this.updateLiveState(threadId, mutate), true);
+	}
+
+	private async updateLiveState(
+		threadId: ChannelID,
+		mutate: (current: ThreadState) => ThreadStatePatch | null,
+	): Promise<ThreadStateTransition | null> {
 		for (let attempt = 0; attempt < STATE_CAS_ATTEMPTS; attempt++) {
 			const current = await this.getState(threadId);
 			if (!current) return null;
+			if (!(await this.findCanonicalThread(threadId, current))) return null;
 			const requested = mutate(current);
 			if (requested === null) return {previous: current, state: current};
 			const patch = this.withArchiveRules(current, requested);
@@ -709,6 +722,14 @@ export class ThreadRepository {
 	}
 
 	async addMembers(threadId: ChannelID, members: Array<CreateThreadMember>): Promise<ThreadMemberAddResult | null> {
+		return new ThreadPromotionRepository().withTransition(threadId, () => this.addLiveMembers(threadId, members), true);
+	}
+
+	private async addLiveMembers(
+		threadId: ChannelID,
+		members: Array<CreateThreadMember>,
+	): Promise<ThreadMemberAddResult | null> {
+		if (!(await this.findCanonicalThread(threadId))) return null;
 		const unique = [...new Map(members.map((member) => [member.userId, member])).values()];
 		const joinTimestamp = new Date();
 		for (let attempt = 0; attempt < STATE_CAS_ATTEMPTS; attempt++) {
@@ -770,6 +791,15 @@ export class ThreadRepository {
 	}
 
 	async removeMembers(threadId: ChannelID, userIds: Array<UserID>): Promise<ThreadMemberRemoveResult> {
+		return new ThreadPromotionRepository().withTransition(
+			threadId,
+			() => this.removeLiveMembers(threadId, userIds),
+			true,
+		);
+	}
+
+	private async removeLiveMembers(threadId: ChannelID, userIds: Array<UserID>): Promise<ThreadMemberRemoveResult> {
+		if (!(await this.findCanonicalThread(threadId))) return {removed: [], state: null};
 		const unique = [...new Set(userIds)];
 		for (let attempt = 0; attempt < STATE_CAS_ATTEMPTS; attempt++) {
 			const existing = await this.getMembers(threadId, unique);
@@ -867,6 +897,18 @@ export class ThreadRepository {
 	}
 
 	async updateMemberSettings(expected: ThreadMember, patch: ThreadMemberSettingsPatch): Promise<ThreadMember | null> {
+		return new ThreadPromotionRepository().withTransition(
+			expected.threadId,
+			() => this.updateLiveMemberSettings(expected, patch),
+			true,
+		);
+	}
+
+	private async updateLiveMemberSettings(
+		expected: ThreadMember,
+		patch: ThreadMemberSettingsPatch,
+	): Promise<ThreadMember | null> {
+		if (!(await this.findCanonicalThread(expected.threadId, expected))) return null;
 		const ops: Partial<{flags: DbOp<number>; muted: DbOp<boolean>; mute_config: DbOp<ThreadMemberRow['mute_config']>}> =
 			{};
 		if (patch.flags !== undefined) ops.flags = Db.set(patch.flags);
@@ -923,10 +965,23 @@ export class ThreadRepository {
 		return threads;
 	}
 
-	async setThreadType(threadId: ChannelID, type: number): Promise<ThreadState | null> {
+	async setThreadType(threadId: ChannelID, type: number, parentId?: ChannelID): Promise<ThreadState | null> {
+		return new ThreadPromotionRepository().withTransition(
+			threadId,
+			() => this.setLiveThreadType(threadId, type, parentId),
+			true,
+		);
+	}
+
+	private async setLiveThreadType(
+		threadId: ChannelID,
+		type: number,
+		parentId?: ChannelID,
+	): Promise<ThreadState | null> {
 		for (let attempt = 0; attempt < STATE_CAS_ATTEMPTS; attempt++) {
 			const current = await this.getState(threadId);
-			if (!current) return null;
+			if (!current || (parentId !== undefined && current.parentId !== parentId)) return null;
+			if (!(await this.findCanonicalThread(threadId, current))) return null;
 			if (current.type !== type) {
 				const applied = await executeConditional(
 					ThreadStateTable.conditionalPatchByPk(
@@ -1007,40 +1062,81 @@ export class ThreadRepository {
 		return threadIds.filter((id) => snowflakeToDate(lastActivity.get(id) ?? id).getTime() >= cutoff);
 	}
 
-	async purgeThread(threadId: ChannelID): Promise<void> {
-		const state = await this.getState(threadId);
-		const channel = await fetchOne<ChannelRow>(FETCH_CHANNEL.bind({channel_id: threadId, soft_deleted: false}));
-		const parentId = state?.parentId ?? channel?.parent_id ?? null;
-		await this.messages.deleteAllChannelMessages(threadId);
-		await this.purgeMembers(threadId, state?.type ?? channel?.type ?? ChannelTypes.PUBLIC_THREAD);
-		const guildId = state?.guildId ?? channel?.guild_id ?? null;
-		const side = new BatchBuilder();
-		if (guildId !== null) {
-			side.addPrepared(ActiveThreadsByGuild.deleteByPk({guild_id: guildId, thread_id: threadId}));
+	async findCanonicalThread(
+		threadId: ChannelID,
+		expected?: {parentId: ChannelID | null; guildId: GuildID | null},
+	): Promise<ChannelRow | null> {
+		const channel = await this.channelData.findUnique(threadId, {fresh: true});
+		if (!channel?.isThread() || channel.parentId === null || channel.guildId === null) return null;
+		if (expected && (channel.parentId !== expected.parentId || channel.guildId !== expected.guildId)) return null;
+		return channel.toRow();
+	}
+
+	async purgeThread(
+		threadId: ChannelID,
+		expected?: {parentId: ChannelID | null; guildId: GuildID | null},
+		beforePurge?: () => Promise<void>,
+	): Promise<boolean> {
+		return new ThreadPromotionRepository().withTransition(
+			threadId,
+			async () => {
+				const channel = await this.findCanonicalThread(threadId, expected);
+				if (!channel || channel.guild_id === null || channel.parent_id === null) return false;
+				const state = await this.getState(threadId);
+				if (state && (state.parentId !== channel.parent_id || state.guildId !== channel.guild_id)) return false;
+				await beforePurge?.();
+				await this.messages.deleteAllChannelMessages(threadId);
+				await this.detachThreadState(threadId, channel.guild_id, channel.parent_id, channel.type, state);
+				await this.channelData.delete(threadId, channel.guild_id, channel.type);
+				await this.deleteParentDiscovery(channel.parent_id, threadId);
+				return true;
+			},
+			true,
+		);
+	}
+
+	async detachPromotedThread(
+		threadId: ChannelID,
+		guildId: GuildID,
+		parentId: ChannelID,
+		type: number,
+		state: ThreadState | null,
+	): Promise<void> {
+		await this.detachThreadState(threadId, guildId, parentId, type, state);
+		await this.deleteParentDiscovery(parentId, threadId);
+	}
+
+	private async deleteParentDiscovery(parentId: ChannelID, threadId: ChannelID): Promise<void> {
+		await deleteOneOrMany(ThreadsByParent.deleteByPk({parent_id: parentId, thread_id: threadId}));
+	}
+
+	private async detachThreadState(
+		threadId: ChannelID,
+		guildId: GuildID,
+		parentId: ChannelID,
+		type: number,
+		state: ThreadState | null,
+	): Promise<void> {
+		await this.purgeMembers(threadId, type);
+		await this.releaseForumPin(parentId, threadId);
+		const batch = new BatchBuilder();
+		batch.addPrepared(ActiveThreadsByGuild.deleteByPk({guild_id: guildId, thread_id: threadId}));
+		batch.addPrepared(ThreadStatsTable.deleteByPk({thread_id: threadId}));
+		if (state?.archiveTimestamp) {
+			batch.addPrepared(ArchivedThreadsByParent.deleteByPk(this.archivedKey(state, state.archiveTimestamp)));
 		}
-		if (state?.archived && state.archiveTimestamp) {
-			side.addPrepared(ArchivedThreadsByParent.deleteByPk(this.archivedKey(state, state.archiveTimestamp)));
-		}
-		side.addPrepared(ThreadStatsTable.deleteByPk({thread_id: threadId}));
-		await side.execute(false);
-		if (state?.isPinned) await this.releaseForumPin(state.parentId, threadId);
-		await this.channelData.delete(threadId, channel?.guild_id ?? state?.guildId, channel?.type ?? state?.type);
+		await batch.execute(false);
 		await deleteOneOrMany(ThreadStateTable.deleteByPk({thread_id: threadId}));
-		if (guildId !== null) {
-			await deleteOneOrMany(ActiveThreadsByGuild.deleteByPk({guild_id: guildId, thread_id: threadId}));
-		}
-		if (parentId !== null) {
-			await deleteOneOrMany(ThreadsByParent.deleteByPk({parent_id: parentId, thread_id: threadId}));
-		}
 	}
 
 	async revertParentLastMessageId(parentId: ChannelID, threadId: ChannelID, previous: MessageID | null): Promise<void> {
 		const parent = await fetchOne<ChannelRow>(FETCH_CHANNEL.bind({channel_id: parentId, soft_deleted: false}));
 		if (parent?.last_message_id !== channelIdToMessageId(threadId)) return;
-		await upsertOne(
-			Channels.patchByPk(
+		await executeConditional(
+			Channels.conditionalPatchByPk(
 				{channel_id: parentId, soft_deleted: false},
 				{last_message_id: previous === null ? Db.clear() : Db.set(previous)},
+				{last_message_id: channelIdToMessageId(threadId), type: parent.type},
 			),
 		);
 	}

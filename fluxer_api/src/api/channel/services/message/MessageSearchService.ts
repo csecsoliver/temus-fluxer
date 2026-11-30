@@ -4,6 +4,7 @@ import type {ChannelID, MessageID} from '@app/api/BrandedTypes';
 import type {Message} from '@app/api/models/Message';
 import {getMessageSearchService} from '@app/api/SearchFactory';
 import {deleteMessageSearchDocuments} from '@app/api/search/MessageSearchIndexCleanup';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import {runSearchWrite} from '@app/api/search/SearchBackgroundWrite';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
 import type {WorkerTaskName} from '@app/api/worker/WorkerLaneConfig';
@@ -25,7 +26,7 @@ export class MessageSearchService {
 		const searchService = getMessageSearchService();
 		if (!searchService) return;
 		runSearchWrite('Failed to index message in search', () => searchService.indexMessage(message, authorIsBot), {
-			key: `message:${message.id}`,
+			key: `message:${messageSearchKey(message)}`,
 			context: {
 				messageId: message.id,
 				channelId: message.channelId,
@@ -50,17 +51,17 @@ export class MessageSearchService {
 				await searchService.updateMessage(message, authorIsBot);
 			},
 			{
-				key: `message:${message.id}`,
+				key: `message:${messageSearchKey(message)}`,
 				context: {messageId: message.id, channelId: message.channelId, authorId: message.authorId},
 			},
 		);
 	}
 
-	deleteMessageIndex(messageId: MessageID): void {
+	deleteMessageIndex(messageId: MessageID | string): void {
 		this.deleteMessagesIndex([messageId]);
 	}
 
-	deleteMessagesIndex(messageIds: Array<MessageID>): void {
+	deleteMessagesIndex(messageIds: Array<MessageID | string>): void {
 		if (messageIds.length === 0) return;
 		const key = messageIds.length === 1 ? `message:${messageIds[0]}` : undefined;
 		runSearchWrite(

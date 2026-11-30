@@ -14,6 +14,7 @@ import fluxer_gateway/guild/dispatch/filter
 import fluxer_gateway/guild/dispatch/indexed
 import fluxer_gateway/guild/dispatch/model
 import fluxer_gateway/guild/dispatch/model_events
+import fluxer_gateway/guild/dispatch/promotion
 import fluxer_gateway/guild/dispatch/send
 import fluxer_gateway/guild/dispatch/visibility
 import fluxer_gateway/guild/inbox
@@ -36,6 +37,7 @@ import fluxer_gateway/perms
 import fluxer_gateway/perms/audience
 import fluxer_gateway/threads/dispatch as thread_dispatch
 import fluxer_gateway/threads/metrics as thread_metrics
+import fluxer_gateway/threads/store
 import fluxer_gateway/threads/value as thread_value
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -86,6 +88,7 @@ fn handle(
       state
     }
     Ok(name) -> {
+      use <- bool.guard(promotion.reserved(name), state)
       let features = core_guild.features(guild_state.facts(state))
       let full =
         name == "GUILD_UPDATE" || !list.any(features, event.unavailable_feature)
@@ -105,16 +108,29 @@ fn run(
   origin: Origin,
 ) -> GuildState {
   let data = json_tree.from_term(raw)
+  let scope = case thread_dispatch.handles(name) {
+    True -> thread_value.object_from_tree(data)
+    False -> guild_threads.scope_object(data)
+  }
+  case store.stale_event(guild_state.threads(state), name, scope) {
+    True -> state
+    False -> run_current(state, name, raw, data, scope, full, origin)
+  }
+}
+
+fn run_current(
+  state: GuildState,
+  name: String,
+  raw: Dynamic,
+  data: JsonTree,
+  scope: thread_value.Object,
+  full: Bool,
+  origin: Origin,
+) -> GuildState {
   case thread_dispatch.handles(name) {
     True -> {
       let previous = guild_state.guild_data(state)
-      let state =
-        guild_threads.apply_event(
-          state,
-          name,
-          thread_value.object_from_tree(data),
-          full,
-        )
+      let state = guild_threads.apply_event(state, name, scope, full)
       case full {
         True -> visitor_dispatch.after(state, previous, name, data)
         False -> state
@@ -164,6 +180,10 @@ fn run_regular(
     _, _ -> Nil
   }
   let state = forget_removed(applied.state, applied.member)
+  let state = case name {
+    "CHANNEL_CREATE" -> guild_threads.created_promotion(state, parsed)
+    _ -> state
+  }
   let #(state, effects) =
     model.apply_perms(
       state,
@@ -279,12 +299,19 @@ pub fn catch_up(
       case event.normalize(pair.0) {
         Error(Nil) -> acc
         Ok(name) -> {
+          use <- bool.guard(promotion.reserved(name), acc)
           let features = core_guild.features(guild_state.facts(state))
           let full =
             name == "GUILD_UPDATE"
             || !list.any(features, event.unavailable_feature)
           let data = json_tree.from_term(pair.1)
-          case full, thread_dispatch.handles(name) {
+          let current =
+            !store.stale_event(
+              guild_state.threads(state),
+              name,
+              thread_value.object_from_tree(data),
+            )
+          case full && current, thread_dispatch.handles(name) {
             False, _ -> acc
             True, True -> #(
               state,

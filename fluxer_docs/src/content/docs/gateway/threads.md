@@ -11,8 +11,11 @@ Fluxer sends [thread](/http-api/threads/) changes, thread member lists and forum
 | Value | Name | Description |
 | --- | --- | --- |
 | 1 &lt;&lt; 2 | CHANNEL_THREADS | The client can parse thread, forum and media channels |
+| 1 &lt;&lt; 4 | THREAD_PROMOTION | The client can apply a thread's [promotion](/gateway/events/#thread-promoted) into a channel |
 
-Set it in the [session flags](/gateway/commands/#session-flags) of Identify. A user session without it gets no thread, forum or media channels, no thread messages and none of the events on this page. Its channels and messages have no thread fields, and its permission values have the [thread permissions](/http-api/permissions/#feature-gated-permission-bits) cleared.
+Set them in the [session flags](/gateway/commands/#session-flags) of Identify. A user session without `CHANNEL_THREADS` gets no thread, forum or media channels, no thread messages and none of the events on this page. Its channels and messages have no thread fields, and its permission values have the [thread permissions](/http-api/permissions/#feature-gated-permission-bits) cleared.
+
+A session with `CHANNEL_THREADS` that also sets `THREAD_PROMOTION` receives [Thread Promoted](/gateway/events/#thread-promoted) when a thread is promoted into a channel, and a session without it receives the fallback events listed there instead.
 
 ## Guild threads
 

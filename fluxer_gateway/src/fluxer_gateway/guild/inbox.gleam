@@ -2,8 +2,11 @@
 
 import fluxer_gateway/core/guild.{type GuildRef}
 import fluxer_gateway/core/id.{type ChannelId, type RoleId, type UserId}
+import fluxer_gateway/core/session.{type SessionRef}
 import fluxer_gateway/guild/data.{type Loaded}
 import fluxer_gateway/guild/handoff/transfer.{type Transfer}
+import fluxer_gateway/push/message.{type MessageCreate}
+import fluxer_gateway/session/replay_buffer
 import fluxer_gateway/telemetry/memory_stats.{type GuildDescription}
 import fluxer_gateway/voice/guild_handler.{type VoiceRequest}
 import gleam/dynamic.{type Dynamic}
@@ -60,6 +63,21 @@ pub type QueryReply =
 pub type Control {
   Dispatch(event: String, data: Dynamic)
   DispatchMany(events: List(#(String, Dynamic)))
+  ForumUnreadsReady(
+    session: SessionRef,
+    forum: Int,
+    entries: List(#(Int, List(#(String, Json)))),
+  )
+  CheckPromotionReplay(
+    session: SessionRef,
+    facts: List(replay_buffer.Fact),
+    deadline_ms: Int,
+    reply: Subject(Bool),
+  )
+  PromoteThread(data: Dynamic, deadline_ms: Int, reply: Subject(QueryReply))
+  /// A thread push routed through the owner so a promotion can retire it.
+  /// Control messages cross guild handoffs; push-inbox messages do not.
+  SubmitThreadPush(thread: Int, create: MessageCreate)
   Replay(events: List(#(String, Dynamic)))
   Ask(query: Query, deadline_ms: Int, reply: Subject(QueryReply))
   AskThreadBits(

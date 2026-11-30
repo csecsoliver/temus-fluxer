@@ -13,8 +13,10 @@ import {isGuildMemberTimedOut} from '@app/api/guild/GuildModel';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {ISnowflakeService} from '@app/api/infrastructure/ISnowflakeService';
+import type {IStorageService} from '@app/api/infrastructure/IStorageService';
 import type {KVThreadAutoArchiveQueueService} from '@app/api/infrastructure/KVThreadAutoArchiveQueueService';
 import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
+import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {Channel} from '@app/api/models/Channel';
 import type {User} from '@app/api/models/User';
@@ -34,6 +36,8 @@ export interface ThreadServiceDeps {
 	snowflakeService: ISnowflakeService;
 	rateLimitService: IRateLimitService;
 	cacheService: ICacheService;
+	storageService: IStorageService;
+	limitConfigService: LimitConfigService;
 	guildAuditLogService: GuildAuditLogService;
 	userCacheService: UserCacheService;
 	archiveQueue: KVThreadAutoArchiveQueueService;
@@ -63,6 +67,8 @@ export class ThreadServiceContext {
 	readonly snowflakeService: ISnowflakeService;
 	readonly rateLimitService: IRateLimitService;
 	readonly cacheService: ICacheService;
+	readonly storageService: IStorageService;
+	readonly limitConfigService: LimitConfigService;
 	readonly guildAuditLogService: GuildAuditLogService;
 	readonly userCacheService: UserCacheService;
 	readonly archiveQueue: KVThreadAutoArchiveQueueService;
@@ -82,6 +88,8 @@ export class ThreadServiceContext {
 		this.snowflakeService = deps.snowflakeService;
 		this.rateLimitService = deps.rateLimitService;
 		this.cacheService = deps.cacheService;
+		this.storageService = deps.storageService;
+		this.limitConfigService = deps.limitConfigService;
 		this.guildAuditLogService = deps.guildAuditLogService;
 		this.userCacheService = deps.userCacheService;
 		this.archiveQueue = deps.archiveQueue;

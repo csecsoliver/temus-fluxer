@@ -28,6 +28,7 @@ import {getPurgeQueue, getStorageService} from '@app/api/middleware/ServiceSingl
 import {getMessageSearchService} from '@app/api/SearchFactory';
 import {queueMessageSearchDocumentDeletion} from '@app/api/search/MessageSearchIndexCleanup';
 import {searchExistingMessages} from '@app/api/search/MessageSearchResultReconciler';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import {assertSafeByteSize} from '@app/api/utils/ByteSizeUtils';
 import type {
 	BrowseChannelRequest,
@@ -149,7 +150,7 @@ export class AdminMessageService {
 					}
 				}
 			}
-			queueMessageSearchDocumentDeletion([messageId], {context: {source: 'admin_message_delete'}});
+			queueMessageSearchDocumentDeletion([messageSearchKey(message)], {context: {source: 'admin_message_delete'}});
 			await enqueueCrosspostSourceRemoval(workerService, {messages: [message], mode: 'purge', channel});
 			await enqueueCrosspostFamilyPurgeFromCopies(workerService, {messages: [message]});
 		}

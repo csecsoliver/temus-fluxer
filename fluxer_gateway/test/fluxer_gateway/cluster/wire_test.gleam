@@ -63,6 +63,14 @@ pub fn a_gap_of_two_epochs_or_a_pre_bridge_neighbour_is_a_mismatch_test() {
     == wire.Mismatch(local: 4, peer: 3)
 }
 
+pub fn the_combined_wire_format_refuses_both_pre_merge_epochs_test() {
+  let mine = me(build_info.wire_epoch)
+  let upstream = peer("wire-upstream@h", "guilds", wire.room_key_epoch, Ready)
+  let promotion = peer("wire-promotion@h", "guilds", 8, Ready)
+  assert wire.refused(mine, [mine, upstream, promotion])
+    == [upstream, promotion]
+}
+
 pub fn mismatches_count_every_role_but_only_ready_peers_test() {
   let mine = me(7)
   let peers = [
@@ -185,7 +193,9 @@ pub fn an_unknown_peer_in_bouncer_mode_is_taken_as_the_floor_test() {
   )
   let unknown = node.from_atom(atom.create("wire-r@h"))
   let found = wire.epoch_of(unknown)
-  let spoken = wire.speaks(unknown, wire.room_key_epoch)
+  // The floor is one epoch below this build, so a peer assumed to be at the
+  // floor must not be credited with this build's own epoch.
+  let spoken = wire.speaks(unknown, build_info.wire_epoch)
   settings.store(original)
   assert found == wire.floor()
   assert !spoken

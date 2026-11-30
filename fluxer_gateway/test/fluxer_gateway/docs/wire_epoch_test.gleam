@@ -17,6 +17,16 @@ const types_path = "test/fixtures/wire_epoch_types.txt"
 const cross_node = [
   #("src/fluxer_gateway/core/guild.gleam", "GuildRequest"),
   #("src/fluxer_gateway/core/session.gleam", "SessionInbox"),
+  #("src/fluxer_gateway/core/session.gleam", "IdentifyFlags"),
+  #("src/fluxer_gateway/core/dispatch_facts.gleam", "ThreadMarker"),
+  #("src/fluxer_gateway/guild/visitors/table.gleam", "Visitor"),
+  #("src/fluxer_gateway/threads/store.gleam", "Handoff"),
+  #("src/fluxer_gateway/session/ready.gleam", "ReadyData"),
+  #("src/fluxer_gateway/session/replay_buffer.gleam", "Entry"),
+  #("src/fluxer_gateway/session/replay_buffer.gleam", "Scope"),
+  #("src/fluxer_gateway/session/replay_buffer.gleam", "Kind"),
+  #("src/fluxer_gateway/session/replay_buffer.gleam", "Fact"),
+  #("src/fluxer_gateway/session/replay_buffer.gleam", "Reference"),
   #("src/fluxer_gateway/core/session.gleam", "SocketMsg"),
   #("src/fluxer_gateway/session/control.gleam", "Control"),
   #("src/fluxer_gateway/guild/inbox.gleam", "Control"),
@@ -254,6 +264,15 @@ pub fn check(
 }
 
 pub fn the_bridge_names_exactly_the_types_changed_since_the_previous_epoch_test() {
+  case list.last(parse(read(history_path))) {
+    Ok(Row(compat: Breaking(_), ..)) -> {
+      assert wire.bridges == []
+    }
+    _ -> assert_bridge_types()
+  }
+}
+
+fn assert_bridge_types() -> Nil {
   let previous = recorded_types(read(types_path), build_info.wire_epoch - 1)
   assert previous != []
   let changed = changed_since(previous, type_fingerprint, cross_node)
@@ -282,6 +301,13 @@ pub fn every_cross_node_type_is_found_test() {
   list.each(cross_node, fn(entry) {
     assert block(entry.0, entry.1) != []
   })
+}
+
+pub fn the_current_epoch_records_every_cross_node_type_test() {
+  let recorded = recorded_types(read(types_path), build_info.wire_epoch)
+  let expected =
+    list.map(cross_node, fn(entry) { #(entry, type_fingerprint(entry)) })
+  assert recorded == expected
 }
 
 pub fn cross_node_messages_change_only_with_a_wire_epoch_bump_test() {

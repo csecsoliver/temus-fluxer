@@ -37,7 +37,8 @@ pub fn thread_bits(
 
 pub fn answer(view: View, query: Query) -> QueryReply {
   let reply = reply(view, query)
-  case read_model.is_live(view) {
+  // Freshness is retried by the caller; a stopped or replaced owner is not.
+  case read_model.is_owned(view) {
     True -> reply
     False -> Error(QueryFailed("guild_not_found"))
   }

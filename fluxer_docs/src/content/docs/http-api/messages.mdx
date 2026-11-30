@@ -48,6 +48,7 @@ Routes that need `MANAGE_MESSAGES` also follow the guild's [MFA level](/http-api
 | call? | [message call](#message-call-object) object | The call a `CALL` message records |
 | referenced_message?<sup>4</sup> | ?[message](#message-object) object | The message a reply points to |
 | thread? | [thread](/http-api/threads/#thread-object) object | The thread started from this message |
+| promoted_channel? | [promoted channel](/http-api/threads/#promoted-channel-object) object | The channel the thread this message started was promoted into, in place of `thread`, when you can view it |
 
 <sup>1</sup> Fluxer builds the author of a webhook message from the webhook, with `bot` set to true
 

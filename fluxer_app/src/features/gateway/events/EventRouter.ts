@@ -62,6 +62,7 @@ import {handleThreadListSync} from '@app/features/threads/events/ThreadListSync'
 import {handleThreadMemberListUpdate} from '@app/features/threads/events/ThreadMemberListUpdate';
 import {handleThreadMembersUpdate} from '@app/features/threads/events/ThreadMembersUpdate';
 import {handleThreadMemberUpdate} from '@app/features/threads/events/ThreadMemberUpdate';
+import {handleThreadPromoted} from '@app/features/threads/events/ThreadPromoted';
 import {handleThreadUpdate} from '@app/features/threads/events/ThreadUpdate';
 import {handleAuthSessionChange} from '@app/features/user/events/AuthSessionChange';
 import {handleUserConnectionsUpdate} from '@app/features/user/events/UserConnectionsUpdate';
@@ -141,6 +142,7 @@ export function createHandlerRegistry(): GatewayHandlerRegistry {
 	registry.set('THREAD_LIST_SYNC', handleThreadListSync as GatewayEventHandler);
 	registry.set('THREAD_MEMBER_UPDATE', handleThreadMemberUpdate as GatewayEventHandler);
 	registry.set('THREAD_MEMBERS_UPDATE', handleThreadMembersUpdate as GatewayEventHandler);
+	registry.set('THREAD_PROMOTED', handleThreadPromoted as GatewayEventHandler);
 	registry.set('THREAD_MEMBER_LIST_UPDATE', handleThreadMemberListUpdate as GatewayEventHandler);
 	registry.set('FORUM_UNREADS', handleForumUnreads as GatewayEventHandler);
 	registry.set('PASSIVE_UPDATES', handlePassiveUpdates as GatewayEventHandler);

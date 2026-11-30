@@ -11,6 +11,8 @@ import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {ThreadMember} from '@app/api/models/ThreadMember';
 import type {ThreadState} from '@app/api/models/ThreadState';
 import {THREAD_MEMBER_COUNT_DISPLAY_CAP} from '@fluxer/constants/src/ThreadConstants';
+import type {ThreadPromotionSource} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
+import type {PromotedTextChannelResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 
 export interface ThreadDispatchEvent {
 	event: GatewayDispatchEvent;
@@ -103,4 +105,20 @@ export async function dispatchThreadEvents(
 		return;
 	}
 	await gatewayService.dispatchGuildMany({guildId, events});
+}
+
+export interface ThreadPromotionIngress {
+	guild_id: string;
+	channel_id: string;
+	promotion_id: string;
+	source: Required<Omit<ThreadPromotionSource, 'lineage'>> & {member_ids: Array<string>};
+	channel: PromotedTextChannelResponse;
+	source_parent_update: {id: string; guild_id: string; last_message_id: string | null} | null;
+}
+
+export async function dispatchThreadPromotion(
+	gatewayService: IGatewayService,
+	payload: ThreadPromotionIngress,
+): Promise<void> {
+	await gatewayService.promoteThread(payload);
 }

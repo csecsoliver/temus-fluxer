@@ -15,6 +15,7 @@ import type {
 	SnapshotThreadListSyncPayload,
 	SnapshotThreadMembersUpdatePayload,
 	SnapshotThreadMemberUpdatePayload,
+	SnapshotThreadPromotedPayload,
 	SnapshotThreadWire,
 } from '@app/features/gateway/snapshot/SnapshotChannelReducer';
 import type {GuildReadyData} from '@app/features/gateway/types/GatewayGuildTypes';
@@ -130,6 +131,7 @@ interface SnapshotDispatchDataMap {
 	readonly THREAD_LIST_SYNC: SnapshotThreadListSyncPayload;
 	readonly THREAD_MEMBER_UPDATE: SnapshotThreadMemberUpdatePayload;
 	readonly THREAD_MEMBERS_UPDATE: SnapshotThreadMembersUpdatePayload;
+	readonly THREAD_PROMOTED: SnapshotThreadPromotedPayload;
 }
 
 const SnapshotDispatchEvent = Object.freeze({
@@ -181,6 +183,7 @@ const SnapshotDispatchEvent = Object.freeze({
 	THREAD_LIST_SYNC: 'THREAD_LIST_SYNC',
 	THREAD_MEMBER_UPDATE: 'THREAD_MEMBER_UPDATE',
 	THREAD_MEMBERS_UPDATE: 'THREAD_MEMBERS_UPDATE',
+	THREAD_PROMOTED: 'THREAD_PROMOTED',
 } as const);
 
 type SnapshotDispatchType = (typeof SnapshotDispatchEvent)[keyof typeof SnapshotDispatchEvent];

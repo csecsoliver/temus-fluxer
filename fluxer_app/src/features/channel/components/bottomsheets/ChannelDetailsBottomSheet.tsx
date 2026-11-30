@@ -96,6 +96,7 @@ import Favorites from '@app/features/messaging/state/Favorites';
 import {buildChannelLink} from '@app/features/messaging/utils/MessageLinkUtils';
 
 import * as ReadStateCommands from '@app/features/read_state/commands/ReadStateCommands';
+import {PromotedFromSheetRow} from '@app/features/threads/components/PromotedFromBanner';
 import {ThreadMembersList} from '@app/features/threads/components/ThreadMembersPanel';
 import {
 	MembersIcon,
@@ -517,6 +518,13 @@ export const ChannelDetailsBottomSheet: React.FC<ChannelDetailsBottomSheetProps>
 								onClose={onClose}
 								data-flx="channel.channel-details-bottom-sheet.channel-info-header"
 							/>
+							{channel.isPromotedThread() && (
+								<PromotedFromSheetRow
+									channel={channel}
+									onNavigate={onClose}
+									data-flx="channel.channel-details-bottom-sheet.promoted-from-sheet-row"
+								/>
+							)}
 							<div className={styles.quickActionsRow} data-flx="channel.channel-details-bottom-sheet.quick-actions-row">
 								<div
 									className={styles.quickActionsScroll}

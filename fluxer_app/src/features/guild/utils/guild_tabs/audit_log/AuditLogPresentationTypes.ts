@@ -40,6 +40,7 @@ export interface AuditLogPresentationContext {
 	getWebhookName: (id: string) => string | null;
 	getEmojiName: (id: string) => string | null;
 	getStickerName: (id: string) => string | null;
+	getChannelName: (id: string) => string | null;
 }
 
 export interface AuditLogDomainResult {

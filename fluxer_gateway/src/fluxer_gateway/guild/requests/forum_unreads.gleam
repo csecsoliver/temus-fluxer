@@ -10,6 +10,7 @@ import fluxer_gateway/core/json_tree.{type JsonTree}
 import fluxer_gateway/core/raw_json
 import fluxer_gateway/core/session.{type SessionRef}
 import fluxer_gateway/guild/data
+import fluxer_gateway/guild/inbox
 import fluxer_gateway/guild/sessions as table
 import fluxer_gateway/guild/sessions/entry
 import fluxer_gateway/guild/state.{type GuildState} as guild_state
@@ -152,15 +153,15 @@ fn answer(
       }
     })
   case remote {
-    [] -> deliver(ref, guild, forum_int, local, dict.new())
+    [] ->
+      deliver_checked(state, ref, forum_int, result_entries(local, dict.new()))
     _ -> {
+      let owner = guild_state.control(state)
       process.spawn_unlinked(fn() {
-        deliver(
-          ref,
-          guild,
-          forum_int,
-          local,
-          guarded_fetch(guild, forum_int, ref.user, remote),
+        let remote = guarded_fetch(guild, forum_int, ref.user, remote)
+        process.send(
+          owner,
+          inbox.ForumUnreadsReady(ref, forum_int, result_entries(local, remote)),
         )
       })
       Nil
@@ -195,6 +196,17 @@ fn guarded_fetch(
 }
 
 fn scope(
+  store: thread_store.ThreadStore,
+  thread_int: Int,
+  forum_int: Int,
+) -> Scope {
+  case thread_store.is_retired(store, thread_int) {
+    True -> Foreign
+    False -> stored_scope(store, thread_int, forum_int)
+  }
+}
+
+fn stored_scope(
   store: thread_store.ThreadStore,
   thread_int: Int,
   forum_int: Int,
@@ -302,28 +314,61 @@ fn rpc_fields(item: JsonTree) -> Option(List(#(String, Json))) {
   }
 }
 
-fn deliver(
-  ref: SessionRef,
-  guild: id.GuildId,
-  forum_int: Int,
+fn result_entries(
   local: List(#(Int, Local)),
   remote: dict.Dict(Int, List(#(String, Json))),
+) -> List(#(Int, List(#(String, Json)))) {
+  list.filter_map(local, fn(pair) {
+    let #(thread_int, found) = pair
+    let fields = case found {
+      Ready(fields) -> Ok(fields)
+      Remote(_) -> dict.get(remote, thread_int)
+    }
+    use fields <- result.map(fields)
+    #(thread_int, fields)
+  })
+}
+
+pub fn deliver_checked(
+  state: GuildState,
+  ref: SessionRef,
+  forum_int: Int,
+  entries: List(#(Int, List(#(String, Json)))),
 ) -> Nil {
-  let entries =
-    list.filter_map(local, fn(pair) {
-      let #(thread_int, found) = pair
-      let fields = case found {
-        Ready(fields) -> Ok(fields)
-        Remote(_) -> dict.get(remote, thread_int)
+  case
+    table.get(guild_state.sessions(state), ref.id),
+    forum_visible(state, ref, forum_int)
+  {
+    Some(found), True -> {
+      case entry.ref(found) == ref {
+        True -> deliver(state, ref, forum_int, entries)
+        False -> Nil
       }
-      use fields <- result.map(fields)
-      json.object([#("thread_id", id.json(thread_int)), ..fields])
-    })
+    }
+    _, _ -> Nil
+  }
+}
+
+fn deliver(
+  state: GuildState,
+  ref: SessionRef,
+  forum_int: Int,
+  entries: List(#(Int, List(#(String, Json)))),
+) -> Nil {
+  let guild = guild_state.guild_id(state)
+  let store = guild_state.threads(state)
+  let entries =
+    list.filter(entries, fn(pair) { scope(store, pair.0, forum_int) != Foreign })
   let payload =
     json.object([
       #("guild_id", id.guild_json(guild)),
       #("channel_id", id.json(forum_int)),
-      #("threads", json.preprocessed_array(entries)),
+      #(
+        "threads",
+        json.array(entries, fn(pair) {
+          json.object([#("thread_id", id.json(pair.0)), ..pair.1])
+        }),
+      ),
     ])
   relay.send(
     [ref],

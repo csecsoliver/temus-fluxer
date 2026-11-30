@@ -18,6 +18,15 @@ export interface PermissionOverwrite {
 }
 
 export interface ChannelRow {
+	promotion_id?: bigint | null;
+	promotion_source_parent_id?: ChannelID | null;
+	promotion_source_message_id?: MessageID | null;
+	promotion_source_thread_type?: 10 | 11 | 12 | null;
+	promotion_starter_message_id?: MessageID | null;
+	promotion_at?: Date | null;
+	promotion_acl_independent?: boolean | null;
+	promotion_source_thread_name?: string | null;
+	promotion_actor_id?: UserID | null;
 	channel_id: ChannelID;
 	guild_id: GuildID | null;
 	type: number;
@@ -135,7 +144,20 @@ export interface ReadStateRow {
 	guild_id?: GuildID | null;
 }
 
+export const CHANNEL_PROMOTION_COLUMNS = [
+	'promotion_id',
+	'promotion_source_parent_id',
+	'promotion_source_message_id',
+	'promotion_source_thread_type',
+	'promotion_starter_message_id',
+	'promotion_at',
+	'promotion_acl_independent',
+	'promotion_source_thread_name',
+	'promotion_actor_id',
+] as const satisfies ReadonlyArray<keyof ChannelRow>;
+
 export const CHANNEL_COLUMNS = [
+	...CHANNEL_PROMOTION_COLUMNS,
 	'channel_id',
 	'guild_id',
 	'type',

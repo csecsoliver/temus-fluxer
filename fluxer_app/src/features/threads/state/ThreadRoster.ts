@@ -102,8 +102,14 @@ class ThreadRoster {
 		this.rosters.set(payload.thread_id, members);
 	}
 
+	forget(threadId: string): void {
+		this.subscriptionCounts.delete(threadId);
+		this.rosters.delete(threadId);
+	}
+
 	reset(): void {
 		this.rosters.clear();
+		this.subscriptionCounts.clear();
 	}
 }
 

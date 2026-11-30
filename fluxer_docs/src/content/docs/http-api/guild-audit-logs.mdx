@@ -110,6 +110,7 @@ Each value is an `action_type`, and the `action_type` query filter takes the sam
 | 110 | THREAD_CREATE | Thread created. `target_id` is the thread |
 | 111 | THREAD_UPDATE | Thread changed. `target_id` is the thread and the option is `type` |
 | 112 | THREAD_DELETE | Thread deleted. `target_id` is the thread and the option is `type` |
+| 113 | THREAD_PROMOTE | Thread promoted to a channel with [promote thread](/http-api/threads/#promote-thread-to-channel). `target_id` is the promoted channel, the changes are `type`, `name` and `parent_id`, and the options are `promotion_id` and `source_parent_id`, plus `source_message_id` when the thread was started from a message |
 
 <sup>1</sup> The options are `id`, `type`, `channel_id` and `role_name`, and `role_name` is recorded only for a role other than `@everyone`
 
@@ -142,6 +143,9 @@ An action records only the options listed for it in [audit actions](#audit-actio
 | max_uses | number | The maximum use count of the invite |
 | members_removed<sup>2</sup> | number | The number of memberships the action removed |
 | message_id | string | The ID of the message the action concerns |
+| promotion_id | string | The ID of the thread promotion, on THREAD_PROMOTE |
+| source_parent_id | string | The ID of the parent channel a promoted thread was in, on THREAD_PROMOTE |
+| source_message_id | string | The ID of the message a promoted thread was started from, on THREAD_PROMOTE |
 | role_name | string | The name of the role when the entry was written |
 | temporary | boolean | Whether the invite or bot membership is temporary |
 | type | number | The channel type, permission overwrite type or webhook type |
@@ -426,7 +430,7 @@ Returns one page of audit history as a [guild audit log response](#guild-audit-l
 
 Two or more [MESSAGE_DELETE](#audit-actions) entries in a row by the same user in the same channel are replaced by one [MESSAGE_BULK_DELETE](#audit-actions) entry with a new ID and a `count`. This happens within about a minute of the deletions, and again on any read without `user_id` or `action_type`.
 
-A user session without the [`channel_threads` capability](/http-api/threads/#client-capability) gets no entries about threads, forum channels or media channels, and filtering by actions 110 to 112 returns 400.
+A user session without the [`channel_threads` capability](/http-api/threads/#client-capability) gets no entries about threads, forum channels or media channels, and filtering by actions 110 to 113 returns 400.
 
 ### Response
 

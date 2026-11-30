@@ -23,6 +23,8 @@ const flag_debounce_message_reactions = 0x2
 
 const flag_channel_threads = 0x4
 
+const flag_thread_promotion = 0x10
+
 const flag_guild_visits = 0x8
 
 pub type IdentifyError {
@@ -220,6 +222,7 @@ fn flags_from_int(flags: Int) -> IdentifyFlags {
   IdentifyFlags(
     debounce_message_reactions: has_flag(flags, flag_debounce_message_reactions),
     channel_threads: has_flag(flags, flag_channel_threads),
+    thread_promotion: has_flag(flags, flag_thread_promotion),
     guild_visits: has_flag(flags, flag_guild_visits),
   )
 }

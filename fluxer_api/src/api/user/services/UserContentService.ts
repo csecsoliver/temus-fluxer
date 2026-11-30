@@ -333,20 +333,24 @@ export class UserContentService {
 		viewer,
 		limit,
 		before,
+		beforeChannelId,
 	}: {
 		userId: UserID;
 		viewer: ThreadViewer;
 		limit: number;
 		before?: MessageID;
+		beforeChannelId?: ChannelID;
 	}): Promise<Array<SavedMessageEntry>> {
 		const results: Array<SavedMessageEntry> = [];
 		let cursor = before;
 		let pageLimit = limit;
+		let channelCursor = beforeChannelId;
 		for (let refills = 0; ; refills++) {
-			const savedMessages = await this.userRepository.listSavedMessages(userId, pageLimit, cursor);
+			const savedMessages = await this.userRepository.listSavedMessages(userId, pageLimit, cursor, channelCursor);
 			const hidden = await this.collectSavedMessages(userId, viewer, savedMessages, results);
 			if (hidden === 0 || savedMessages.length < pageLimit || refills === MAX_HIDDEN_REFILL_PAGES) break;
 			cursor = oldestMessageId(savedMessages);
+			channelCursor = savedMessages.at(-1)?.channelId;
 			pageLimit = hidden;
 		}
 		return results.sort((a, b) => compareSnowflakes(b.messageId, a.messageId));
@@ -361,7 +365,7 @@ export class UserContentService {
 		const messagesByChannel = await this.readMessagesByChannel(userId, viewer, savedMessages);
 		const hiddenChannelIds = await this.hiddenThreadChannelIds(viewer, messagesByChannel);
 		let hidden = 0;
-		const staleMessageIds: Array<MessageID> = [];
+		const staleMessages: Array<{channelId: ChannelID; messageId: MessageID}> = [];
 		for (const savedMessage of savedMessages) {
 			const channelMessages = messagesByChannel.get(savedMessage.channelId.toString());
 			if (channelMessages === null) {
@@ -381,7 +385,7 @@ export class UserContentService {
 			if (!message) {
 				const stored = await this.channelRepository.messages.getMessage(savedMessage.channelId, savedMessage.messageId);
 				if (!stored) {
-					staleMessageIds.push(savedMessage.messageId);
+					staleMessages.push(savedMessage);
 					continue;
 				}
 				results.push({
@@ -399,7 +403,11 @@ export class UserContentService {
 				message,
 			});
 		}
-		await Promise.all(staleMessageIds.map((messageId) => this.userRepository.deleteSavedMessage(userId, messageId)));
+		await Promise.all(
+			staleMessages.map(({messageId, channelId}) =>
+				this.userRepository.deleteSavedMessage(userId, messageId, channelId),
+			),
+		);
 		return hidden;
 	}
 
@@ -451,13 +459,13 @@ export class UserContentService {
 		if (!message) {
 			throw new UnknownMessageError();
 		}
-		await this.userRepository.createSavedMessage(userId, channelId, messageId);
+		await this.userRepository.createSavedMessage(userId, channelId, messageId, message.promotionOriginCopy);
 		await this.dispatchSavedMessageCreate({userId, message, channel});
 	}
 
-	async unsaveMessage({userId, messageId}: {userId: UserID; messageId: MessageID}): Promise<void> {
-		await this.userRepository.deleteSavedMessage(userId, messageId);
-		await this.dispatchSavedMessageDelete({userId, messageId});
+	async unsaveMessage(params: {userId: UserID; messageId: MessageID; channelId?: ChannelID}): Promise<void> {
+		await this.userRepository.deleteSavedMessage(params.userId, params.messageId, params.channelId);
+		await this.dispatchSavedMessageDelete(params);
 	}
 
 	async registerPushSubscription(params: {
@@ -975,12 +983,23 @@ export class UserContentService {
 		return {responses, channelById};
 	}
 
-	private async dispatchSavedMessageDelete({userId, messageId}: {userId: UserID; messageId: MessageID}): Promise<void> {
+	private async dispatchSavedMessageDelete({
+		userId,
+		messageId,
+		channelId,
+	}: {
+		userId: UserID;
+		messageId: MessageID;
+		channelId?: ChannelID;
+	}): Promise<void> {
 		await this.gatewayService
 			.dispatchPresence({
 				userId,
 				event: 'SAVED_MESSAGE_DELETE',
-				data: {message_id: messageId.toString()},
+				data: {
+					message_id: messageId.toString(),
+					...(channelId !== undefined ? {channel_id: channelId.toString()} : {}),
+				},
 			})
 			.catch((error) => {
 				Logger.error(

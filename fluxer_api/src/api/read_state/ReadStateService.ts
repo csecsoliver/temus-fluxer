@@ -6,6 +6,7 @@ import {Logger} from '@app/api/Logger';
 import type {ReadState} from '@app/api/models/ReadState';
 import {
 	loadChannelMeta,
+	loadChannelMetas,
 	type ReadStateChannelHint,
 	resolveReadStateMarker,
 } from '@app/api/read_state/ReadStateChannelMeta';
@@ -15,10 +16,14 @@ import type {
 	ReadStateRepository,
 } from '@app/api/read_state/ReadStateRepository';
 import {visibleReadStates} from '@app/api/read_state/ReadStateVisibility';
+import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 
 function threadScope(readState: ReadState | null | undefined): Record<string, unknown> {
-	if (!readState?.isMarked) return {};
-	return {flags: readState.flags ?? 0, __thread_scoped: readState.guildId!.toString()};
+	if (readState?.flags == null) return {};
+	return {
+		flags: readState.flags,
+		...(readState.guildId !== null ? {__thread_scoped: readState.guildId.toString()} : {}),
+	};
 }
 
 function hadUnreadThrough(previous: ReadState | null, messageId: MessageID, unreadThrough: MessageID | null): boolean {
@@ -39,7 +44,28 @@ export class ReadStateService {
 	) {}
 
 	async getReadStates(userId: UserID): Promise<Array<ReadState>> {
-		return await this.repository.listReadStates(userId);
+		const rows = await this.repository.listReadStates(userId);
+		const unscoped = rows.filter((row) => row.flags !== null && row.guildId === null);
+		if (unscoped.length === 0) return rows;
+		const meta = await loadChannelMetas(unscoped.map((row) => row.channelId));
+		const hidden = new Set<ChannelID>();
+		await Promise.all(
+			unscoped.map(async ({channelId}) => {
+				const channel = meta.get(channelId);
+				if (
+					!channel?.guildId ||
+					(channel.promoted &&
+						!(await this.gatewayService.checkPermission({
+							guildId: channel.guildId,
+							channelId,
+							userId,
+							permission: Permissions.VIEW_CHANNEL,
+						})))
+				)
+					hidden.add(channelId);
+			}),
+		);
+		return rows.filter((row) => !hidden.has(row.channelId));
 	}
 
 	async getReadState(userId: UserID, channelId: ChannelID): Promise<ReadState | null> {
@@ -169,16 +195,12 @@ export class ReadStateService {
 			return [];
 		}
 		try {
-			const markers: Array<ReadStateMarker | null> = capable
-				? await Promise.all(
-						known.map(({channelId, channel}) => resolveReadStateMarker({userId, channelId, capable, channel})),
-					)
-				: [];
+			const markers = await Promise.all(
+				known.map(({channelId, channel}) => resolveReadStateMarker({userId, channelId, capable, channel})),
+			);
 			const updatedReadStates = await this.repository.bulkAckMessages(
 				userId,
-				known.map(({channelId, messageId}, index) =>
-					markers.length > 0 ? {channelId, messageId, marker: markers[index]} : {channelId, messageId},
-				),
+				known.map(({channelId, messageId}, index) => ({channelId, messageId, marker: markers[index]})),
 			);
 			const readStatesByChannel = new Map(updatedReadStates.map((readState) => [readState.channelId, readState]));
 			await Promise.all(
@@ -291,7 +313,7 @@ export class ReadStateService {
 			data: {
 				channel_id: channelId.toString(),
 				timestamp: timestamp.toISOString(),
-				...(marker ? {__thread_scoped: marker.guildId.toString()} : {}),
+				...(marker?.guildId ? {__thread_scoped: marker.guildId.toString()} : {}),
 			},
 		});
 	}

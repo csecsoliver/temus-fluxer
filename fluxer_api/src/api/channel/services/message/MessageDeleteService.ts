@@ -28,6 +28,7 @@ import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {Channel} from '@app/api/models/Channel';
 import type {Message} from '@app/api/models/Message';
 import type {Webhook} from '@app/api/models/Webhook';
+import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';
 import {ChannelTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {GuildOperations} from '@fluxer/constants/src/GuildConstants';
@@ -96,7 +97,7 @@ export class MessageDeleteService {
 	async deleteSystemGuildMessage(channel: Channel, message: Message): Promise<void> {
 		if (message.authorId !== SYSTEM_USER_ID) return;
 		await this.finishDelete(channel, message);
-		this.deps.searchService.deleteMessageIndex(message.id);
+		this.deps.searchService.deleteMessageIndex(messageSearchKey(message));
 	}
 
 	async deleteMessage({
@@ -144,7 +145,7 @@ export class MessageDeleteService {
 				.withReason(auditLogReason ?? null)
 				.commit();
 		}
-		this.deps.searchService.deleteMessageIndex(messageId);
+		this.deps.searchService.deleteMessageIndex(messageSearchKey(message));
 	}
 
 	async deleteWebhookMessage({
@@ -168,7 +169,7 @@ export class MessageDeleteService {
 			throw new MissingPermissionsError();
 		}
 		await this.finishDelete(channel, message);
-		this.deps.searchService.deleteMessageIndex(messageId);
+		this.deps.searchService.deleteMessageIndex(messageSearchKey(message));
 	}
 
 	private async decrementThreadMessageCount(channel: Channel, messageIds: Array<MessageID>): Promise<void> {
@@ -236,7 +237,7 @@ export class MessageDeleteService {
 				.withReason(auditLogReason ?? null)
 				.commit();
 		}
-		this.deps.searchService.deleteMessagesIndex(messageIds);
+		this.deps.searchService.deleteMessagesIndex(existingMessages.map(messageSearchKey));
 	}
 
 	async purgePersonalNotesMessages({
@@ -266,7 +267,7 @@ export class MessageDeleteService {
 			);
 			await this.deps.channelRepository.messages.bulkDeleteMessages(channelId, messageIds);
 			await dispatchMessageDeleteBulk({gatewayService: this.deps.gatewayService, channel, messageIds});
-			this.deps.searchService.deleteMessagesIndex(messageIds);
+			this.deps.searchService.deleteMessagesIndex(messages.map(messageSearchKey));
 			totalDeleted += messages.length;
 			if (messages.length < PAGE_SIZE) break;
 			beforeMessageId = messages[messages.length - 1].id;
@@ -322,7 +323,7 @@ export class MessageDeleteService {
 							mode: 'source_deleted',
 							channel,
 						});
-						this.deps.searchService.deleteMessagesIndex(messageIds);
+						this.deps.searchService.deleteMessagesIndex(userMessages.map(messageSearchKey));
 					}
 					if (inWindow.length < messages.length || messages.length < batchSize) break;
 					beforeMessageId = messages[messages.length - 1].id;

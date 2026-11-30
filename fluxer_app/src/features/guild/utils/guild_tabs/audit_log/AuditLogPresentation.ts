@@ -56,6 +56,7 @@ import {UNKNOWN_ACTION_SUMMARY} from '@app/features/guild/utils/guild_tabs/audit
 import {
 	presentThreadCreate,
 	presentThreadDelete,
+	presentThreadPromote,
 	presentThreadUpdate,
 } from '@app/features/guild/utils/guild_tabs/audit_log/AuditLogThreadPresentation';
 import {actorPlaceholder, decodeAuditReason} from '@app/features/guild/utils/guild_tabs/audit_log/AuditLogValues';
@@ -101,6 +102,7 @@ const PRESENTERS = {
 	[AuditLogActionType.THREAD_CREATE]: presentThreadCreate,
 	[AuditLogActionType.THREAD_UPDATE]: presentThreadUpdate,
 	[AuditLogActionType.THREAD_DELETE]: presentThreadDelete,
+	[AuditLogActionType.THREAD_PROMOTE]: presentThreadPromote,
 } satisfies Record<AuditLogActionType, AuditLogPresenter>;
 
 function presentUnknownAction(entry: GuildAuditLogEntryResponse): AuditLogDomainResult {

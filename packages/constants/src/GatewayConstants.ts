@@ -31,6 +31,7 @@ export const GatewayIdentifyFlags = {
 	DEBOUNCE_MESSAGE_REACTIONS: 1 << 1,
 	CHANNEL_THREADS: 1 << 2,
 	GUILD_VISITS: 1 << 3,
+	THREAD_PROMOTION: 1 << 4,
 } as const;
 export const GatewayCloseCodes = {
 	UNKNOWN_ERROR: 4000,

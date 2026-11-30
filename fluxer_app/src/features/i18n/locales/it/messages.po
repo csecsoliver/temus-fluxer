@@ -558,6 +558,11 @@ msgstr "{actor} ha fissato un messaggio"
 msgid "{actor} pinned a message in {channel}"
 msgstr "{actor} ha fissato un messaggio in {channel}"
 
+#. Activity log summary when a thread was turned into a regular text channel. {actor} is the member who made the change, shown as a clickable user chip, or the word System. {channel} is the new channel, shown as a channel chip with its name.
+#: src/features/guild/utils/guild_tabs/audit_log/AuditLogThreadPresentation.ts
+msgid "{actor} promoted a thread to the channel {channel}"
+msgstr ""
+
 #. Activity log summary for inactive members who were removed from the community in one go. {actor} is the member who started the prune, shown as a clickable user chip, or the word System.
 #: src/features/guild/utils/guild_tabs/audit_log/AuditLogMemberMessages.ts
 msgid "{actor} pruned inactive members"
@@ -2394,6 +2399,16 @@ msgstr "{theOtherPlatform} sta limitando le ricerche di modelli al momento. Ripr
 msgid "{thirtyMinutes} minutes"
 msgstr "{thirtyMinutes} minuti"
 
+#. Intro text at the top of the promote thread modal. {threadName} is the name of the thread.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "{threadName} becomes a regular text channel. The conversation moves as it is, nothing is copied."
+msgstr ""
+
+#. Toast shown when a thread you are viewing was promoted to a channel. {threadName} is the name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "{threadName} is now a channel"
+msgstr ""
+
 #. Time window preset label shown as a standalone duration in option lists. The number is interpolated.
 #: src/features/app/config/TimeWindowPresets.ts
 msgid "{threeDays} days"
@@ -3014,6 +3029,11 @@ msgstr "un sondaggio"
 #: src/features/premium/components/plutonium_page/PlutoniumPageMessages.ts
 msgid "A profile that stands out"
 msgstr "Un profilo che si distingue"
+
+#. Warning at the bottom of the promote thread modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "A promoted channel cannot be turned back into a thread."
+msgstr ""
 
 #. OAuth authorize page error shown when the bot scope requires a redirect_uri that is missing. Technical message; keep "redirect_uri" and "bot" untranslated.
 #: src/features/auth/components/pages/oauth_authorize_page/state/useAuthorizeFlow.ts
@@ -4398,6 +4418,11 @@ msgstr "Tutte le lingue"
 #: src/features/user/components/modals/tabs/accessibility_tab/VisualTab.tsx
 msgid "All messages"
 msgstr "Tutti i messaggi"
+
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "All messages, attachments, reactions and pins"
+msgstr ""
 
 #: src/features/user/components/modals/tabs/component_gallery_tab/IndicatorsTab.tsx
 msgid "All status types"
@@ -7522,8 +7547,10 @@ msgid "category"
 msgstr "categoria"
 
 #. Channel type chip label for a community category container.
+#. Label of the category picker in the promote thread modal.
 #: src/features/channel/utils/ChannelUtils.tsx
 #: src/features/guild/components/modals/guild_tabs/GuildDiscoveryTab.tsx
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "Category"
 msgstr "Categoria"
 
@@ -8134,6 +8161,11 @@ msgstr "ID canale copiato"
 msgid "Channel ID copied to clipboard"
 msgstr "ID canale copiato negli appunti"
 
+#. Accessible label of the breadcrumb listing the channels a promoted channel came from.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Channel lineage"
+msgstr ""
+
 #. Short label in the messaging mention renderer. Keep it concise.
 #. Type chip suffix in tooltips for inline rendered channel mentions. Lowercase because it follows the channel name.
 #: src/features/messaging/components/markdown/renderers/LinkRenderer.tsx
@@ -8167,6 +8199,7 @@ msgid "Channel management"
 msgstr "Gestione canali"
 
 #. Channel overview settings tab label, control, or validation message (name, topic, slowmode, voice region, mature content gate).
+#. Label of the channel name field in the promote thread modal.
 #. Label of the name field in the channel create modal.
 #. Label of the name input in forum channel settings.
 #. Short label in the channel duplicate modal. Keep it concise.
@@ -8174,6 +8207,7 @@ msgstr "Gestione canali"
 #: src/features/channel/components/modals/ChannelCreateModal.tsx
 #: src/features/channel/components/modals/ChannelDuplicateModal.tsx
 #: src/features/forum/utils/ForumMessageDescriptors.ts
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "Channel name"
 msgstr "Nome canale"
 
@@ -16060,10 +16094,20 @@ msgstr "Tutti"
 msgid "Everyone in the call gets Plutonium stream quality for free, with up to 4K source resolution and 60 fps."
 msgstr "Tutti nella chiamata ottengono gratuitamente la qualità dello streaming Plutonium, con risoluzione sorgente fino a 4K e 60 fps."
 
+#. Help text under the public visibility row in the promote thread modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Everyone who can see the parent channel will be able to see the new channel."
+msgstr ""
+
 #. Description of the single community option in the setup wizard.
 #: src/features/app/components/setup/SetupPolicySteps.tsx
 msgid "Everyone who signs up joins one community that you own, and nobody can create others. This suits a club, a team or a company."
 msgstr "Chi si registra entra in un'unica community di tua proprietà, e nessuno può crearne altre. È adatto a un club, a un team o a un'azienda."
+
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Everyone's unread position and mentions"
+msgstr ""
 
 #. Scope option (radio) that exports the user every message and metadata. Default.
 #: src/features/user/components/modals/tabs/privacy_safety_tab/data_request_modal/DataRequestModal.tsx
@@ -17822,6 +17866,11 @@ msgstr "Da {folder}"
 #: src/features/premium/components/operator_pass/OperatorPassHoldingsSection.tsx
 msgid "From {name}"
 msgstr "Da {name}"
+
+#. Compact origin chip in the header of a promoted channel. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "from {parent}"
+msgstr ""
 
 #. Subline of a followed announcement channel. sourceGuildName is the community it comes from.
 #: src/features/webhook/components/FollowedChannelListItem.tsx
@@ -22883,6 +22932,11 @@ msgstr "I membri senza il permesso {readMessageHistoryPermissionLabel} possono v
 msgid "Members, selected"
 msgstr "Membri, voce selezionata"
 
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Members' notification and mute settings"
+msgstr ""
+
 #. Action that inserts a mention of the selected user into the message composer.
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #. Voice participant menu action that inserts a mention of the selected user into the message composer.
@@ -24600,6 +24654,11 @@ msgstr "Le nuove impostazioni rimangono qui per 30 giorni."
 msgid "New thread"
 msgstr "Nuovo thread"
 
+#. Item in the promote thread modal summary.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "New threads can be started from any message"
+msgstr ""
+
 #. Help text for the default thread auto archive duration setting on a text channel.
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "New threads will stop showing in the channel list after this period of inactivity."
@@ -24806,10 +24865,12 @@ msgstr "Nessuna fotocamera o dispositivo virtuale trovato"
 msgid "No capture devices found"
 msgstr "Nessun dispositivo di acquisizione trovato"
 
+#. Category picker option in the promote thread modal that places the new channel outside any category.
 #. Empty-state text in the invite list item.
 #. Subtext under a channel name in the notification overrides list when the channel has no parent category. Short standalone label.
 #: src/features/guild/components/modals/GuildNotificationSettingsModal.tsx
 #: src/features/invite/components/InviteListItem.tsx
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "No category"
 msgstr "Nessuna categoria"
 
@@ -25983,6 +26044,11 @@ msgstr "Si applica solo su schermi ampi."
 msgid "Only continue if you started this sign-in on a device you control."
 msgstr "Continua solo se hai avviato questo accesso su un dispositivo che controlli."
 
+#. Help text under the locked private visibility row in the promote thread modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Only current thread members and moderators will be able to see the new channel."
+msgstr ""
+
 #: src/features/voice/components/StreamSettingsMenuContent.tsx
 msgid "Only default speakers"
 msgstr "Solo altoparlanti predefiniti"
@@ -26006,6 +26072,11 @@ msgstr "Solo gli amici possono chiamarti (consigliato)"
 #: src/features/auth/flow/AuthRegisterFormCore.tsx
 msgid "Only letters, numbers, and underscores"
 msgstr "Solo lettere, numeri e trattini bassi"
+
+#. Help text under the category visibility row in the promote thread modal. {category} is a category name such as Staff.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Only members who can see the {category} category will be able to see the new channel; everyone else will lose access."
+msgstr ""
 
 #: src/features/guild/components/modals/guild_tabs/CloneAllowedToggle.tsx
 msgid "Only members with the \"{manageCommunityPermissionLabel}\" permission can change this."
@@ -26145,6 +26216,11 @@ msgstr "Apri"
 msgid "Open {appName} settings"
 msgstr "Apri le impostazioni di {appName}"
 
+#. Accessible label of the link to a channel promoted from a thread. {channel} is a name such as #ideas.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Open {channel}"
+msgstr ""
+
 #. Button or menu action label in the user settings voice activity card. Keep it concise. Preserve {contextName}; it is inserted by code.
 #: src/features/user/components/profile/VoiceActivityCard.tsx
 msgid "Open {contextName}"
@@ -26184,6 +26260,11 @@ msgstr "Apri {landmarkName}"
 #: src/features/app/components/setup/SetupWizardSteps.tsx
 msgid "Open {name}"
 msgstr "Apri {name}"
+
+#. Button in the origin banner of a promoted channel. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Open {parent}"
+msgstr ""
 
 #. Button on the settings card that opens the Plutonium page. premiumProductFullName is the full paid tier name.
 #: src/features/premium/components/plutonium_page/PlutoniumPageLinkCard.tsx
@@ -26936,6 +27017,11 @@ msgstr "Bannato originariamente da {user} il {date}"
 #: src/features/guild/utils/guild_tabs/audit_log/AuditLogMemberMessages.ts
 msgid "Originally banned on {date}"
 msgstr "Bannato originariamente il {date}"
+
+#. Detail line in the origin banner of a promoted channel. {threadName} is the former thread name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Originally the thread {threadName}"
+msgstr ""
 
 #. Catch-all category dropdown option in the "Explore" tab in community settings.
 #. Collapsible group heading in the "Colors and fonts" list in Settings > Themes, for tokens that fit no other group.
@@ -28617,6 +28703,11 @@ msgstr "Informativa sulla privacy"
 msgid "Privacy settings"
 msgstr "Impostazioni privacy"
 
+#. Locked visibility of a channel promoted from a private thread or a private parent channel.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Private"
+msgstr ""
+
 #. Switch in the channel create modal that limits who can view the new channel.
 #: src/features/channel/components/modals/ChannelCreateModal.tsx
 msgid "Private channel"
@@ -28759,6 +28850,36 @@ msgstr "Tipo di profilo"
 #: src/features/user/components/modals/tabs/MyProfileTab.tsx
 msgid "Profile updated"
 msgstr "Profilo aggiornato"
+
+#. Title of the modal that turns a thread into a regular text channel.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promote thread to channel"
+msgstr ""
+
+#. Action that turns a thread into a regular text channel. Also the confirm button of the promotion modal.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promote to channel"
+msgstr ""
+
+#. Origin banner of a channel that used to be a thread. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted from {parent}"
+msgstr ""
+
+#. Origin banner of a channel that used to be a thread, when the original channel is not available.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted from a thread"
+msgstr ""
+
+#. Detail line in the origin banner of a promoted channel. {date} is a formatted date.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted on {date}"
+msgstr ""
+
+#. Label of the link on a parent message whose thread became a channel. {channel} is a name such as #ideas.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Promoted to {channel}"
+msgstr ""
 
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #: src/features/user/components/settings_utils/search_index/ChatSettingsIndex.ts
@@ -31494,6 +31615,16 @@ msgstr "Russo"
 #: src/features/user/components/settings_utils/section_registry/PrivacySafetySections.ts
 msgid "Safety"
 msgstr "Sicurezza"
+
+#. Visibility of a channel promoted from a public thread into a category narrower than the parent channel: it follows the selected category. {category} is a category name such as Staff.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Same as {category}"
+msgstr ""
+
+#. Visibility of a channel promoted from a public thread: it is visible to the same people as the parent channel. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Same as {parent}"
+msgstr ""
 
 #. Regional format option that writes dates, times and numbers the way the interface language does. Keep it concise.
 #: src/features/user/components/modals/tabs/LanguageTab.tsx
@@ -37047,6 +37178,11 @@ msgstr "Non è stato possibile eliminare il messaggio"
 msgid "That message is gone, or you lost access to the conversation."
 msgstr "Il messaggio non esiste più o hai perso l'accesso alla conversazione."
 
+#. Label above the clickable name suggestions shown in the promote thread modal after the server rejects the chosen channel name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "That name is already taken. Try one of these:"
+msgstr ""
+
 #. Error under the setup token field when the token is wrong.
 #: src/features/app/components/setup/SetupTokenStep.tsx
 msgid "That setup token doesn't match. Check that you copied all of it."
@@ -37334,6 +37470,11 @@ msgstr "Il numero di pass è cambiato, quindi seleziona di nuovo la casella dell
 #: src/features/premium/components/operator_pass/checkout/OperatorPassShowcaseSlides.ts
 msgid "The Operator badge"
 msgstr "Il badge Operator"
+
+#. Item in the promote thread modal summary. {parent} is a channel name such as #general.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "The original message stays in {parent} with a link to the new channel"
+msgstr ""
 
 #. Activity log detail row under a removed channel permission override, listing the permissions it explicitly allowed before it was removed. It describes the removed override. It does not mean these permissions are allowed now. A permission override is a channel-level exception to the permissions of a role or member. It allows or denies chosen permissions in one channel or category only. Use the same word for override as the channel permissions settings, such as Add override. {permissions} is a list of permission names joined into one phrase, for example "View channel and Send messages". A long list ends with a count, for example "View channel, Send messages, and 3 more permissions".
 #: src/features/guild/utils/guild_tabs/audit_log/AuditLogChannelMessages.ts
@@ -38779,6 +38920,11 @@ msgstr "Questo thread è chiuso. L'invio di un messaggio lo riaprirà."
 msgid "This thread is locked. Only moderators can send messages."
 msgstr "Questo thread è bloccato. Solo i moderatori possono inviare messaggi."
 
+#. Toast shown when a thread you were viewing was moved somewhere you do not have access to.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "This thread is no longer available."
+msgstr ""
+
 #: src/features/user/components/popouts/LimitedProfileNotice.tsx
 msgid "This user has limited their profile. Some details are hidden from people who aren't their friends."
 msgstr "Questo utente ha limitato il proprio profilo. Alcuni dettagli sono nascosti alle persone che non sono suoi amici."
@@ -38958,6 +39104,11 @@ msgstr "Membri del thread"
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
 msgid "Thread name"
 msgstr "Nome del thread"
+
+#. Activity log action filter option for threads that were turned into regular text channels.
+#: src/features/app/config/AuditLogConstants.ts
+msgid "Thread promoted to channel"
+msgstr ""
 
 #. Title of the thread settings modal.
 #: src/features/threads/utils/ThreadMessageDescriptors.ts
@@ -41211,6 +41362,11 @@ msgstr "Anteprima URL"
 msgid "Use {everyoneMention}/{hereMention} and {rolesMention}"
 msgstr "Usa {everyoneMention}/{hereMention} e {rolesMention}"
 
+#. Accessible label of a clickable name suggestion pill in the promote thread modal. {name} is the suggested channel name.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "Use {name}"
+msgstr ""
+
 #. Accessible label for a known authentication instance option. Preserve {name} and {domain}. Code inserts them.
 #: src/features/auth/flow/instance_selector/InstancePickerRows.tsx
 msgid "Use {name} on {domain}"
@@ -42283,6 +42439,11 @@ msgstr "Visualizza profilo di {displayName}"
 msgid "View or regenerate backup codes"
 msgstr "Visualizza o rigenera i codici di backup"
 
+#. Button in the origin banner of a promoted channel that jumps to the message that started the thread.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "View original message"
+msgstr ""
+
 #. Tooltip and accessibility label for opening an authorized app permissions modal.
 #: src/features/user/components/modals/tabs/AuthorizedAppsTab.tsx
 msgid "View permissions"
@@ -42354,7 +42515,9 @@ msgctxt "us-state"
 msgid "Virginia"
 msgstr "Virginia"
 
+#. Label of the read-only visibility row in the promote thread modal.
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
 #: src/features/user/components/settings_utils/section_registry/AccessibilitySections.ts
 msgid "Visibility"
 msgstr "Visibilità"
@@ -43223,6 +43386,7 @@ msgid "Welcome me in #operators"
 msgstr "Dammi il benvenuto in #operators"
 
 #: src/features/channel/components/ChannelWelcomeSection.tsx
+#: src/features/threads/components/PromotedFromBanner.tsx
 msgid "Welcome to {channelDisplayName}"
 msgstr "Benvenuto in {channelDisplayName}"
 
@@ -43313,6 +43477,11 @@ msgstr "Benvenuto! Configuriamo il tuo profilo"
 msgctxt "us-state"
 msgid "West Virginia"
 msgstr "Virginia Occidentale"
+
+#. Heading of the list explaining what moves into the promoted channel.
+#: src/features/threads/utils/ThreadMessageDescriptors.ts
+msgid "What carries over"
+msgstr ""
 
 #. Accessible name of the slideshow on the left side of the Operator Pass checkout dialog, which shows what comes with the pass one slide at a time. Operator Pass is a product name and stays untranslated. Never use a word that means bonus, perks, gift, included or free.
 #: src/features/premium/components/operator_pass/checkout/OperatorPassShowcase.tsx

@@ -7,6 +7,7 @@ import {PersonalNotesWelcomeSection} from '@app/features/channel/components/dire
 import type {Channel} from '@app/features/channel/models/Channel';
 import * as ChannelUtils from '@app/features/channel/utils/ChannelUtils';
 import Guilds from '@app/features/guild/state/Guilds';
+import {PromotedChannelWelcomeSection} from '@app/features/threads/components/PromotedFromBanner';
 import {ThreadWelcomeSection} from '@app/features/threads/components/ThreadWelcomeSection';
 import Users from '@app/features/user/state/Users';
 import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
@@ -45,6 +46,14 @@ export const ChannelWelcomeSection = observer(({channel}: ChannelWelcomeSectionP
 	}
 	if (channel.isThread()) {
 		return <ThreadWelcomeSection thread={channel} data-flx="channel.channel-welcome-section.thread-welcome-section" />;
+	}
+	if (channel.isPromotedThread()) {
+		return (
+			<PromotedChannelWelcomeSection
+				channel={channel}
+				data-flx="channel.channel-welcome-section.promoted-channel-welcome-section"
+			/>
+		);
 	}
 	const channelDisplayName = `#${channel.name ?? ''}`;
 	const visitor = Users.currentUser;

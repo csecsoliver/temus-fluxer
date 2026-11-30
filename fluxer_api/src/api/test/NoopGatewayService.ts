@@ -8,6 +8,7 @@ import {
 	type RoleID,
 	type UserID,
 } from '@app/api/BrandedTypes';
+import type {ThreadPromotionIngress} from '@app/api/channel/services/thread/ThreadDispatch';
 import type {GatewayDispatchEvent} from '@app/api/constants/Gateway';
 import {
 	mapGuildEmojiToResponse,
@@ -82,6 +83,8 @@ function createDummyGuildResponse(params: {guildId: GuildID; userId: UserID}): G
 }
 
 export class NoopGatewayService implements IGatewayService {
+	async promoteThread(_payload: ThreadPromotionIngress): Promise<void> {}
+
 	constructor() {
 		guildOwners.clear();
 		guildMembers.clear();

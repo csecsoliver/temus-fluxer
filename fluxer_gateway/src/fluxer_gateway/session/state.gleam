@@ -23,7 +23,7 @@ import fluxer_gateway/session/reactions.{type Reactions}
 import fluxer_gateway/session/ready.{type ReadyData}
 import fluxer_gateway/session/relations.{type Relations}
 import fluxer_gateway/session/replay_buffer.{
-  type ReplayBuffer, Entry, Kept, Oversized,
+  type Entry, type ReplayBuffer, Entry, Kept, Oversized,
 }
 import fluxer_gateway/session/subscriptions.{type Subscriptions}
 import fluxer_gateway/session/visits.{type Visits}
@@ -190,6 +190,7 @@ fn skips_replay(event: String) -> Bool {
     "GUILD_MEMBERS_CHUNK"
     | "GUILD_MEMBER_LIST_UPDATE"
     | "GUILD_SYNC"
+    | "FORUM_UNREADS"
     | "THREAD_LIST_SYNC"
     | "THREAD_MEMBER_LIST_UPDATE" -> True
     _ -> False
@@ -197,11 +198,24 @@ fn skips_replay(event: String) -> Bool {
 }
 
 pub fn deliver(state: State, event: String, payload: RawJson) -> State {
+  deliver_scoped(state, event, payload, None)
+}
+
+pub fn deliver_scoped(
+  state: State,
+  event: String,
+  payload: RawJson,
+  scope: Option(replay_buffer.Scope),
+) -> State {
   let seq = state.seq + 1
   send_frames(state, [DispatchFrame(seq, event, payload)])
   case skips_replay(event) {
     True -> State(..state, seq:)
-    False -> keep(state, seq, event, payload)
+    False ->
+      keep(state, case scope {
+        Some(scope) -> replay_buffer.GuildEntry(seq:, event:, payload:, scope:)
+        None -> Entry(seq:, event:, payload:)
+      })
   }
 }
 
@@ -215,8 +229,9 @@ pub fn deliver_unbuffered(
   State(..state, seq:)
 }
 
-fn keep(state: State, seq: Int, event: String, payload: RawJson) -> State {
-  case replay_buffer.push(state.replay, Entry(seq:, event:, payload:)) {
+fn keep(state: State, frame: Entry) -> State {
+  let seq = frame.seq
+  case replay_buffer.push(state.replay, frame) {
     Oversized -> State(..state, seq:, replay_floor: seq)
     Kept(buffer, evicted_up_to) ->
       State(

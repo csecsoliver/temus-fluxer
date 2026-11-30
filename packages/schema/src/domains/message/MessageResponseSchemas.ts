@@ -7,6 +7,7 @@ import {
 	MessageFlagsDescriptions,
 } from '@fluxer/constants/src/ChannelConstants';
 import {ChannelResponse, ThreadChannelResponse} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
+import {PromotedChannelLink} from '@fluxer/schema/src/domains/channel/ThreadPromotionFields';
 import {ThreadMemberResponse} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 import type {GuildMemberData} from '@fluxer/schema/src/domains/guild/GuildMemberSchemas';
 import {type MessageEmbed, MessageEmbedResponse} from '@fluxer/schema/src/domains/message/EmbedSchemas';
@@ -161,6 +162,9 @@ const MessageBaseResponseSchema = z.object({
 		.lazy(() => ThreadChannelResponse)
 		.optional()
 		.describe('The thread started from this message, when the viewer can see threads'),
+	promoted_channel: PromotedChannelLink.optional().describe(
+		'The channel promoted from the thread started by this message, when the viewer can see the channel',
+	),
 });
 
 type MessageBaseResponse = z.infer<typeof MessageBaseResponseSchema>;
@@ -359,6 +363,7 @@ export interface Message {
 	readonly message_snapshots?: ReadonlyArray<MessageSnapshot>;
 	readonly call?: MessageCall | null;
 	readonly thread?: ThreadChannelResponse;
+	readonly promoted_channel?: PromotedChannelLink;
 	readonly state?: string;
 	readonly nonce?: string;
 	readonly blocked?: boolean;

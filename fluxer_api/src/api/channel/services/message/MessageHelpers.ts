@@ -178,7 +178,7 @@ async function copyCdnObject(
 	}
 }
 
-async function cloneAttachments(
+export async function cloneAttachments(
 	attachments: Array<Attachment>,
 	sourceChannelId: ChannelID,
 	destinationChannelId: ChannelID,
@@ -359,7 +359,7 @@ export function keepOwnedEmbedAttachments(previous: Message, embeds: Array<Messa
 	});
 }
 
-async function cloneOwnedEmbedAttachments(
+export async function cloneOwnedEmbedAttachments(
 	embeds: Array<MessageEmbed>,
 	sourceChannelId: ChannelID,
 	destinationChannelId: ChannelID,

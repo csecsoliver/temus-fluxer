@@ -12,6 +12,7 @@ import {
 } from '@app/api/BrandedTypes';
 import {mapChannelToResponse} from '@app/api/channel/ChannelMappers';
 import type {MessageRequest} from '@app/api/channel/MessageTypes';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import type {CreateThreadParams} from '@app/api/channel/repositories/ThreadRepository';
 import type {AuthenticatedChannel} from '@app/api/channel/services/AuthenticatedChannel';
 import {withChannelFollowLock} from '@app/api/channel/services/ChannelFollowers';
@@ -105,6 +106,7 @@ interface NewThread {
 	input: CreateThreadInput;
 	invitable: boolean | null;
 	hasStarter: boolean;
+	sourceMessageId?: MessageID;
 	appliedTags?: Array<bigint>;
 	starterAuthorId?: UserID | null;
 }
@@ -122,39 +124,55 @@ export class ThreadCreationService {
 		auditLogReason: string | null;
 	}): Promise<ThreadChannelResponse> {
 		const parentAuth = await this.authorizeParent(params.viewer, params.user, params.channelId, 'from_message');
-		const source = await this.ctx.channelRepository.messages.getMessage(parentAuth.channel.id, params.messageId);
-		if (!source) {
-			throw new UnknownMessageError();
-		}
-		if (source.type !== MessageTypes.DEFAULT && source.type !== MessageTypes.REPLY) {
-			throw new CannotEditSystemMessageError();
-		}
-		if ((source.flags & ServerMessageFlags.HAS_THREAD) !== 0) {
-			throw new ThreadAlreadyCreatedForMessageError();
-		}
-		const {view, members} = await this.create({
-			parent: parentAuth.channel,
-			creator: {kind: 'user', user: params.user, parentAuth},
-			threadId: createChannelID(BigInt(source.id)),
-			type: publicThreadTypeFor(parentAuth.channel.type),
-			input: params.input,
-			invitable: null,
-			hasStarter: true,
-			starterAuthorId: await this.starterAuthorToAdd(parentAuth.channel, source, params.user.id),
+		const {channel: parent} = parentAuth;
+		const {view, members, updatedSource} = await new MessageWriteLock(
+			this.ctx.cacheService,
+			this.ctx.channelRepository.messages,
+		).withFreshMessage(parent.id, params.messageId, async (source) => {
+			if (!source) throw new UnknownMessageError();
+			if (source.type !== MessageTypes.DEFAULT && source.type !== MessageTypes.REPLY) {
+				throw new CannotEditSystemMessageError();
+			}
+			const links = new ThreadPromotionRepository();
+			if (
+				(await links.getLinkedThread(parent.id, source.id)) !== null ||
+				(source.flags & ServerMessageFlags.HAS_THREAD) !== 0
+			) {
+				throw new ThreadAlreadyCreatedForMessageError();
+			}
+			let threadId = createChannelID(BigInt(source.id));
+			const [existing, previousPromotion] = await Promise.all([
+				this.ctx.channelRepository.channelData.findUnique(threadId, {fresh: true}),
+				links.get(threadId),
+			]);
+			if (existing || previousPromotion) threadId = createChannelID(await this.ctx.snowflakeService.generate());
+			if (!(await links.link(parent.id, source.id, threadId))) throw new ThreadAlreadyCreatedForMessageError();
+			let created: Awaited<ReturnType<ThreadCreationService['create']>>;
+			try {
+				created = await this.create({
+					parent,
+					creator: {kind: 'user', user: params.user, parentAuth},
+					threadId,
+					type: publicThreadTypeFor(parent.type),
+					input: params.input,
+					invitable: null,
+					hasStarter: true,
+					sourceMessageId: source.id,
+					starterAuthorId: await this.starterAuthorToAdd(parent, source, params.user.id),
+				});
+			} catch (error) {
+				const live = await this.ctx.channelRepository.channelData.findUnique(threadId, {fresh: true});
+				if (!live?.isThread() || live.parentId !== parent.id) await links.unlink(parent.id, source.id, threadId);
+				throw error;
+			}
+			const updatedSource = await this.ctx.channelRepository.messages.upsertMessage(
+				{...source.toRow(), flags: source.flags | ServerMessageFlags.HAS_THREAD},
+				source.toRow(),
+			);
+			return {...created, updatedSource};
 		});
 		await this.recordCreateAudit(view, params.user.id, params.auditLogReason);
 		const events: Array<ThreadDispatchEvent> = [threadCreateEvent(view, {members, newlyCreated: true})];
-		const updatedSource = await new MessageWriteLock(
-			this.ctx.cacheService,
-			this.ctx.channelRepository.messages,
-		).withFreshMessage(parentAuth.channel.id, source.id, async (current) =>
-			current
-				? this.ctx.channelRepository.messages.upsertMessage(
-						{...current.toRow(), flags: current.flags | ServerMessageFlags.HAS_THREAD},
-						current.toRow(),
-					)
-				: null,
-		);
 		if (updatedSource) {
 			events.push({
 				event: 'MESSAGE_UPDATE',
@@ -169,7 +187,7 @@ export class ThreadCreationService {
 		if (starter) {
 			events.push(starter);
 		}
-		if (!(await this.isAmongRecentMessages(parentAuth.channel.id, source.id))) {
+		if (!(await this.isAmongRecentMessages(parentAuth.channel.id, params.messageId))) {
 			events.push(await this.createThreadCreatedMessage(parentAuth.channel, view, params.user.id));
 		}
 		await dispatchThreadEvents(this.ctx.gatewayService, view.state.guildId, events);
@@ -347,7 +365,7 @@ export class ThreadCreationService {
 	}
 
 	private async discardThread(view: ThreadView, members: Array<ThreadMember>, parent: Channel): Promise<void> {
-		await this.ctx.channelRepository.threads.purgeThread(view.channel.id);
+		if (!(await this.ctx.channelRepository.threads.purgeThread(view.channel.id, view.state))) return;
 		await this.ctx.channelRepository.threads.revertParentLastMessageId(
 			parent.id,
 			view.channel.id,
@@ -530,6 +548,7 @@ export class ThreadCreationService {
 				flags: 0,
 				appliedTags: params.appliedTags ?? [],
 				hasStarter: params.hasStarter,
+				sourceMessageId: params.sourceMessageId,
 				createdAt: now,
 				members: [],
 			};

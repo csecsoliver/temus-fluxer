@@ -2,7 +2,6 @@
 
 import fluxer_gateway/core/guild.{type GuildRef}
 import fluxer_gateway/core/id.{type GuildId}
-import fluxer_gateway/core/json_scan
 import fluxer_gateway/core/presence.{type Status}
 import fluxer_gateway/core/raw_json.{type RawJson}
 import fluxer_gateway/core/session.{
@@ -113,8 +112,6 @@ pub type SeedError {
 
 const max_guilds_per_shard = 2500
 
-const read_state_thread_flag = 2
-
 const internal_fields = [
   "visit_guild_ids", "operator_visit_guild_ids", "adult_content_allowed",
   "account_tier", "ip_key", "guilds",
@@ -176,15 +173,6 @@ pub fn from_api(
     |> list.filter(fn(entry) {
       !list.contains(internal_fields, entry.0) && entry.0 != "relationships"
     })
-    |> list.map(fn(entry) {
-      case entry.0 {
-        "read_states" -> #(
-          "read_states",
-          filter_read_states(entry.1, flags.channel_threads || bot),
-        )
-        _ -> entry
-      }
-    })
   let relations =
     relations.new(
       relationships: relationship_rows
@@ -239,6 +227,7 @@ pub fn from_api(
     relations:,
     ready: Some(ReadyData(
       fields: ready_fields,
+      thread_capable: flags.channel_threads || bot,
       relationships: list.map(relationship_rows, fn(row) { row.stripped }),
       users: ready_users,
       sessions: ready.no_sessions(),
@@ -582,101 +571,5 @@ fn channel_decoder() -> Decoder(ChannelRow) {
       decode.success(
         ChannelRow(id: None, kind:, recipients: set.new(), users: []),
       )
-  }
-}
-
-fn filter_read_states(value: RawJson, capable: Bool) -> RawJson {
-  case capable {
-    True -> value
-    False ->
-      case json_scan.array(raw_json.to_bits(value)) {
-        Error(Nil) -> value
-        Ok(rows) ->
-          case filter_rows(rows, False, False, []) {
-            #(False, _) -> value
-            #(True, pieces) ->
-              [<<"[">>, ..list.reverse([<<"]">>, ..pieces])]
-              |> bit_array.concat
-              |> raw_json.wrap
-          }
-      }
-  }
-}
-
-type ReadStateRow {
-  Unchanged
-  Stripped(head: BitArray, tail: BitArray)
-  Dropped
-}
-
-fn filter_rows(
-  rows: List(BitArray),
-  started: Bool,
-  changed: Bool,
-  pieces: List(BitArray),
-) -> #(Bool, List(BitArray)) {
-  case rows {
-    [] -> #(changed, pieces)
-    [row, ..rest] -> {
-      let separated = case started {
-        True -> [<<",">>, ..pieces]
-        False -> pieces
-      }
-      case filter_read_state(row) {
-        Unchanged -> filter_rows(rest, True, changed, [row, ..separated])
-        Stripped(head:, tail:) ->
-          filter_rows(rest, True, True, [tail, head, ..separated])
-        Dropped -> filter_rows(rest, started, True, pieces)
-      }
-    }
-  }
-}
-
-fn filter_read_state(row: BitArray) -> ReadStateRow {
-  case json_scan.locate(row, "flags") {
-    Ok(json_scan.Found(value_start:, value_end:, cut_start:, cut_end:)) ->
-      case read_flags(row, value_start, value_end) {
-        Ok(bits) ->
-          case int.bitwise_and(bits, read_state_thread_flag) {
-            0 -> stripped(row, cut_start, cut_end)
-            _ -> Dropped
-          }
-        Error(Nil) -> stripped(row, cut_start, cut_end)
-      }
-    _ -> Unchanged
-  }
-}
-
-fn read_flags(bytes: BitArray, start: Int, end: Int) -> Result(Int, Nil) {
-  case bit_array.slice(bytes, start, end - start) {
-    Ok(<<"-", digits:bytes>>) -> natural(digits, 0) |> result.map(int.negate)
-    Ok(digits) -> natural(digits, 0)
-    Error(Nil) -> Error(Nil)
-  }
-}
-
-fn natural(digits: BitArray, value: Int) -> Result(Int, Nil) {
-  case digits {
-    <<digit, rest:bytes>> if digit >= 48 && digit <= 57 ->
-      more_digits(rest, value * 10 + digit - 48)
-    _ -> Error(Nil)
-  }
-}
-
-fn more_digits(digits: BitArray, value: Int) -> Result(Int, Nil) {
-  case digits {
-    <<>> -> Ok(value)
-    _ -> natural(digits, value)
-  }
-}
-
-fn stripped(bytes: BitArray, cut_start: Int, cut_end: Int) -> ReadStateRow {
-  let size = bit_array.byte_size(bytes)
-  case
-    bit_array.slice(bytes, 0, cut_start),
-    bit_array.slice(bytes, cut_end, size - cut_end)
-  {
-    Ok(head), Ok(tail) -> Stripped(head:, tail:)
-    _, _ -> Unchanged
   }
 }

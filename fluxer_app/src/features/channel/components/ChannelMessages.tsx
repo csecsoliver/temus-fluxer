@@ -19,6 +19,7 @@ import {NewMessagesBar} from '@app/features/channel/components/NewMessagesBar';
 import {usePresentableTypingUsers} from '@app/features/channel/components/TypingUsers';
 import {UploadManager} from '@app/features/channel/components/UploadManager';
 import type {Channel} from '@app/features/channel/models/Channel';
+import {registerScrollAnchor} from '@app/features/channel/utils/ScrollAnchorRegistry';
 import GatewaySessions from '@app/features/gateway/transport/GatewaySessionPool';
 import GuildVerification from '@app/features/guild/state/GuildVerification';
 import {TRY_AGAIN_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
@@ -297,6 +298,25 @@ const CachedMessages = observer(function CachedMessages({channel, allowAutoAck =
 	useEffect(
 		() => registerChannelViewport(channel.id, () => scrollManager.ref.current?.getViewportElement() ?? null),
 		[channel.id, scrollManager],
+	);
+	useEffect(
+		() =>
+			registerScrollAnchor(channel.id, () => {
+				if (state.isAtBottom) return null;
+				const scroller = scrollManager.ref.current?.getViewportElement();
+				const innerElement = scrollerInnerRef.current;
+				if (!scroller || !innerElement) return null;
+				const scrollerRect = scroller.getBoundingClientRect();
+				const candidates: Array<MessageFocusCandidate> = [];
+				for (const messageEl of innerElement.querySelectorAll<HTMLElement>(getMessageSelector(channel.id))) {
+					const messageId = messageEl.dataset.messageId;
+					if (!messageId) continue;
+					const rect = messageEl.getBoundingClientRect();
+					candidates.push({messageId, top: rect.top, bottom: rect.bottom, height: rect.height});
+				}
+				return resolveBottommostFocusableMessageId(candidates, scrollerRect.top, scrollerRect.bottom);
+			}),
+		[channel.id, scrollManager, state],
 	);
 	const updateFromState = useCallback(() => {
 		const snapshot = readFromState(channel.id);

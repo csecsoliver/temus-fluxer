@@ -83,14 +83,16 @@ pub fn publish_view(state: GuildState, handle: Handle) -> Nil {
 }
 
 pub fn view(state: GuildState, handle: Handle) -> read_model.View {
+  let reader = guild_state.perms_reader(state)
   read_model.View(
     handle:,
     data: guild_state.guild_data(state),
     members: guild_state.members_table(state),
-    reader: guild_state.perms_reader(state),
+    reader:,
     counts: guild_state.counts_handle(state),
     public_online: guild_state.public_online(state),
     version: guild_state.version(state),
+    revision: perms.revision(reader),
   )
 }
 

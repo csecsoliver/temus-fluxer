@@ -33,12 +33,17 @@ import {
 	ForumPinnedThread,
 	GuildThreadState,
 	Messages,
+	OriginMessagesByAuthor,
+	SavedOriginMessages,
 	ThreadMembers,
 	ThreadMembersByUser,
+	ThreadMessageLinks,
 	ThreadOnlyChannelsByGuild,
 	ThreadParentConfig,
+	ThreadPromotions,
 	ThreadState,
 	ThreadStats,
+	ThreadTransitionLocks,
 	ThreadsByParent,
 } from '@app/api/Tables';
 import {InMemoryCassandraQueryExecutor} from '@app/api/test/InMemoryCassandraQueryExecutor';
@@ -324,9 +329,10 @@ function describeThreadRepository(backend: string, makeExecutor: () => Promise<C
 
 		it('moves index rows on archive and unarchive and clears the pin', async () => {
 			const threadId = freshThreadId();
-			await repositories.threads.create(createParams(threadId, {flags: ChannelFlags.PINNED}));
+			const params = createParams(threadId, {flags: ChannelFlags.PINNED});
+			params.channel.parent_id = FORUM_ID;
+			await repositories.threads.create(params);
 			expect(await repositories.threads.claimForumPin(FORUM_ID, threadId)).toBe(true);
-			await upsertOne(ThreadState.patchByPk({thread_id: threadId}, {parent_id: {kind: 'set', value: FORUM_ID}}));
 			const archived = await repositories.threads.updateState(threadId, () => ({archived: true}));
 			expect(archived?.state.archived).toBe(true);
 			expect(archived?.state.isPinned).toBe(false);
@@ -711,7 +717,9 @@ function describeThreadRepository(backend: string, makeExecutor: () => Promise<C
 			await repositories.threads.updateState(threadId, () => ({archived: true}));
 			executor.statements.length = 0;
 			await repositories.threads.purgeThread(threadId);
-			expect(executor.statements.at(-1)).toBe('delete:threads_by_parent');
+			expect(executor.statements.filter((statement) => statement !== 'cas:thread_transition_locks').at(-1)).toBe(
+				'delete:threads_by_parent',
+			);
 			expect(await repositories.threads.getState(threadId)).toBeNull();
 			expect(await repositories.channelData.findUnique(threadId)).toBeNull();
 			expect(await repositories.threads.listMembers(threadId, {limit: 10})).toEqual([]);
@@ -761,10 +769,15 @@ const THREAD_TABLES = [
 	GuildThreadState,
 	Channels,
 	Messages,
+	ThreadPromotions,
+	ThreadMessageLinks,
+	ThreadTransitionLocks,
+	OriginMessagesByAuthor,
+	SavedOriginMessages,
 ];
 
 describe('thread storage leaves control storage untouched', () => {
-	it('declares every thread table in the target schema with the same columns and no TTL', () => {
+	it('declares every thread table in the target schema with the same columns and only the intentional lock TTL', () => {
 		const schema = JSON.parse(
 			readFileSync(
 				fileURLToPath(new URL('../../../../../tools/dev/cassandra_target_schema.json', import.meta.url)),
@@ -775,8 +788,15 @@ describe('thread storage leaves control storage untouched', () => {
 			const declared = schema.tables.find((entry) => entry.name === table.name);
 			expect(declared, table.name).toBeDefined();
 			expect(new Set(declared!.columns.map((column) => column.name))).toEqual(new Set(table.columns));
-			expect(declared!.options).not.toContain('default_time_to_live');
-			expect(table.defaultTtlSeconds).toBeUndefined();
+			if (table === ThreadTransitionLocks) {
+				// Intentional: the durable transition lock is TTL-bounded so a crashed holder cannot
+				// lock the thread forever.
+				expect(declared!.options).toContain('default_time_to_live = 60');
+				expect(table.defaultTtlSeconds).toBe(60);
+			} else {
+				expect(declared!.options).not.toContain('default_time_to_live');
+				expect(table.defaultTtlSeconds).toBeUndefined();
+			}
 		}
 	});
 });

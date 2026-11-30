@@ -50,6 +50,9 @@ const AuditLogOptionsSchema = z.object({
 	id: z.string().optional().describe('ID of the affected entity'),
 	integration_type: z.number().optional().describe('Type of integration'),
 	message_id: z.string().optional().describe('Message ID for relevant actions'),
+	promotion_id: SnowflakeStringType.optional().describe('ID of the thread promotion'),
+	source_parent_id: SnowflakeStringType.optional().describe('ID of the original parent channel, when visible'),
+	source_message_id: SnowflakeStringType.optional().describe('ID of the original starter message, when visible'),
 	members_removed: z.number().optional().describe('Number of members removed'),
 	role_name: z.string().optional().describe('Name of the role when the entry was written'),
 	type: z

@@ -157,8 +157,12 @@ pub fn thread_or_context(
   thread_id: Int,
   data: Object,
 ) -> Option(Thread) {
-  stored(threads, thread_id)
-  |> option.lazy_or(fn() { thread_context(thread_id, data) })
+  case store.is_retired(threads, thread_id) {
+    True -> None
+    False ->
+      stored(threads, thread_id)
+      |> option.lazy_or(fn() { thread_context(thread_id, data) })
+  }
 }
 
 pub fn stored(threads: ThreadStore, thread_id: Int) -> Option(Thread) {

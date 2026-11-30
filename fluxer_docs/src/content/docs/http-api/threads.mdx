@@ -1,7 +1,7 @@
 ---
 # SPDX-License-Identifier: AGPL-3.0-or-later
 title: Threads
-description: Thread objects, starting and archiving threads, archived thread lists, thread search and thread permissions.
+description: Thread objects, starting and promoting threads, archiving threads, archived thread lists, thread search and thread permissions.
 ---
 
 import RouteHeader from '@/components/RouteHeader.astro';
@@ -95,6 +95,7 @@ The archive and lock state of a thread.
 | locked | boolean | Whether only thread moderators can act in the thread |
 | invitable? | boolean | Whether members who are not thread moderators can add members, on a private thread |
 | create_timestamp | ISO8601 timestamp | The time the thread was created |
+| source_message_id? | ?snowflake | The ID of the parent message the thread was started from, when it differs from the thread ID |
 
 ## Thread types
 
@@ -248,6 +249,105 @@ Fluxer sends [Thread Update](/gateway/threads/#thread-update) when a field chang
 ## Delete thread
 
 [Delete or leave channel](/http-api/channels/#delete-or-leave-channel) on a thread deletes it with its messages. You need to be a [thread moderator](#thread-moderators). Fluxer sends [Thread Delete](/gateway/threads/#thread-delete).
+
+## Promote thread to channel
+
+<RouteHeader method="POST" path="/v1/channels/{channel_id}/promote" bot auditReason />
+
+Promotes an active thread into a guild text channel and returns a [promote response object](#promote-response-object). The channel keeps the thread's ID, so its messages, attachments, reactions, pins and read states stay in place, and the thread's notification settings move to the channel.
+
+The thread must be an announcement, public or private thread that is not archived. You need `MANAGE_CHANNELS` in the guild, and to be the thread owner or a [thread moderator](#thread-moderators). The guild owner and `ADMINISTRATOR` can promote any thread, including while timed out.
+
+The channel is created at the top level, or under `category_id` when you also have `MANAGE_CHANNELS` in the category. A private thread is promoted fail-closed: `@everyone` is denied `VIEW_CHANNEL` and `READ_MESSAGE_HISTORY`, and only the thread members and moderators who could see the thread and the destination keep access. A public or announcement thread copies the visibility of its parent, or of the category, and a destination that would let someone see more than the thread did returns an error.
+
+### JSON body
+
+| Field | Type | Description |
+| --- | --- | --- |
+| idempotency_key | UUID string | A key that identifies this promotion. Retry the same request with the same key, actor, `name` and `category_id` to get the same response |
+| name? | string | The name of the new channel (1-100 characters). Default is the thread name, normalized as for [Create guild channel](/http-api/guild-channels/#create-guild-channel) unless the guild has [TEXT_CHANNEL_FLEXIBLE_NAMES](/http-api/guilds/#guild-features) |
+| category_id? | ?snowflake | The ID of the category the channel is created under, null for the top level |
+
+### Response
+
+| Status | Body | Condition |
+| --- | --- | --- |
+| 200 | [promote response](#promote-response-object) object | The thread was promoted |
+| 400 | [error response](/http-api/#error-response) | `INVALID_CHANNEL_TYPE` when the channel is not a thread |
+| 400 | [error response](/http-api/#error-response) | `INVALID_FORM_BODY` when the name is invalid or `category_id` is not a category |
+| 400 | [error response](/http-api/#error-response) | `MAX_GUILD_CHANNELS` or `MAX_CATEGORY_CHANNELS` when the guild or the category is full |
+| 403 | [error response](/http-api/#error-response) | You lack `MANAGE_CHANNELS`, the thread is archived or you are timed out |
+| 409 | [error response](/http-api/#error-response) | `THREAD_PROMOTION_IN_PROGRESS` while another promotion of this thread is running |
+| 409 | [error response](/http-api/#error-response) | `THREAD_PROMOTION_CONFLICT` when the thread changed during the promotion, or the idempotency key was reused with a different request |
+| 409 | [error response](/http-api/#error-response) | `THREAD_PROMOTION_NAME_CONFLICT` when a channel you can view in the destination already has the name, with up to three free names in `suggestions` |
+| 409 | [error response](/http-api/#error-response) | `THREAD_PROMOTION_VISIBILITY_CONFLICT` when the destination visibility would exceed the thread's, or you could not see the result |
+| 409 | [error response](/http-api/#error-response) | `THREAD_PROMOTION_OVERWRITE_LIMIT` when the overwrites would pass the limit, with the limit in `limit` |
+| 409 | [error response](/http-api/#error-response) | `THREAD_PROMOTION_SOURCE_UNAVAILABLE` when the source record of the thread is missing |
+
+Fluxer records a [THREAD_PROMOTE](/http-api/guild-audit-logs/#audit-actions) audit log entry and sends [Thread Promoted](/gateway/events/#thread-promoted) to sessions that can apply it, with the fallback events listed there for the rest. The message that started the thread keeps its place in the parent channel and gains `promoted_channel` on reads.
+
+The rate limit is 3 requests per 10 seconds, on the `channel:thread:promote::channel_id` bucket.
+
+## Promote response object
+
+The answer of [promote thread to channel](#promote-thread-to-channel).
+
+### Structure
+
+| Field | Type | Description |
+| --- | --- | --- |
+| status | string | Always `promoted` |
+| channel_id | snowflake | The ID of the promoted channel, which is the thread's ID |
+| channel | [channel](/http-api/channels/#channel-object) object | The promoted guild text channel, with `thread_promotion` and, when you can view the source parent channel, `thread_promotion_source` |
+| source? | [thread promotion source](#thread-promotion-source-object) object | The thread the channel was promoted from, when you can view the source parent channel |
+
+The `channel` never has `thread_metadata`, `member`, `message_count`, `member_count` or `total_message_sent`.
+
+## Thread promotion info object
+
+`thread_promotion` on a channel that was promoted from a thread.
+
+### Structure
+
+| Field | Type | Description |
+| --- | --- | --- |
+| promotion_id | snowflake | The ID of the promotion |
+| starter_message_id | ?snowflake | The ID of the message that anchored the thread, null when the thread had none |
+| promoted_at | ISO8601 timestamp | When the thread was promoted |
+
+## Thread promotion source object
+
+The thread a channel was promoted from. `thread_promotion_source` appears on [Get channel](/http-api/channels/#get-channel) and in the [promote response](#promote-response-object), only for a caller who can view the source parent channel.
+
+### Structure
+
+| Field | Type | Description |
+| --- | --- | --- |
+| parent_id | snowflake | The ID of the channel the thread was in |
+| parent_message_id | ?snowflake | The ID of the message that anchored the thread, null when the thread had none or you lack `READ_MESSAGE_HISTORY` in the parent |
+| thread_type | integer | The [thread type](#thread-types) the thread had |
+| parent_name? | ?string | The name of the parent channel |
+| thread_name? | ?string | The name the thread had |
+| promoter_id? | ?snowflake | The ID of the user that promoted the thread |
+| lineage? | array[[promotion lineage entry](#promotion-lineage-entry-object) object] | The ancestor channels when the source parent was itself promoted, nearest first |
+
+## Promotion lineage entry object
+
+| Field | Type | Description |
+| --- | --- | --- |
+| channel_id | snowflake | The ID of an ancestor channel |
+| name | string | The name of that channel |
+
+## Promoted channel object
+
+The `promoted_channel` field of a [message](/http-api/messages/#message-object) whose thread was promoted, present when you can view the promoted channel.
+
+### Structure
+
+| Field | Type | Description |
+| --- | --- | --- |
+| id | snowflake | The ID of the channel promoted from the thread |
+| guild_id | snowflake | The ID of the guild the channel belongs to |
 
 ## List active guild threads
 

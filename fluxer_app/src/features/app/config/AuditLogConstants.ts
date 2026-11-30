@@ -336,6 +336,10 @@ const THREAD_UPDATED_DESCRIPTOR = msg({
 	message: 'Thread updated',
 	comment: 'Activity log action filter option for threads that were changed.',
 });
+const THREAD_PROMOTED_DESCRIPTOR = msg({
+	message: 'Thread promoted to channel',
+	comment: 'Activity log action filter option for threads that were turned into regular text channels.',
+});
 const THREAD_DELETED_DESCRIPTOR = msg({
 	message: 'Thread deleted',
 	comment: 'Activity log action filter option for threads that were deleted.',
@@ -355,6 +359,11 @@ export const THREAD_AUDIT_LOG_ACTIONS: ReadonlyArray<AuditLogActionDefinition> =
 	{
 		value: AuditLogActionType.THREAD_DELETE,
 		label: THREAD_DELETED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.CHANNEL,
+	},
+	{
+		value: AuditLogActionType.THREAD_PROMOTE,
+		label: THREAD_PROMOTED_DESCRIPTOR,
 		targetType: AUDIT_LOG_TARGET_TYPES.CHANNEL,
 	},
 ];

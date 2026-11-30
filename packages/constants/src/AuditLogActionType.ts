@@ -39,4 +39,5 @@ export enum AuditLogActionType {
 	THREAD_CREATE = 110,
 	THREAD_UPDATE = 111,
 	THREAD_DELETE = 112,
+	THREAD_PROMOTE = 113,
 }

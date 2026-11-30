@@ -4,15 +4,18 @@ import {Divider} from '@app/features/channel/components/ChannelDivider';
 import {Message as MessageComponent} from '@app/features/channel/components/ChannelMessage';
 import {SystemMessage} from '@app/features/channel/components/SystemMessage';
 import {SystemMessageUsername} from '@app/features/channel/components/SystemMessageUsername';
+import type {Channel} from '@app/features/channel/models/Channel';
 import Channels from '@app/features/channel/state/Channels';
 import {useSystemMessageData} from '@app/features/messaging/hooks/useSystemMessageData';
 import type {Message} from '@app/features/messaging/models/MessagingMessage';
 import MessageReferences, {MessageReferenceState} from '@app/features/messaging/state/MessageReferences';
+import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import messageStyles from '@app/features/theme/styles/Message.module.css';
 import {openThreadFromEvent, preventShiftSelection} from '@app/features/threads/commands/ThreadNavigation';
 import styles from '@app/features/threads/components/ThreadSystemMessages.module.css';
 import ChannelThreads from '@app/features/threads/state/ChannelThreads';
+import {findVisiblePromotedChannel} from '@app/features/threads/utils/PromotedChannelLookup';
 import * as D from '@app/features/threads/utils/ThreadMessageDescriptors';
 import {MessagePreviewContext} from '@fluxer/constants/src/ChannelConstants';
 import {useLingui} from '@lingui/react/macro';
@@ -20,11 +23,60 @@ import {ChatsIcon, TrashIcon} from '@phosphor-icons/react';
 import {observer} from 'mobx-react-lite';
 import {useCallback} from 'react';
 
+const ThreadCreatedName = observer(
+	({
+		thread,
+		promoted,
+		threadName,
+		'data-flx': dataFlx,
+	}: {
+		thread?: Channel;
+		promoted?: Channel;
+		threadName: string;
+		'data-flx'?: string;
+	}) => {
+		const {i18n} = useLingui();
+		if (promoted) {
+			return (
+				<button
+					type="button"
+					className={messageStyles.systemMessageLink}
+					title={i18n._(D.PROMOTED_TO_CHANNEL_DESCRIPTOR, {channel: `#${promoted.name ?? ''}`})}
+					onMouseDown={preventShiftSelection}
+					onClick={() => NavigationCommands.selectChannel(promoted.guildId, promoted.id)}
+					data-flx={dataFlx ?? 'threads.thread-created-message.system-message-link.open-promoted'}
+				>
+					{threadName}
+				</button>
+			);
+		}
+		if (thread) {
+			return (
+				<button
+					type="button"
+					className={messageStyles.systemMessageLink}
+					onMouseDown={preventShiftSelection}
+					onClick={(event) => openThreadFromEvent(thread, event)}
+					data-flx={dataFlx ?? 'threads.thread-created-message.system-message-link.open'}
+				>
+					{threadName}
+				</button>
+			);
+		}
+		return (
+			<span className={styles.threadName} data-flx={dataFlx ?? 'threads.thread-created-message.thread-name'}>
+				{threadName}
+			</span>
+		);
+	},
+);
+
 export const ThreadCreatedMessage = observer(({message}: {message: Message}) => {
 	const {i18n} = useLingui();
 	const {author, channel, guild} = useSystemMessageData(message);
 	const threadId = message.messageReference?.channel_id ?? null;
 	const thread = threadId ? ChannelThreads.getThread(threadId) : undefined;
+	const promoted = thread ? undefined : findVisiblePromotedChannel(threadId);
 	const threadName = thread?.name ?? message.content;
 	const handleSeeAll = useCallback(() => {
 		ComponentBus.dispatch('THREAD_BROWSER_OPEN');
@@ -40,21 +92,12 @@ export const ThreadCreatedMessage = observer(({message}: {message: Message}) => 
 				data-flx="threads.thread-created-message.system-message-username"
 			/>{' '}
 			<span data-flx="threads.thread-created-message.started">{i18n._(D.STARTED_A_THREAD_DESCRIPTOR)}</span>{' '}
-			{thread ? (
-				<button
-					type="button"
-					className={messageStyles.systemMessageLink}
-					onMouseDown={preventShiftSelection}
-					onClick={(event) => openThreadFromEvent(thread, event)}
-					data-flx="threads.thread-created-message.system-message-link.open"
-				>
-					{threadName}
-				</button>
-			) : (
-				<span className={styles.threadName} data-flx="threads.thread-created-message.thread-name">
-					{threadName}
-				</span>
-			)}
+			<ThreadCreatedName
+				thread={thread}
+				promoted={promoted}
+				threadName={threadName}
+				data-flx="threads.thread-created-message.thread-created-name"
+			/>
 			<span data-flx="threads.thread-created-message.separator">{'. '}</span>
 			<button
 				type="button"

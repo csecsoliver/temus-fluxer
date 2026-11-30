@@ -3,6 +3,7 @@
 import fluxer_gateway/core/raw_json
 import fluxer_gateway/core/session
 import fluxer_gateway/nif
+import fluxer_gateway/session/ready
 import fluxer_gateway/session/seed
 import gleam/dict
 import gleam/list
@@ -17,6 +18,7 @@ fn identify(threads: Bool) -> session.Identify {
     flags: session.IdentifyFlags(
       debounce_message_reactions: False,
       channel_threads: threads,
+      thread_promotion: False,
       guild_visits: False,
     ),
     ignored_events: [],
@@ -40,7 +42,20 @@ fn seeded(threads: Bool, rest: String) -> seed.Seed {
 
 fn ready_field(found: seed.Seed, key: String) -> BitArray {
   let assert Some(ready) = found.ready
-  let assert Ok(value) = list.key_find(ready.fields, key)
+  let payload =
+    ready.build(ready.Build(
+      data: ready,
+      session_id: "test",
+      version: 1,
+      shard: None,
+      bot: False,
+      staff: True,
+      guilds: [],
+      collected: [],
+      presences: [],
+      timings: None,
+    ))
+  let assert Ok(value) = raw_json.field(payload, key)
   raw_json.to_bits(value)
 }
 

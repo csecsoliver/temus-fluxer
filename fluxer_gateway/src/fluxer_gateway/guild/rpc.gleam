@@ -39,6 +39,7 @@ pub fn handle_local(method: String, params: Params) -> Result(Json, RpcError) {
   case method {
     "guild.dispatch" -> infra.dispatch(params)
     "guild.dispatch_many" -> infra.dispatch_many(params)
+    "guild.promote_thread" -> infra.promote_thread(params)
     "guild.get_data" -> get_data(params)
     "guild.get_auth_context" -> get_auth_context(params)
     "guild.start" -> infra.start(params)

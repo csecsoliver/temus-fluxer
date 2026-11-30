@@ -3,6 +3,7 @@
 import fluxer_gateway/config/durations
 import fluxer_gateway/core/dispatch_facts.{type ReactionFacts}
 import fluxer_gateway/core/raw_json.{type RawJson}
+import fluxer_gateway/session/replay_buffer.{type Scope}
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -19,7 +20,12 @@ type ReactionKey {
 }
 
 pub opaque type Reaction {
-  Reaction(key: ReactionKey, facts: ReactionFacts, payload: RawJson)
+  Reaction(
+    key: ReactionKey,
+    facts: ReactionFacts,
+    payload: RawJson,
+    scope: Option(Scope),
+  )
 }
 
 pub opaque type Reactions {
@@ -43,20 +49,35 @@ pub fn hold(
   facts: ReactionFacts,
   raw: RawJson,
 ) -> Buffered {
+  hold_scoped(reactions, facts, raw, None)
+}
+
+/// Hold a reaction with the replay scope it arrived with, so the debounced
+/// frame is buffered for resume with the same guild/channel classification.
+pub fn hold_scoped(
+  reactions: Reactions,
+  facts: ReactionFacts,
+  raw: RawJson,
+  scope: Option(Scope),
+) -> Buffered {
   let kept = case reactions.count >= max_buffered {
     True -> drop_oldest(reactions)
     False -> reactions
   }
   Buffered(
     reactions: Reactions(
-      held: [reaction(facts, raw), ..kept.held],
+      held: [reaction(facts, raw, scope), ..kept.held],
       count: kept.count + 1,
     ),
     arm_timer: reactions.count == 0,
   )
 }
 
-fn reaction(facts: ReactionFacts, raw: RawJson) -> Reaction {
+fn reaction(
+  facts: ReactionFacts,
+  raw: RawJson,
+  scope: Option(Scope),
+) -> Reaction {
   Reaction(
     key: ReactionKey(
       guild: facts.guild,
@@ -65,6 +86,7 @@ fn reaction(facts: ReactionFacts, raw: RawJson) -> Reaction {
     ),
     facts:,
     payload: raw,
+    scope:,
   )
 }
 
@@ -115,12 +137,38 @@ fn matches(entry: Reaction, removal: ReactionFacts) -> Bool {
   && entry.facts.emoji_name == removal.emoji_name
 }
 
+pub fn discard_channel(
+  reactions: Reactions,
+  guild: Int,
+  channel: Int,
+) -> Reactions {
+  let held =
+    list.filter(reactions.held, fn(item) {
+      item.key.guild != Some(guild) || item.key.channel != Some(channel)
+    })
+  Reactions(held:, count: list.length(held))
+}
+
 pub fn flush(reactions: Reactions) -> #(Reactions, List(#(String, RawJson))) {
+  let #(empty, frames) = flush_scoped(reactions)
+  #(empty, list.map(frames, fn(frame) { #(frame.0, frame.1) }))
+}
+
+pub fn flush_scoped(
+  reactions: Reactions,
+) -> #(Reactions, List(#(String, RawJson, Option(Scope)))) {
   let frames =
     reactions.held
     |> list.reverse
     |> group
-    |> list.map(group_frame)
+    |> list.map(fn(entries) {
+      let #(event, payload) = group_frame(entries)
+      let scope = case entries {
+        [first, ..] -> first.scope
+        [] -> None
+      }
+      #(event, payload, scope)
+    })
   #(new(), frames)
 }
 

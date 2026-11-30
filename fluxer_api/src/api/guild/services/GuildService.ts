@@ -21,6 +21,7 @@ import {
 	isThreadScopedAuditLog,
 	mapGuildAuditLogEntry,
 	maskThreadAuditLog,
+	projectPromotionForLegacyViewer,
 	type StoredGuildAuditLogEntryResponse,
 	THREAD_AUDIT_LOG_ACTION_TYPES,
 } from '@app/api/guild/GuildAuditLogEntryMapper';
@@ -358,7 +359,11 @@ export class GuildService {
 				? (await this.guildAuditLogService.batchConsecutiveMessageDeleteLogs(guildId, logs)).processedLogs
 				: logs;
 			const visibleLogs = hideThreadEntries
-				? batchedLogs.filter((log) => !isThreadScopedAuditLog(log, threadChannels.gated)).map(maskThreadAuditLog)
+				? batchedLogs.flatMap((log) => {
+						const projected = projectPromotionForLegacyViewer(log);
+						if (projected) return [projected];
+						return isThreadScopedAuditLog(log, threadChannels.gated) ? [] : [maskThreadAuditLog(log)];
+					})
 				: batchedLogs;
 			for (const log of visibleLogs) {
 				if (processedLogs.length < effectiveLimit && !isNoopGuildAuditLog(log.actionType, log.changes)) {

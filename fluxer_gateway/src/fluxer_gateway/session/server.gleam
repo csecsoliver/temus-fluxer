@@ -35,6 +35,7 @@ import fluxer_gateway/session/presence_link.{NowLinked, StillDown}
 import fluxer_gateway/session/reactions
 import fluxer_gateway/session/readiness.{type Outcome, Continue, Stop}
 import fluxer_gateway/session/replay_buffer
+import fluxer_gateway/session/replay_preflight
 import fluxer_gateway/session/seed.{type Seed, Seed}
 import fluxer_gateway/session/session_metrics
 import fluxer_gateway/session/state.{
@@ -50,6 +51,7 @@ import fluxer_gateway/telemetry/metrics
 import fluxer_gateway/telemetry/process_registry
 import fluxer_gateway/telemetry/rollout_metrics
 import fluxer_gateway/telemetry/timings.{type Timing}
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode.{type Decoder}
@@ -569,6 +571,18 @@ fn on_inbox(state: State, inbox: SessionInbox) -> Step {
     Dispatch(event, payload) -> Go(dispatch.emit(state, event, payload))
     GuildDispatch(guild, event, payload, facts) ->
       Go(dispatch.incoming(state, FromGuild(guild), event, payload, facts))
+    session.FreshIdentify -> fresh_identify(state)
+    session.PromotionTransition(guild, channel, purge, event) ->
+      case event {
+        Some(#(name, payload)) -> {
+          case set.contains(state.ignored, name) {
+            True -> fresh_identify(state)
+            False ->
+              Go(dispatch.promoted(state, guild, channel, purge, name, payload))
+          }
+        }
+        None -> fresh_identify(state)
+      }
     PresenceFrame(user, payload, facts) ->
       Go(dispatch.incoming(
         state,
@@ -584,6 +598,11 @@ fn on_inbox(state: State, inbox: SessionInbox) -> Step {
     session.GuildRebound(..) | session.PresenceRebound(..) -> Go(state)
     Terminate(_) -> stop(state)
   }
+}
+
+fn fresh_identify(state: State) -> Step {
+  st.close_socket(state, error.SessionTimeout, "Guild channel state changed")
+  stop(state)
 }
 
 fn on_op(state: State, op: ClientOp) -> Step {
@@ -796,6 +815,7 @@ fn resume(
     True, _ -> Error(InvalidResumeSeq)
     False, True -> Error(SessionGone)
     False, False -> {
+      use <- bool.guard(!replay_preflight.safe(state, seq), Error(SessionGone))
       let previous_hold = st.push_hold(state)
       let status = case state.status {
         presence.Offline ->
@@ -929,7 +949,7 @@ fn on_control(state: State, message: Control) -> Step {
       guild_signal.repointed(stub, state.id)
       Go(state)
     }
-    control.Reattach(socket, seq) -> Go(reattach(state, socket, seq))
+    control.Reattach(socket, seq) -> reattach(state, socket, seq)
     control.Relayed(inbox) -> on_inbox(state, inbox)
     control.RelayedControl(found) -> on_control(state, found)
     control.MoveDone(..) -> Go(state)
@@ -994,18 +1014,21 @@ pub fn gap_reason(state: State, seq: Int) -> String {
   }
 }
 
-fn reattach(state: State, socket: SocketRef, seq: Int) -> State {
+fn reattach(state: State, socket: SocketRef, seq: Int) -> Step {
   case state.socket {
-    Attached(held, _) if held.pid == socket.pid -> state
+    Attached(held, _) if held.pid == socket.pid -> Go(state)
     Attached(..) -> {
       op7("replaced")
       process.send(socket.outbox, Send(state.id, [ReconnectFrame]))
-      state
+      Go(state)
     }
     Detached(_) -> {
       let state = attach(state, socket)
-      case seq > state.seq || seq < state.ack_seq || seq < state.replay_floor {
-        True -> {
+      case
+        seq > state.seq || seq < state.ack_seq || seq < state.replay_floor,
+        replay_preflight.safe(state, seq)
+      {
+        True, _ -> {
           rollout_metrics.count(
             rollout_metrics.dispatch_gaps,
             [#("reason", gap_reason(state, seq))],
@@ -1013,8 +1036,10 @@ fn reattach(state: State, socket: SocketRef, seq: Int) -> State {
           )
           op7("replay_gap")
           st.send_frames(state, [ReconnectFrame])
+          Go(state)
         }
-        False -> {
+        False, False -> fresh_identify(state)
+        False, True -> {
           let missed =
             list.map(replay_buffer.after(state.replay, seq), fn(entry) {
               DispatchFrame(entry.seq, entry.event, entry.payload)
@@ -1028,9 +1053,9 @@ fn reattach(state: State, socket: SocketRef, seq: Int) -> State {
           |> list.each(st.send_frames(state, _))
           process.send(socket.outbox, session.Reattached(state.id))
           guilds.resync_member_lists(state)
+          Go(state)
         }
       }
-      state
     }
   }
 }

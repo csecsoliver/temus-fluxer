@@ -14,7 +14,9 @@ import Permission from '@app/features/permissions/state/Permission';
 import ReadStates from '@app/features/read_state/state/ReadStates';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import ThreadMemberships from '@app/features/threads/state/ThreadMemberships';
+import ThreadRoster from '@app/features/threads/state/ThreadRoster';
 import {canViewThreadChannel} from '@app/features/threads/utils/ThreadActionRules';
+import {shouldRemoveChannelRecord} from '@app/features/threads/utils/ThreadPromotionUtils';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {THREAD_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {ThreadMemberResponse} from '@fluxer/schema/src/domains/channel/ThreadSchemas';
@@ -54,12 +56,13 @@ export function lastActivityId(thread: Channel): string {
 class ChannelThreads {
 	private readonly threadIdsByParent = observable.map<string, ReadonlyArray<string>>();
 	private readonly threadIdsByGuild = observable.map<string, ReadonlyArray<string>>();
-	private readonly parentByThread = new Map<string, {guildId: string; parentId: string}>();
+	private readonly threadIdBySourceMessage = observable.map<string, string>();
+	private readonly parentByThread = new Map<string, {guildId: string; parentId: string; sourceKey?: string}>();
 
 	constructor() {
-		makeAutoObservable<this, 'threadIdsByParent' | 'threadIdsByGuild' | 'parentByThread'>(
+		makeAutoObservable<this, 'threadIdsByParent' | 'threadIdsByGuild' | 'threadIdBySourceMessage' | 'parentByThread'>(
 			this,
-			{threadIdsByParent: false, threadIdsByGuild: false, parentByThread: false},
+			{threadIdsByParent: false, threadIdsByGuild: false, threadIdBySourceMessage: false, parentByThread: false},
 			{autoBind: true},
 		);
 	}
@@ -76,10 +79,26 @@ class ChannelThreads {
 		return this.parentByThread.has(threadId);
 	}
 
+	hasThreadForMessage(channelId: string, messageId: string): boolean {
+		if (this.threadIdBySourceMessage.has(`${channelId}:${messageId}`)) return true;
+		const existing = this.parentByThread.get(messageId);
+		return existing?.parentId === channelId;
+	}
+
 	getThread(threadId: string): Channel | undefined {
 		const channel = Channels.getChannel(threadId);
 		if (!channel?.isThread() || !this.isParentViewable(channel)) return undefined;
 		return canViewThreadChannel(channel) ? channel : undefined;
+	}
+
+	getThreadForMessage(channelId: string, messageId: string): Channel | undefined {
+		const mappedId = this.threadIdBySourceMessage.get(`${channelId}:${messageId}`);
+		if (mappedId) {
+			const mapped = this.getThread(mappedId);
+			if (mapped && mapped.parentId === channelId) return mapped;
+		}
+		const direct = this.getThread(messageId);
+		return direct && direct.parentId === channelId ? direct : undefined;
 	}
 
 	getThreadsForParent(parentId: string): ReadonlyArray<Channel> {
@@ -124,11 +143,13 @@ class ChannelThreads {
 		return parent != null && Permission.can(Permissions.VIEW_CHANNEL, parent);
 	}
 
-	private index(guildId: string, parentId: string, threadId: string): void {
+	private index(guildId: string, parentId: string, threadId: string, sourceMessageId?: string | null): void {
+		const sourceKey = sourceMessageId ? `${parentId}:${sourceMessageId}` : undefined;
 		const existing = this.parentByThread.get(threadId);
-		if (existing?.parentId === parentId && existing.guildId === guildId) return;
+		if (existing?.parentId === parentId && existing.guildId === guildId && existing.sourceKey === sourceKey) return;
 		if (existing) this.unindex(threadId);
-		this.parentByThread.set(threadId, {guildId, parentId});
+		this.parentByThread.set(threadId, {guildId, parentId, sourceKey});
+		if (sourceKey) this.threadIdBySourceMessage.set(sourceKey, threadId);
 		this.threadIdsByParent.set(parentId, insertSortedId(this.getThreadIdsForParent(parentId), threadId));
 		this.threadIdsByGuild.set(guildId, insertSortedId(this.getGuildThreadIds(guildId), threadId));
 	}
@@ -137,6 +158,9 @@ class ChannelThreads {
 		const existing = this.parentByThread.get(threadId);
 		if (!existing) return;
 		this.parentByThread.delete(threadId);
+		if (existing.sourceKey && this.threadIdBySourceMessage.get(existing.sourceKey) === threadId) {
+			this.threadIdBySourceMessage.delete(existing.sourceKey);
+		}
 		const byParent = this.getThreadIdsForParent(existing.parentId).filter((id) => id !== threadId);
 		if (byParent.length === 0) this.threadIdsByParent.delete(existing.parentId);
 		else this.threadIdsByParent.set(existing.parentId, byParent);
@@ -157,13 +181,17 @@ class ChannelThreads {
 		}
 		const {member, newly_created: _newlyCreated, ...rest} = wire;
 		const existing = Channels.getChannel(wire.id);
+		// A stale thread payload must never turn a promoted channel back into a thread.
+		if (existing?.isPromotedThread()) return undefined;
 		const channel: ChannelWire = {
 			...rest,
 			guild_id: resolvedGuildId,
 			last_message_id: newestId(rest.last_message_id, existing?.lastMessageId),
 		};
 		Channels.upsertThread(channel);
-		this.index(resolvedGuildId, wire.parent_id, wire.id);
+		const sourceMessageId =
+			wire.thread_metadata?.source_message_id ?? existing?.threadFields?.thread_metadata?.source_message_id ?? null;
+		this.index(resolvedGuildId, wire.parent_id, wire.id, sourceMessageId);
 		if (member) {
 			ThreadMemberships.set(wire.id, member);
 		}
@@ -177,13 +205,44 @@ class ChannelThreads {
 	remove(threadId: string): void {
 		this.unindex(threadId);
 		ThreadMemberships.remove(threadId);
-		Channels.removeThread(threadId);
+		if (shouldRemoveChannelRecord(Channels.getChannel(threadId))) {
+			Channels.removeThread(threadId);
+		}
+	}
+
+	/**
+	 * Detaches a thread from every thread-only index after it was promoted to a channel. Unlike `remove` and
+	 * `deleteThread` it never touches the channel record, drafts, read state or the cached timeline, which all stay
+	 * keyed by the same id on the promoted channel.
+	 */
+	promote(threadId: string): {wasMember: boolean} {
+		const wasMember = ThreadMemberships.isMember(threadId);
+		this.unindex(threadId);
+		ThreadMemberships.remove(threadId);
+		ThreadRoster.forget(threadId);
+		return {wasMember};
+	}
+
+	/**
+	 * Drops a thread the viewer can no longer see after it was promoted into a channel they cannot access. The
+	 * channel record is removed only while it is still a thread (or unknown), so a promoted record is never lost.
+	 */
+	removePromotedThreadView(threadId: string): void {
+		const channel = Channels.getChannel(threadId);
+		this.unindex(threadId);
+		ThreadMemberships.remove(threadId);
+		ThreadRoster.forget(threadId);
+		if (channel && (channel.isThread() || channel.threadPromotion != null)) {
+			cleanupChannelLocalState(channel.toJSON());
+		}
 	}
 
 	deleteThread(threadId: string): void {
 		const channel = Channels.getChannel(threadId);
 		this.unindex(threadId);
 		ThreadMemberships.remove(threadId);
+		// Deleting a thread id that now belongs to a promoted channel only detaches thread state.
+		if (channel && !shouldRemoveChannelRecord(channel)) return;
 		if (channel?.guildId && channel.parentId && Navigation.channelId === threadId) {
 			RouterUtils.replaceWith(Routes.guildChannel(channel.guildId, channel.parentId));
 		}
@@ -281,6 +340,7 @@ class ChannelThreads {
 		} else {
 			this.threadIdsByParent.clear();
 			this.threadIdsByGuild.clear();
+			this.threadIdBySourceMessage.clear();
 			this.parentByThread.clear();
 			ThreadMemberships.clear();
 		}

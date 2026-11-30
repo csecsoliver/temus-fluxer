@@ -2,6 +2,7 @@
 
 import type {ChannelID, GuildID, UserID} from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
+import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
 import type {
 	AuthenticatedChannel,
 	AuthenticatedThread,
@@ -44,6 +45,7 @@ import {
 } from '@app/api/guild/visits/GuildVisitorAccess';
 import type {GuildChannelAuthContext, IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {Channel} from '@app/api/models/Channel';
+import type {ThreadPromotionRow} from '@app/api/database/types/ThreadTypes';
 import type {GuildMember} from '@app/api/models/GuildMember';
 import type {User} from '@app/api/models/User';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
@@ -113,12 +115,14 @@ export abstract class BaseChannelAuthService {
 		viewer,
 		skipNsfwValidation,
 		access = 'member',
+		fresh,
 	}: {
 		userId: UserID;
 		channelId: ChannelID;
 		viewer: ThreadViewer;
 		skipNsfwValidation?: boolean;
 		access?: ChannelAccess;
+		fresh?: boolean;
 	}): Promise<AuthenticatedChannel> {
 		if (isPersonalNotesChannelId({userId, channelId})) {
 			await assertPersonalNotesEnabled();
@@ -128,8 +132,14 @@ export abstract class BaseChannelAuthService {
 			});
 			return this.getRealPersonalNotesChannelAuth({channel, userId});
 		}
-		const channel = await this.channelRepository.channelData.findUnique(channelId);
+		const channel = await this.channelRepository.channelData.findUnique(channelId, {fresh});
 		if (!channel) throw new UnknownChannelError();
+		if (channel.promotionId !== null) {
+			const journal = await new ThreadPromotionRepository().get(channel.id);
+			if (journal?.phase !== 'published' && !(await this.canAccessUnpublishedPromotion(channel, journal, userId))) {
+				throw new UnknownChannelError();
+			}
+		}
 		if (
 			THREAD_FEATURE_CHANNEL_TYPES.has(channel.type) &&
 			(channel.guildId === null || !viewerActive(viewer, channel.guildId))
@@ -513,6 +523,25 @@ export abstract class BaseChannelAuthService {
 			return undefined;
 		}
 		return channel.parentId;
+	}
+
+	// A promotion that has not reached 'published' (for example after a crash between the channel CAS
+	// and publishing) hides the channel from regular members, but the promoting actor and guild admins
+	// must still see it so they can finish or recover the promotion instead of the channel being
+	// locked away permanently.
+	private async canAccessUnpublishedPromotion(
+		channel: Channel,
+		journal: ThreadPromotionRow | null,
+		userId: UserID,
+	): Promise<boolean> {
+		if (journal?.actor_id === userId) return true;
+		if (channel.guildId === null) return false;
+		try {
+			const permissions = await this.gatewayService.getUserPermissions({guildId: channel.guildId, userId});
+			return (permissions & (Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD)) !== 0n;
+		} catch {
+			return false;
+		}
 	}
 
 	private async getParentCategoryContentWarningView({

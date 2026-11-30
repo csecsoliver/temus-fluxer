@@ -241,6 +241,13 @@ export async function mapChannelToResponse(params: MapChannelToResponseParams): 
 				permission_overwrites: channel.guildId ? serializePermissionOverwrites(channel) : undefined,
 			};
 	}
+	if (channel.promotionId !== null && channel.promotionAt !== null) {
+		response.thread_promotion = {
+			promotion_id: channel.promotionId.toString(),
+			starter_message_id: channel.promotionStarterMessageId?.toString() ?? null,
+			promoted_at: channel.promotionAt.toISOString(),
+		};
+	}
 	return response;
 }
 

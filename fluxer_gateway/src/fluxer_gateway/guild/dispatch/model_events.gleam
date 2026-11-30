@@ -142,7 +142,7 @@ fn channel_upserts(
   |> list.append([order(state)])
 }
 
-fn order(state: GuildState) -> perm_event.Event {
+pub fn order(state: GuildState) -> perm_event.Event {
   guild_state.guild_data(state).channels
   |> list.map(channel.id)
   |> perm_event.channel_order

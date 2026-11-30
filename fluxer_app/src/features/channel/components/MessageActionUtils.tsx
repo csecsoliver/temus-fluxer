@@ -34,6 +34,7 @@ import Relationships from '@app/features/relationship/state/Relationships';
 import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import {canCreateThreadIn, canWriteInThread} from '@app/features/threads/utils/ThreadActionRules';
+import {getPromotedChannelForStarter} from '@app/features/threads/utils/ThreadPromotionUtils';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {modal} from '@app/features/ui/commands/ModalCommands';
 import * as TextCopyCommands from '@app/features/ui/commands/TextCopyCommands';
@@ -184,7 +185,19 @@ export interface MessagePermissions {
 function canCreateThreadFromMessage(message: Message, channel: Channel): boolean {
 	if (!ThreadGuilds.isActive(channel.guildId) || !TEXT_THREAD_PARENT_CHANNEL_TYPES.has(channel.type)) return false;
 	if (message.state !== MessageStates.SENT || !message.isUserMessage() || message.isClientSystemMessage()) return false;
-	return !ChannelThreads.hasThread(message.id) && canCreateThreadIn(channel, 'from_message');
+	if (ChannelThreads.hasThreadForMessage(message.channelId, message.id)) return false;
+	// A parent message whose thread was promoted keeps its portal to the channel; its thread slot is taken. Messages
+	// inside the promoted channel itself (including the materialized starter) are not portals and stay eligible.
+	const portalId = message.promotedChannel?.id;
+	if (
+		(portalId != null && portalId !== message.channelId) ||
+		getPromotedChannelForStarter(message, Channels.getChannel, {
+			findPromotedIdBySource: Channels.getPromotedChannelIdForSourceMessage,
+		})
+	) {
+		return false;
+	}
+	return canCreateThreadIn(channel, 'from_message');
 }
 
 function canForwardMessageFromChannel(message: Message, channel: Channel, isDM: boolean): boolean {

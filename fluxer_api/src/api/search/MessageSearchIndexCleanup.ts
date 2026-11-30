@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {type ChannelID, createMessageID, type MessageID} from '@app/api/BrandedTypes';
+import type {ChannelID, MessageID} from '@app/api/BrandedTypes';
 import {Logger} from '@app/api/Logger';
 import {getMessageSearchService} from '@app/api/SearchFactory';
 import type {IMessageSearchService} from '@app/api/search/IMessageSearchService';
@@ -18,7 +18,7 @@ function resolveMessageSearchService(searchService?: IMessageSearchService | nul
 }
 
 export async function deleteMessageSearchDocuments(
-	messageIds: ReadonlyArray<MessageID>,
+	messageIds: ReadonlyArray<MessageID | string>,
 	options: CleanupOptions = {},
 ): Promise<void> {
 	if (messageIds.length === 0) {
@@ -28,16 +28,18 @@ export async function deleteMessageSearchDocuments(
 	if (!searchService) {
 		return;
 	}
-	const uniqueIds = Array.from(new Set(messageIds.map((id) => id.toString())));
+	const uniqueIds = [...new Set(messageIds)];
 	try {
 		for (let i = 0; i < uniqueIds.length; i += MESSAGE_DELETE_BATCH_SIZE) {
-			await searchService.deleteMessages(
-				uniqueIds.slice(i, i + MESSAGE_DELETE_BATCH_SIZE).map((id) => createMessageID(BigInt(id))),
-			);
+			const batch = uniqueIds.slice(i, i + MESSAGE_DELETE_BATCH_SIZE);
+			const ordinary = batch.filter((id): id is MessageID => typeof id === 'bigint');
+			const copies = batch.filter((id): id is string => typeof id === 'string');
+			if (ordinary.length > 0) await searchService.deleteMessages(ordinary);
+			if (copies.length > 0) await searchService.deleteDocuments(copies);
 		}
 	} catch (error) {
 		Logger.error(
-			{...options.context, messageIds: uniqueIds, error},
+			{...options.context, messageIds: uniqueIds.map(String), error},
 			'Failed to delete message documents from search index',
 		);
 	}
@@ -62,7 +64,7 @@ export async function deleteChannelMessageSearchDocuments(
 }
 
 export function queueMessageSearchDocumentDeletion(
-	messageIds: ReadonlyArray<MessageID>,
+	messageIds: ReadonlyArray<MessageID | string>,
 	options: CleanupOptions = {},
 ): void {
 	if (messageIds.length === 0) return;

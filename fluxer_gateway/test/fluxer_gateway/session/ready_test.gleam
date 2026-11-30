@@ -201,3 +201,88 @@ pub fn unavailable_wire_reads_as_unavailable_test() {
   )
   |> should.equal(created.Unavailable(guild(7), True))
 }
+
+pub fn ready_preserves_a_stale_thread_cursor_for_a_visible_promoted_channel_test() {
+  let fields = [
+    #(
+      "read_states",
+      raw(
+        "[{\"id\":\"100\",\"flags\":3,\"last_message_id\":\"98\",\"mention_count\":2,\"last_pin_timestamp\":\"2026-11-28T08:00:00.000Z\"},{\"id\":\"101\",\"flags\":3}]",
+      ),
+    ),
+  ]
+  let data = ready.empty()
+  let payload =
+    ready.build(Build(
+      data: ready.ReadyData(..data, fields:),
+      session_id: "abc",
+      version: 1,
+      shard: None,
+      bot: False,
+      staff: False,
+      guilds: [guild(3)],
+      collected: [
+        created.from_wire(
+          guild(3),
+          raw(
+            "{\"id\":\"3\",\"channels\":[{\"id\":\"100\",\"type\":0,\"thread_promotion\":{\"promotion_id\":\"400\"}}],\"threads\":[{\"id\":\"101\"}]}",
+          ),
+        ),
+      ],
+      presences: [],
+      timings: None,
+    ))
+  let assert Ok(read_states) = raw_json.field(payload, "read_states")
+  assert text(read_states)
+    == "[{\"id\":\"100\",\"last_message_id\":\"98\",\"mention_count\":2,\"last_pin_timestamp\":\"2026-11-28T08:00:00.000Z\"}]"
+}
+
+fn read_states_for(
+  capable: Bool,
+  read_states: String,
+  guild_create: String,
+) -> String {
+  let data = ready.empty()
+  let payload =
+    ready.build(Build(
+      data: ready.ReadyData(
+        ..data,
+        fields: [#("read_states", raw(read_states))],
+        thread_capable: capable,
+      ),
+      session_id: "abc",
+      version: 1,
+      shard: None,
+      bot: False,
+      staff: False,
+      guilds: [guild(3)],
+      collected: [created.from_wire(guild(3), raw(guild_create))],
+      presences: [],
+      timings: None,
+    ))
+  let assert Ok(found) = raw_json.field(payload, "read_states")
+  text(found)
+}
+
+const promoted_guild =
+  "{\"id\":\"3\",\"channels\":[{\"id\":\"100\",\"type\":0,\"thread_promotion\":{\"promotion_id\":\"400\"}},{\"id\":\"102\",\"type\":0,\"thread_promotion\":null}],\"threads\":[{\"id\":\"101\"}]}"
+
+pub fn ready_rewrites_a_promoted_thread_cursor_for_thread_capable_clients_test() {
+  assert read_states_for(
+      True,
+      "[{\"id\":\"100\",\"flags\":3,\"last_message_id\":\"98\"},{\"id\":\"101\",\"flags\":2},{\"id\":\"102\",\"flags\":1}]",
+      promoted_guild,
+    )
+    == "[{\"id\":\"100\",\"flags\":1,\"last_message_id\":\"98\"},{\"id\":\"101\",\"flags\":2},{\"id\":\"102\",\"flags\":1}]"
+}
+
+pub fn ready_treats_a_null_thread_promotion_as_an_ordinary_channel_test() {
+  assert read_states_for(True, "[{\"id\":\"102\",\"flags\":3}]", promoted_guild)
+    == "[{\"id\":\"102\",\"flags\":3}]"
+  assert read_states_for(
+      False,
+      "[{\"id\":\"100\",\"flags\":3},{\"id\":\"102\",\"flags\":3}]",
+      promoted_guild,
+    )
+    == "[{\"id\":\"100\"}]"
+}

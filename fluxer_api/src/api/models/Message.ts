@@ -35,6 +35,7 @@ export class Message {
 	readonly call: CallInfo | null;
 	readonly hasReaction: boolean | null;
 	readonly version: number;
+	readonly promotionOriginCopy: boolean;
 
 	constructor(row: MessageRow) {
 		this.channelId = row.channel_id;
@@ -67,6 +68,7 @@ export class Message {
 		this.call = row.call ? new CallInfo(row.call) : null;
 		this.hasReaction = row.has_reaction ?? null;
 		this.version = row.version;
+		this.promotionOriginCopy = row.promotion_origin_copy ?? false;
 	}
 
 	toRow(): MessageRow {
@@ -96,6 +98,7 @@ export class Message {
 			call: this.call?.toMessageCall() ?? null,
 			has_reaction: this.hasReaction ?? null,
 			version: this.version,
+			promotion_origin_copy: this.promotionOriginCopy || null,
 		};
 	}
 }

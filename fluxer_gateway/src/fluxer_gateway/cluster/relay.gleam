@@ -219,30 +219,39 @@ fn start_worker(
   |> actor.named(worker)
   |> actor.on_message(fn(state, message) {
     let Deliver(inboxes, messages) = message
-    atomics_sub(shards.credits, slot, 1)
+    // Release the credit only once the batch is in the inboxes, so `settle`
+    // cannot report a quiet relay while this batch is still being delivered.
     deliver(inboxes, messages)
+    atomics_sub(shards.credits, slot, 1)
     actor.continue(state)
   })
   |> actor.start
 }
 
 pub fn settle(timeout_ms: Int) -> Nil {
+  let _ = settled(timeout_ms)
+  Nil
+}
+
+/// Wait until every local relay worker has drained; `False` on timeout.
+pub fn settled(timeout_ms: Int) -> Bool {
   case get_shards(FluxerGatewayRelayShards, None) {
-    None -> Nil
+    None -> True
     Some(shards) -> settle_until(shards, clock.monotonic_ms() + timeout_ms)
   }
 }
 
-fn settle_until(shards: Shards, deadline: Int) -> Nil {
+fn settle_until(shards: Shards, deadline: Int) -> Bool {
   let busy =
     indices(1, shards.count, [])
     |> list.any(fn(slot) { atomics_get(shards.credits, slot) > 0 })
-  case busy && clock.monotonic_ms() < deadline {
-    True -> {
+  case busy, clock.monotonic_ms() < deadline {
+    False, _ -> True
+    True, True -> {
       process.sleep(1)
       settle_until(shards, deadline)
     }
-    False -> Nil
+    True, False -> False
   }
 }
 

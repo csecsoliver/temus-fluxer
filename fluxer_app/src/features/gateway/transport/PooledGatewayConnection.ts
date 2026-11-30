@@ -468,6 +468,7 @@ export class PooledGatewayConnection {
 		let identifyFlags = 0;
 		identifyFlags |= GatewayIdentifyFlags.DEBOUNCE_MESSAGE_REACTIONS;
 		identifyFlags |= GatewayIdentifyFlags.CHANNEL_THREADS;
+		identifyFlags |= GatewayIdentifyFlags.THREAD_PROMOTION;
 		identifyFlags |= GatewayIdentifyFlags.GUILD_VISITS;
 		const initialGuildId = SelectedGuild.selectedGuildId ?? null;
 		this.guildSubscriptions.recordInitialGuild(initialGuildId);

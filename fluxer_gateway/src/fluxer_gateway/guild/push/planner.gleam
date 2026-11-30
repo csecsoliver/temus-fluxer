@@ -16,7 +16,6 @@ import fluxer_gateway/push/message.{type MessageCreate}
 import fluxer_gateway/push/metrics
 import fluxer_gateway/push/permit
 import fluxer_gateway/push/rule
-import fluxer_gateway/push/server
 import fluxer_gateway/push/settings.{type Settings}
 import fluxer_gateway/util/spawn
 import gleam/dict
@@ -340,17 +339,22 @@ fn deliver(
         list.length(routed.eligible) + list.length(routed.held),
       )
       let create = plan.build(capture, routed, forum)
+      let thread = option.map(capture.thread, fn(scope) { scope.thread })
       case routed.eligible, evaluate {
         [], _ -> Nil
-        _, False -> server.handle_message_create(create)
-        _, True -> evaluate_and_send(capture, create)
+        _, False -> grace.submit(create, thread)
+        _, True -> evaluate_and_send(capture, create, thread)
       }
-      grace.hold(create, routed.held, capture.inbox)
+      grace.hold(create, routed.held, capture.inbox, thread)
     }
   }
 }
 
-fn evaluate_and_send(capture: Capture, create: MessageCreate) -> Nil {
+fn evaluate_and_send(
+  capture: Capture,
+  create: MessageCreate,
+  thread: Option(Int),
+) -> Nil {
   let guild = plan.guild_int(capture)
   let known = profiles.lookup_many(capture.profiles, create.recipients)
   let missing =
@@ -418,8 +422,8 @@ fn evaluate_and_send(capture: Capture, create: MessageCreate) -> Nil {
         _ -> None
       }
     })
-  send_class(create, direct, message.FilteredDirect)
-  send_class(create, bulk, message.FilteredBulk)
+  send_class(create, direct, message.FilteredDirect, thread)
+  send_class(create, bulk, message.FilteredBulk, thread)
 }
 
 pub fn classify(
@@ -529,12 +533,14 @@ fn send_class(
   create: MessageCreate,
   users: List(Int),
   prefilter: message.Prefilter,
+  thread: Option(Int),
 ) -> Nil {
   case users {
     [] -> Nil
     _ ->
-      server.handle_message_create(
+      grace.submit(
         message.MessageCreate(..create, recipients: users, prefilter:),
+        thread,
       )
   }
 }

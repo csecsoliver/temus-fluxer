@@ -112,6 +112,7 @@ import {
 } from '@app/api/database/types/BillingTypes';
 import {
 	CHANNEL_COLUMNS,
+	CHANNEL_PROMOTION_COLUMNS,
 	CHANNELS_BY_GUILD_COLUMNS,
 	type ChannelRow,
 	type ChannelsByGuildRow,
@@ -292,11 +293,14 @@ import {
 	THREADS_BY_PARENT_COLUMNS,
 	type ThreadMemberRow,
 	type ThreadMembersByUserRow,
+	type ThreadMessageLinkRow,
 	type ThreadOnlyChannelsByGuildRow,
 	type ThreadParentConfigRow,
+	type ThreadPromotionRow,
 	type ThreadStateRow,
 	type ThreadStatsRow,
 	type ThreadsByParentRow,
+	type ThreadTransitionLockRow,
 } from '@app/api/database/types/ThreadTypes';
 import {
 	FAVORITE_MEME_COLUMNS,
@@ -598,6 +602,7 @@ export const GuildMembers = defineTable<GuildMemberRow, 'guild_id' | 'user_id'>(
 export const Channels = defineTable<ChannelRow, 'channel_id' | 'soft_deleted'>({
 	name: 'channels',
 	columns: CHANNEL_COLUMNS,
+	nullableInsertColumns: [...CHANNEL_PROMOTION_COLUMNS, 'content_warning_level', 'content_warning_text'],
 	primaryKey: ['channel_id', 'soft_deleted'],
 });
 export const ChannelsByGuild = defineTable<ChannelsByGuildRow, 'guild_id' | 'channel_id'>({
@@ -640,8 +645,49 @@ export const DmStates = defineTable<DmStateRow, 'hi_user_id' | 'lo_user_id' | 'c
 export const ThreadState = defineTable<ThreadStateRow, 'thread_id'>({
 	name: 'thread_state',
 	columns: THREAD_STATE_COLUMNS,
+	nullableInsertColumns: ['source_message_id'],
 	primaryKey: ['thread_id'],
 	partitionKey: ['thread_id'],
+});
+export const ThreadPromotions = defineTable<ThreadPromotionRow, 'thread_id'>({
+	name: 'thread_promotions',
+	columns: [
+		'thread_id',
+		'promotion_id',
+		'idempotency_key',
+		'actor_id',
+		'name',
+		'category_id',
+		'reason',
+		'member_ids',
+		'settings_member_ids',
+		'source_parent_name',
+		'source_parent_updated',
+		'source_parent_last_message_id',
+		'starter_row',
+		'phase',
+	],
+	primaryKey: ['thread_id'],
+	partitionKey: ['thread_id'],
+});
+export const ThreadMessageLinks = defineTable<
+	ThreadMessageLinkRow,
+	'parent_channel_id' | 'parent_message_id',
+	'parent_channel_id'
+>({
+	name: 'thread_message_links',
+	columns: ['parent_channel_id', 'parent_message_id', 'thread_id'],
+	primaryKey: ['parent_channel_id', 'parent_message_id'],
+	partitionKey: ['parent_channel_id'],
+});
+export const ThreadTransitionLocks = defineTable<ThreadTransitionLockRow, 'thread_id'>({
+	name: 'thread_transition_locks',
+	columns: ['thread_id', 'token'],
+	primaryKey: ['thread_id'],
+	partitionKey: ['thread_id'],
+	// The durable lock fences destructive I/O, but a crashed holder must never brick the thread
+	// forever: the bounded TTL lets a later operation re-acquire the lock once it expires.
+	defaultTtlSeconds: 60,
 });
 export const ThreadStats = defineTable<ThreadStatsRow, 'thread_id'>({
 	name: 'thread_stats',
@@ -737,8 +783,19 @@ export const ReadStates = defineTable<ReadStateRow, 'user_id' | 'channel_id'>({
 export const Messages = defineTable<MessageRow, 'channel_id' | 'bucket' | 'message_id', 'channel_id' | 'bucket'>({
 	name: 'messages',
 	columns: MESSAGE_COLUMNS,
+	nullableInsertColumns: ['promotion_origin_copy'],
 	primaryKey: ['channel_id', 'bucket', 'message_id'],
 	partitionKey: ['channel_id', 'bucket'],
+});
+export const OriginMessagesByAuthor = defineTable<
+	MessageByAuthorRow,
+	'author_id' | 'message_id' | 'channel_id',
+	'author_id'
+>({
+	name: 'origin_messages_by_author',
+	columns: MESSAGE_BY_AUTHOR_COLUMNS,
+	primaryKey: ['author_id', 'message_id', 'channel_id'],
+	partitionKey: ['author_id'],
 });
 export const MessagesByAuthorV2 = defineTable<MessageByAuthorRow, 'author_id' | 'message_id'>({
 	name: 'messages_by_author_id_v2',
@@ -789,6 +846,12 @@ export const RecentMentionsByGuild = defineTable<RecentMentionsByGuildRow, 'user
 	columns: RECENT_MENTIONS_BY_GUILD_COLUMNS,
 	primaryKey: ['user_id', 'guild_id', 'message_id'],
 	defaultTtlSeconds: seconds('7 days'),
+});
+export const SavedOriginMessages = defineTable<SavedMessageRow, 'user_id' | 'message_id' | 'channel_id', 'user_id'>({
+	name: 'saved_origin_messages',
+	columns: SAVED_MESSAGE_COLUMNS,
+	primaryKey: ['user_id', 'message_id', 'channel_id'],
+	partitionKey: ['user_id'],
 });
 export const SavedMessages = defineTable<SavedMessageRow, 'user_id' | 'message_id'>({
 	name: 'saved_messages',

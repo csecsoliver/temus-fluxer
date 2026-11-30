@@ -76,6 +76,7 @@ export function mapThreadToResponse(view: ThreadView, viewerMember?: ThreadMembe
 			locked: state.locked,
 			...(state.isPrivate ? {invitable: state.invitable ?? true} : {}),
 			create_timestamp: createdAt,
+			...(state.sourceMessageId !== null ? {source_message_id: state.sourceMessageId.toString()} : {}),
 		},
 		message_count: stats.messageCount,
 		total_message_sent: stats.totalMessageSent,

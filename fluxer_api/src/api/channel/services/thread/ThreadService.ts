@@ -6,6 +6,7 @@ import {ThreadForumService} from '@app/api/channel/services/thread/ThreadForumSe
 import {ThreadListService} from '@app/api/channel/services/thread/ThreadListService';
 import {ThreadMemberService} from '@app/api/channel/services/thread/ThreadMemberService';
 import {ThreadMemberSettingsService} from '@app/api/channel/services/thread/ThreadMemberSettingsService';
+import {ThreadPromotionService} from '@app/api/channel/services/thread/ThreadPromotionService';
 import {ThreadServiceContext, type ThreadServiceDeps} from '@app/api/channel/services/thread/ThreadServiceContext';
 
 export class ThreadService {
@@ -15,6 +16,7 @@ export class ThreadService {
 	readonly lists: ThreadListService;
 	readonly deletion: ThreadDeletionService;
 	readonly forum: ThreadForumService;
+	readonly promotion: ThreadPromotionService;
 
 	constructor(deps: ThreadServiceDeps) {
 		const context = new ThreadServiceContext(deps);
@@ -24,5 +26,6 @@ export class ThreadService {
 		this.lists = new ThreadListService(context);
 		this.deletion = new ThreadDeletionService(context);
 		this.forum = new ThreadForumService(context);
+		this.promotion = new ThreadPromotionService(context);
 	}
 }

@@ -6,6 +6,7 @@ import {
 	advanceRow,
 	advanceRows,
 	BatchBuilder,
+	executeConditional,
 	fetchMany,
 	fetchManyInChunks,
 	fetchOne,
@@ -14,6 +15,7 @@ import {
 import {Db, type DbOp} from '@app/api/database/CassandraTypes';
 import type {ReadStateRow} from '@app/api/database/types/ChannelTypes';
 import {ReadState} from '@app/api/models/ReadState';
+import {loadChannelMetas} from '@app/api/read_state/ReadStateChannelMeta';
 import {ReadStates} from '@app/api/Tables';
 import {ReadStateFlags} from '@fluxer/constants/src/ThreadConstants';
 
@@ -24,7 +26,7 @@ export interface ReadStateUpsert {
 
 export interface ReadStateMarker {
 	flags: number;
-	guildId: GuildID;
+	guildId: GuildID | null;
 }
 
 export interface ReadStateMentionUpdate {
@@ -47,7 +49,7 @@ const FETCH_READ_STATES_BY_CHANNEL_IDS_CQL = ReadStates.selectCql({
 const BULK_READ_STATE_BATCH_QUERY_LIMIT = 50;
 
 function markerNeeded(marker: ReadStateMarker | null | undefined, row: ReadStateRow | null): marker is ReadStateMarker {
-	return marker != null && (row?.guild_id == null || row.flags !== marker.flags);
+	return marker != null && ((row?.guild_id ?? null) !== marker.guildId || row?.flags !== marker.flags);
 }
 
 function markerColumns(marker: ReadStateMarker): Pick<ReadStateRow, 'flags' | 'guild_id'> {
@@ -55,11 +57,11 @@ function markerColumns(marker: ReadStateMarker): Pick<ReadStateRow, 'flags' | 'g
 }
 
 function markerPatch(marker: ReadStateMarker): Record<string, DbOp<unknown>> {
-	return {flags: Db.set(marker.flags), guild_id: Db.set(marker.guildId)};
+	return {flags: Db.set(marker.flags), guild_id: marker.guildId === null ? Db.clear() : Db.set(marker.guildId)};
 }
 
 function markerOf(row: ReadStateRow | null): Pick<ReadStateRow, 'flags' | 'guild_id'> {
-	return row?.guild_id != null ? {flags: row.flags ?? null, guild_id: row.guild_id} : {};
+	return row?.flags != null ? {flags: row.flags, guild_id: row.guild_id ?? null} : {};
 }
 
 function mentionBaseline(channelId: ChannelID, marker: ReadStateMarker | null | undefined): MessageID {
@@ -73,7 +75,7 @@ function mentionBaseline(channelId: ChannelID, marker: ReadStateMarker | null | 
 export class ReadStateRepository {
 	async listReadStates(userId: UserID): Promise<Array<ReadState>> {
 		const rows = await fetchMany<ReadStateRow>(FETCH_READ_STATES_CQL, {user_id: userId});
-		return rows.map((row) => new ReadState(row));
+		return (await this.normalizePromotedMarkers(rows)).map((row) => new ReadState(row));
 	}
 
 	async getReadState(userId: UserID, channelId: ChannelID): Promise<ReadState | null> {
@@ -81,7 +83,29 @@ export class ReadStateRepository {
 			user_id: userId,
 			channel_id: channelId,
 		});
-		return row ? new ReadState(row) : null;
+		if (!row) return null;
+		const [normalized] = await this.normalizePromotedMarkers([row]);
+		return new ReadState(normalized!);
+	}
+
+	private async normalizePromotedMarkers(rows: Array<ReadStateRow>): Promise<Array<ReadStateRow>> {
+		const stale = rows.filter((row) => ((row.flags ?? 0) & ReadStateFlags.IS_THREAD) !== 0);
+		if (stale.length === 0) return rows;
+		const metadata = await loadChannelMetas(stale.map((row) => row.channel_id));
+		return Promise.all(
+			rows.map(async (row) => {
+				if (!metadata.get(row.channel_id)?.promoted || ((row.flags ?? 0) & ReadStateFlags.IS_THREAD) === 0) return row;
+				const flags = ((row.flags ?? 0) & ~ReadStateFlags.IS_THREAD) | ReadStateFlags.IS_GUILD_CHANNEL;
+				await executeConditional(
+					ReadStates.conditionalPatchByPk(
+						{user_id: row.user_id, channel_id: row.channel_id},
+						{flags: Db.set(flags), guild_id: Db.clear()},
+						{flags: row.flags ?? null, guild_id: row.guild_id ?? null},
+					),
+				);
+				return {...row, flags, guild_id: null};
+			}),
+		);
 	}
 
 	async upsertReadState(
@@ -121,7 +145,7 @@ export class ReadStateRepository {
 		if (stamp) Object.assign(values, markerColumns(marker));
 		const write = async (): Promise<boolean> => {
 			const patch: Record<string, DbOp<unknown>> = {};
-			for (const [column, value] of Object.entries(values)) patch[column] = Db.set(value);
+			for (const [column, value] of Object.entries(values)) patch[column] = value === null ? Db.clear() : Db.set(value);
 			await upsertOne(ReadStates.patchByPk({user_id: userId, channel_id: channelId}, patch));
 			return true;
 		};

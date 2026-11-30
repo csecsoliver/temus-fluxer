@@ -258,6 +258,10 @@ export class UserRepository {
 		return this.settingsRepo.findAllGuildSettings(userId);
 	}
 
+	mutateGuildSettings(...args: Parameters<UserSettingsRepository['mutateGuildSettings']>) {
+		return this.settingsRepo.mutateGuildSettings(...args);
+	}
+
 	async upsertGuildSettings(settings: UserGuildSettingsRow): Promise<UserGuildSettings> {
 		return this.settingsRepo.upsertGuildSettings(settings);
 	}
@@ -624,20 +628,20 @@ export class UserRepository {
 		return this.recentMentionRepository.deleteAllRecentMentions(userId);
 	}
 
-	async listSavedMessages(userId: UserID, limit?: number, before?: MessageID): Promise<Array<SavedMessage>> {
-		return this.savedMessageRepository.listSavedMessages(userId, limit, before);
+	listSavedMessages(...args: Parameters<SavedMessageRepository['listSavedMessages']>): Promise<Array<SavedMessage>> {
+		return this.savedMessageRepository.listSavedMessages(...args);
 	}
 
 	async countSavedMessages(userId: UserID): Promise<number> {
 		return this.savedMessageRepository.countSavedMessages(userId);
 	}
 
-	async createSavedMessage(userId: UserID, channelId: ChannelID, messageId: MessageID): Promise<SavedMessage> {
-		return this.savedMessageRepository.createSavedMessage(userId, channelId, messageId);
+	createSavedMessage(...args: Parameters<SavedMessageRepository['createSavedMessage']>): Promise<SavedMessage> {
+		return this.savedMessageRepository.createSavedMessage(...args);
 	}
 
-	async deleteSavedMessage(userId: UserID, messageId: MessageID): Promise<void> {
-		return this.savedMessageRepository.deleteSavedMessage(userId, messageId);
+	deleteSavedMessage(...args: Parameters<SavedMessageRepository['deleteSavedMessage']>): Promise<void> {
+		return this.savedMessageRepository.deleteSavedMessage(...args);
 	}
 
 	async deleteAllSavedMessages(userId: UserID): Promise<void> {

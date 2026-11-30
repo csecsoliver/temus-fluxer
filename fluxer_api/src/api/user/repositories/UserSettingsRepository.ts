@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {GuildID, UserID} from '@app/api/BrandedTypes';
-import {deleteOneOrMany, fetchMany, fetchOne} from '@app/api/database/CassandraQueryExecution';
+import {deleteOneOrMany, executeConditional, fetchMany, fetchOne} from '@app/api/database/CassandraQueryExecution';
+import {Db, nextVersion} from '@app/api/database/CassandraTypes';
 import {buildPatchFromData, executeVersionedUpdate} from '@app/api/database/CassandraVersionedUpdate';
 import type {UserGuildSettingsRow, UserSettingsRow} from '@app/api/database/types/UserTypes';
 import {USER_GUILD_SETTINGS_COLUMNS, USER_SETTINGS_COLUMNS} from '@app/api/database/types/UserTypes';
@@ -9,6 +10,7 @@ import {Logger} from '@app/api/Logger';
 import {UserGuildSettings} from '@app/api/models/UserGuildSettings';
 import {UserSettings} from '@app/api/models/UserSettings';
 import {UserGuildSettings as UserGuildSettingsTable, UserSettings as UserSettingsTable} from '@app/api/Tables';
+import {ServiceUnavailableError} from '@fluxer/errors/src/domains/core/ServiceUnavailableError';
 
 const FETCH_USER_SETTINGS_CQL = UserSettingsTable.selectCql({
 	where: UserSettingsTable.where.eq('user_id'),
@@ -65,27 +67,35 @@ export class UserSettingsRepository {
 		return settings ? new UserSettings(settings) : null;
 	}
 
+	async mutateGuildSettings(
+		userId: UserID,
+		guildId: GuildID,
+		mutate: (current: UserGuildSettings | null) => UserGuildSettingsRow | Promise<UserGuildSettingsRow>,
+	): Promise<UserGuildSettings> {
+		const pk = {user_id: userId, guild_id: guildId};
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const current = await this.findGuildSettings(userId, guildId);
+			const previous = current?.toRow() ?? null;
+			const row = {...(await mutate(current)), ...pk, version: nextVersion(previous?.version ?? null)};
+			const applied = previous
+				? await executeConditional(
+						UserGuildSettingsTable.conditionalPatchByPk(
+							pk,
+							{
+								...buildPatchFromData(row, previous, USER_GUILD_SETTINGS_COLUMNS, ['user_id', 'guild_id']),
+								version: Db.set(row.version),
+							},
+							{version: previous.version},
+						),
+					)
+				: await executeConditional(UserGuildSettingsTable.insertIfNotExists(row));
+			if (applied) return new UserGuildSettings(row);
+		}
+		throw new ServiceUnavailableError();
+	}
+
 	async upsertGuildSettings(settings: UserGuildSettingsRow): Promise<UserGuildSettings> {
-		const userId = settings.user_id;
-		const guildId = settings.guild_id;
-		const result = await executeVersionedUpdate<UserGuildSettingsRow, 'user_id' | 'guild_id'>(
-			() =>
-				this.findGuildSettings(userId, guildId)
-					.then((s) => s?.toRow() ?? null)
-					.catch((error) => {
-						Logger.error(
-							{userId: userId.toString(), guildId: guildId.toString(), error},
-							'Failed to fetch guild settings',
-						);
-						throw error;
-					}),
-			(current) => ({
-				pk: {user_id: userId, guild_id: guildId},
-				patch: buildPatchFromData(settings, current, USER_GUILD_SETTINGS_COLUMNS, ['user_id', 'guild_id']),
-			}),
-			UserGuildSettingsTable,
-		);
-		return new UserGuildSettings({...settings, version: result.finalVersion ?? 1});
+		return this.mutateGuildSettings(settings.user_id, settings.guild_id, () => settings);
 	}
 
 	async upsertSettings(settings: UserSettingsRow, base?: UserSettingsRow): Promise<UserSettings> {

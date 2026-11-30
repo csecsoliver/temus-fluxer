@@ -152,11 +152,19 @@ pub fn in_audience(
   wanted: audience.Need,
   candidates: List(Entry),
 ) -> #(GuildState, List(Entry)) {
+  in_audience_checked(state, channel_id, wanted, candidates)
+  |> result.unwrap(#(state, []))
+}
+
+pub fn in_audience_checked(
+  state: GuildState,
+  channel_id: ChannelId,
+  wanted: audience.Need,
+  candidates: List(Entry),
+) -> Result(#(GuildState, List(Entry)), perms.PermsError) {
   let reader = guild_state.perms_reader(state)
-  case perms.audience(reader, channel_id, wanted) {
-    Error(_) -> #(state, [])
-    Ok(found) -> allowed(state, found, candidates)
-  }
+  use found <- result.map(perms.audience(reader, channel_id, wanted))
+  allowed(state, found, candidates)
 }
 
 pub fn allowed(

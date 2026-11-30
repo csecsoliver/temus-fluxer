@@ -33,6 +33,7 @@ import {
 	StartThreadMultipartRequest,
 	StartThreadRequestBody,
 } from '@fluxer/schema/src/domains/channel/ForumRequestSchemas';
+import {PromoteThreadRequest, PromoteThreadResponse} from '@fluxer/schema/src/domains/channel/ThreadPromotionSchemas';
 import {
 	ActiveThreadsResponse,
 	ArchivedThreadsQuery,
@@ -144,6 +145,37 @@ async function parseForumPostBody(ctx: Context<HonoEnv>, channelId: ChannelID): 
 
 export function ThreadController(app: HonoApp) {
 	app.post(
+		'/channels/:channel_id/promote',
+		ChannelThreadsRouteGuard(),
+		RateLimitMiddleware(RateLimitConfigs.CHANNEL_THREAD_PROMOTE),
+		LoginRequired,
+		Validator('param', ChannelIdParam),
+		Validator('json', PromoteThreadRequest),
+		OpenAPI({
+			operationId: 'promote_thread',
+			summary: 'Promote a thread to a channel',
+			description: 'Converts an active thread into a text channel while preserving its ID and message history.',
+			responseSchema: PromoteThreadResponse,
+			statusCode: 200,
+			security: ['botToken', 'sessionToken'],
+			tags: TAGS,
+			experiment: EXPERIMENT,
+		}),
+		async (ctx) => {
+			const {channel_id} = ctx.req.valid('param');
+			const response = await ctx.get('threadService').promotion.promote({
+				channelId: createChannelID(channel_id),
+				user: ctx.get('user'),
+				viewer: viewerFromCtx(ctx),
+				body: ctx.req.valid('json'),
+				requestCache: ctx.get('requestCache'),
+				auditLogReason: ctx.get('auditLogReason') ?? null,
+			});
+			return ctx.json(response);
+		},
+	);
+
+	app.post(
 		'/channels/:channel_id/messages/:message_id/threads',
 		ChannelThreadsRouteGuard(),
 		RateLimitMiddleware(RateLimitConfigs.CHANNEL_THREAD_CREATE),
@@ -154,7 +186,7 @@ export function ThreadController(app: HonoApp) {
 			operationId: 'start_thread_from_message',
 			summary: 'Start a thread from a message',
 			description:
-				'Creates a public thread from an existing message in a text channel. The thread shares the ID of the message, so a message can start one thread.',
+				'Creates a public thread from an existing message in a text channel. Each message can start one thread.',
 			responseSchema: ThreadChannelResponse,
 			statusCode: 201,
 			security: ['botToken', 'sessionToken'],

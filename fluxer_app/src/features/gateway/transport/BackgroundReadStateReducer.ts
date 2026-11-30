@@ -10,6 +10,7 @@ import {
 } from '@app/features/gateway/transport/BackgroundSnapshotSink';
 import {resolveReadStateMention} from '@app/features/read_state/state/read_states/ReadStateMentionMachine';
 import {compareMessageIds, snowflakeTimestamp} from '@app/features/read_state/state/read_states/shared';
+import {toPromotedChannelRow} from '@app/features/threads/utils/ThreadPromotionUtils';
 import {ME} from '@fluxer/constants/src/AppConstants';
 import {
 	ChannelTypes,
@@ -477,14 +478,37 @@ export class BackgroundReadStateReducer implements BackgroundSnapshotSink {
 				this.storeChannel(payload);
 				return;
 			case 'CHANNEL_DELETE':
-			case 'THREAD_DELETE':
 				this.applyChannelDelete(payload);
 				return;
+			case 'THREAD_DELETE': {
+				const knownType = this.channelDetails.get(asString(payload.id) ?? '')?.type ?? null;
+				if (knownType !== null && !THREAD_CHANNEL_TYPES.has(knownType)) {
+					return;
+				}
+				this.applyChannelDelete(payload);
+				return;
+			}
 			case 'THREAD_LIST_SYNC':
 				for (const entry of asArray(payload.threads)) {
 					this.storeChannel(entry);
 				}
 				return;
+			case 'THREAD_PROMOTED': {
+				if (payload.action !== 'upsert') {
+					this.applyChannelDelete({id: payload.channel_id});
+					return;
+				}
+				const channel = asRecord(payload.channel);
+				if (channel === null) {
+					return;
+				}
+				const guildId = asString(channel.guild_id) ?? asString(payload.guild_id);
+				this.storeChannel({
+					...toPromotedChannelRow(channel),
+					...(guildId === null ? {} : {guild_id: guildId}),
+				});
+				return;
+			}
 			case 'GUILD_CREATE':
 				this.seedGuild(payload);
 				return;

@@ -21,6 +21,7 @@ fn visitor(user: Int, tier: table.Tier, since: Int, ip: option.Option(String)) {
     monitor: process.monitor(process.self()),
     adult: False,
     thread_viewer: False,
+    thread_promotion: False,
     operator: False,
     tier:,
     ip_key: ip,

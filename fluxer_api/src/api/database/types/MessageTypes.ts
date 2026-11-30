@@ -123,6 +123,7 @@ export interface MessageCall {
 }
 
 export interface MessageRow {
+	promotion_origin_copy?: boolean | null;
 	channel_id: ChannelID;
 	bucket: number;
 	message_id: MessageID;
@@ -150,6 +151,7 @@ export interface MessageRow {
 }
 
 export const MESSAGE_COLUMNS = [
+	'promotion_origin_copy',
 	'channel_id',
 	'bucket',
 	'message_id',
