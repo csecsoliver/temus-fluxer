@@ -6,7 +6,7 @@ import {
 	SettingsTabSection,
 } from '@app/features/app/components/dialogs/shared/SettingsTabLayout';
 import {GroupDMAvatar} from '@app/features/app/components/shared/GroupDMAvatar';
-import {getStatusTypeLabel} from '@app/features/app/constants/AppConstants';
+import {getStatusTypeLabel, STATUS_PICKER_ORDER} from '@app/features/app/constants/AppConstants';
 import {Channel} from '@app/features/channel/models/Channel';
 import {AvatarStack} from '@app/features/ui/avatars/AvatarStack';
 import {MentionBadge} from '@app/features/ui/components/MentionBadge';
@@ -21,13 +21,7 @@ import type React from 'react';
 import {useMemo} from 'react';
 
 const AVATAR_SIZES_WITH_STATUS: Array<16 | 24 | 32 | 36 | 40 | 48 | 80> = [16, 24, 32, 36, 40, 48, 80];
-const AVATAR_STATUSES: Array<string> = [
-	StatusTypes.ONLINE,
-	StatusTypes.IDLE,
-	StatusTypes.DND,
-	StatusTypes.INVISIBLE,
-	StatusTypes.OFFLINE,
-];
+const AVATAR_STATUSES = [...STATUS_PICKER_ORDER, StatusTypes.OFFLINE];
 const createMockRecipient = (id: string): UserPartial => ({
 	id,
 	username: id,
@@ -61,8 +55,7 @@ export const IndicatorsTab: React.FC = () => {
 					title={<Trans>Status indicators</Trans>}
 					description={
 						<Trans>
-							Visual indicators showing user status, rendered using the same masked status badges as avatars: online,
-							idle, do not disturb, invisible, and offline.
+							Visual indicators showing user status, rendered using the same masked status badges as avatars.
 						</Trans>
 					}
 					data-flx="user.component-gallery-tab.indicators-tab.settings-tab-section"

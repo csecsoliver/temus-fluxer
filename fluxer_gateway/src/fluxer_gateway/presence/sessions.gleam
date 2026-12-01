@@ -340,7 +340,8 @@ pub fn replace_wire(
         <<"]":utf8>>,
       ]),
     )
-  let mobile = best == presence.Online && online_mobile
+  let mobile =
+    { best == presence.Online || best == presence.Blue } && online_mobile
   let afk = !mobile && all_afk && sessions.entries != []
   parts_tree([
     <<"[":utf8>>,
@@ -374,7 +375,9 @@ fn replace_rows(
         Rows(
           best: status_rules.stronger(status, rows.best),
           online_mobile: rows.online_mobile
-            || { e.mobile && status == presence.Online },
+            || {
+            e.mobile && { status == presence.Online || status == presence.Blue }
+          },
           all_afk: rows.all_afk && e.afk,
           parts: [
             <<",":utf8>>,
@@ -401,6 +404,7 @@ fn flags_wire(afk: Bool, mobile: Bool) -> BitArray {
 fn status_tail(value: Status) -> BitArray {
   case value {
     presence.Online -> <<"online\"}":utf8>>
+    presence.Blue -> <<"blue\"}":utf8>>
     presence.Idle -> <<"idle\"}":utf8>>
     presence.Dnd -> <<"dnd\"}":utf8>>
     presence.Invisible -> <<"invisible\"}":utf8>>

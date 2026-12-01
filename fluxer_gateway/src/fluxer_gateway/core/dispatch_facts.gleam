@@ -177,7 +177,7 @@ fn presence(payload: RawJson, fields: Dict(String, RawJson)) -> Detail {
       Presence(
         user: nested_id(fields, "user"),
         online: case string_field(fields, "status") {
-          Some("online") | Some("idle") | Some("dnd") -> True
+          Some("online") | Some("blue") | Some("idle") | Some("dnd") -> True
           _ -> False
         },
         content: pairs

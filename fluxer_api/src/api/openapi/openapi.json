@@ -47369,14 +47369,15 @@
 			},
 			"UserStatusType": {
 				"description": "User online status",
-				"x-enumNames": ["ONLINE", "DND", "IDLE", "INVISIBLE"],
+				"x-enumNames": ["ONLINE", "BLUE", "DND", "IDLE", "INVISIBLE"],
 				"x-enumDescriptions": [
 					"User is online and available",
+					"User is online and available (blue status)",
 					"Do not disturb – notifications are suppressed",
 					"User is away or inactive",
 					"User appears offline but can still receive messages"
 				],
-				"enum": ["online", "dnd", "idle", "invisible"],
+				"enum": ["online", "blue", "dnd", "idle", "invisible"],
 				"type": "string"
 			},
 			"VoiceTurnServer": {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
+	BLUE_DESCRIPTOR,
 	IDLE_DESCRIPTOR,
 	OFFLINE_DESCRIPTOR,
 	ONLINE_DESCRIPTOR,
@@ -57,11 +58,25 @@ export function getOAuth2ScopeDescription(i18n: I18n, scope: OAuth2Scope | strin
 
 const StatusTypeToLabelDescriptorsInternal: Record<StatusType, MessageDescriptor> = {
 	[StatusTypes.ONLINE]: ONLINE_DESCRIPTOR,
+	[StatusTypes.BLUE]: BLUE_DESCRIPTOR,
 	[StatusTypes.DND]: DO_NOT_DISTURB_DESCRIPTOR,
 	[StatusTypes.IDLE]: IDLE_DESCRIPTOR,
 	[StatusTypes.INVISIBLE]: INVISIBLE_DESCRIPTOR,
 	[StatusTypes.OFFLINE]: OFFLINE_DESCRIPTOR,
 };
+
+export const STATUS_PICKER_ORDER = [
+	StatusTypes.ONLINE,
+	StatusTypes.BLUE,
+	StatusTypes.IDLE,
+	StatusTypes.DND,
+	StatusTypes.INVISIBLE,
+] as const;
+export type SelectableStatus = (typeof STATUS_PICKER_ORDER)[number];
+
+export function hasStatusExpiryOptions(status: SelectableStatus): boolean {
+	return status !== StatusTypes.ONLINE && status !== StatusTypes.BLUE;
+}
 
 export function getStatusTypeLabel(i18n: I18n, statusType: StatusType | string): string {
 	const normalized = isStatusType(statusType) ? statusType : normalizeStatus(statusType);

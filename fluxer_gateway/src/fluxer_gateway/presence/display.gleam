@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import fluxer_gateway/core/presence.{
-  type Status, Dnd, Idle, Invisible, Offline, Online,
+  type Status, Blue, Dnd, Idle, Invisible, Offline, Online,
 }
 import fluxer_gateway/presence/status as status_rules
 import gleam/list
@@ -21,6 +21,7 @@ fn status_index(status: Status) -> Int {
     Dnd -> 2
     Invisible -> 3
     Offline -> 4
+    Blue -> 5
   }
 }
 
@@ -45,6 +46,7 @@ pub fn status(display: Display) -> Status {
     1 -> Idle
     2 -> Dnd
     3 -> Invisible
+    5 -> Blue
     _ -> Offline
   }
 }
@@ -62,7 +64,7 @@ pub fn to_int(display: Display) -> Int {
 }
 
 pub fn from_int(value: Int) -> Result(Display, Nil) {
-  case value >= 0 && value < 20 {
+  case value >= 0 && value < 24 {
     True -> Ok(Display(value))
     False -> Error(Nil)
   }
@@ -104,14 +106,17 @@ pub fn add(flat: Flat, session: SessionState, invisible: Bool) -> Flat {
   Flat(
     best: status_rules.stronger(session.status, flat.best),
     online_mobile: flat.online_mobile
-      || { session.status == Online && session.mobile },
+      || {
+      { session.status == Online || session.status == Blue } && session.mobile
+    },
     all_afk: flat.all_afk && session.afk,
     seen: True,
   )
 }
 
 pub fn finish(flat: Flat) -> Display {
-  let is_mobile = flat.best == Online && flat.online_mobile
+  let is_mobile =
+    { flat.best == Online || flat.best == Blue } && flat.online_mobile
   let is_afk = !is_mobile && flat.seen && flat.all_afk
   new(status: flat.best, mobile: is_mobile, afk: is_afk)
 }

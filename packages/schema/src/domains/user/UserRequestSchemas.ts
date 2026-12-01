@@ -323,6 +323,7 @@ const UserStatusType = withOpenApiType(
 	createNamedStringLiteralUnion(
 		[
 			[StatusTypes.ONLINE, 'ONLINE', 'User is online and available'],
+			[StatusTypes.BLUE, 'BLUE', 'User is online and available (blue status)'],
 			[StatusTypes.DND, 'DND', 'Do not disturb – notifications are suppressed'],
 			[StatusTypes.IDLE, 'IDLE', 'User is away or inactive'],
 			[StatusTypes.INVISIBLE, 'INVISIBLE', 'User appears offline but can still receive messages'],

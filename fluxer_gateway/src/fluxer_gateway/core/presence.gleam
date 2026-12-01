@@ -10,6 +10,7 @@ pub type Status {
   Dnd
   Invisible
   Offline
+  Blue
 }
 
 pub opaque type Presence {
@@ -26,6 +27,7 @@ pub opaque type Presence {
 pub fn status_from_wire(text: String) -> Result(Status, Nil) {
   case text {
     "" | "online" -> Ok(Online)
+    "blue" -> Ok(Blue)
     "idle" -> Ok(Idle)
     "dnd" -> Ok(Dnd)
     "invisible" -> Ok(Invisible)
@@ -37,6 +39,7 @@ pub fn status_from_wire(text: String) -> Result(Status, Nil) {
 pub fn status_to_wire(status: Status) -> String {
   case status {
     Online -> "online"
+    Blue -> "blue"
     Idle -> "idle"
     Dnd -> "dnd"
     Invisible -> "invisible"

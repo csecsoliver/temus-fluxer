@@ -149,7 +149,7 @@ Undefined bits are ignored.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| status?<sup>1</sup> | string | The initial status, one of `online`, `idle`, `dnd`, `invisible` or `offline` |
+| status?<sup>1</sup> | string | The initial status, one of `online`, `blue`, `idle`, `dnd`, `invisible` or `offline` |
 | afk? | boolean | Whether the session is away (default false) |
 | mobile? | boolean | Whether the presence is mobile (default false) |
 | custom_status?<sup>2</sup> | ?[custom status](#custom-status-object) object | The custom status this session publishes |
@@ -206,7 +206,7 @@ Opcode `3` replaces the current session presence. Updates over the [Presence Upd
 
 | Field | Type | Description |
 | --- | --- | --- |
-| status | string | The status to publish, one of `online`, `idle`, `dnd`, `invisible` or `offline` |
+| status | string | The status to publish, one of `online`, `blue`, `idle`, `dnd`, `invisible` or `offline` |
 | afk? | boolean | Whether the session is away (default false) |
 | mobile? | boolean | Whether the session is mobile (default false) |
 | custom_status?<sup>1</sup> | ?[custom status](#custom-status-object) object | The custom status that replaces the current one |

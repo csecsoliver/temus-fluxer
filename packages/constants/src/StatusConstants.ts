@@ -4,6 +4,7 @@ import type {ValueOf} from '@fluxer/constants/src/ValueOf';
 
 export const StatusTypes = {
 	ONLINE: 'online',
+	BLUE: 'blue',
 	DND: 'dnd',
 	IDLE: 'idle',
 	INVISIBLE: 'invisible',

@@ -11,7 +11,13 @@ import {
 	type TimeWindowKey,
 	type TimeWindowPreset,
 } from '@app/features/app/config/TimeWindowPresets';
-import {getStatusTypeLabel, STATUS_UNTIL_I_CHANGE_IT_DESCRIPTOR} from '@app/features/app/constants/AppConstants';
+import {
+	getStatusTypeLabel,
+	hasStatusExpiryOptions,
+	type SelectableStatus,
+	STATUS_PICKER_ORDER,
+	STATUS_UNTIL_I_CHANGE_IT_DESCRIPTOR,
+} from '@app/features/app/constants/AppConstants';
 import {openAccountSwitcherModal} from '@app/features/auth/commands/AccountSwitcherModalCommands';
 import {getAccountKey} from '@app/features/auth/state/AccountStorageKey';
 import {useAccountSwitcherLogic} from '@app/features/auth/utils/AccountSwitcherModalUtils';
@@ -74,7 +80,6 @@ import clsx from 'clsx';
 import {observer} from 'mobx-react-lite';
 import React, {useCallback, useMemo, useRef} from 'react';
 
-const STATUS_ORDER = [StatusTypes.ONLINE, StatusTypes.IDLE, StatusTypes.DND, StatusTypes.INVISIBLE];
 const STATUS_EXPIRY_LABEL_MESSAGES: Record<TimeWindowKey, MessageDescriptor> = {
 	...TIME_WINDOW_FOR_LABEL_MESSAGES,
 	never: STATUS_UNTIL_I_CHANGE_IT_DESCRIPTOR,
@@ -87,15 +92,16 @@ interface UserStatusExpiryOption {
 	durationMs: number | null;
 }
 
-const STATUS_DESCRIPTIONS: Record<(typeof STATUS_ORDER)[number], React.ReactNode | null> = {
+const STATUS_DESCRIPTIONS: Record<SelectableStatus, React.ReactNode> = {
 	[StatusTypes.ONLINE]: null,
+	[StatusTypes.BLUE]: null,
 	[StatusTypes.IDLE]: null,
 	[StatusTypes.DND]: <Trans>You won't receive notifications on desktop</Trans>,
 	[StatusTypes.INVISIBLE]: <Trans>You'll appear offline</Trans>,
 };
 
 interface StatusMenuProps {
-	onSelectStatus: (status: (typeof STATUS_ORDER)[number], durationMs: number | null) => void;
+	onSelectStatus: (status: SelectableStatus, durationMs: number | null) => void;
 	onClose: () => void;
 }
 
@@ -112,15 +118,15 @@ const StatusMenu = observer(({onSelectStatus, onClose}: StatusMenuProps) => {
 			})),
 		[isDeveloper],
 	);
-	const handleSelect = (status: (typeof STATUS_ORDER)[number], durationMs: number | null) => {
+	const handleSelect = (status: SelectableStatus, durationMs: number | null) => {
 		onSelectStatus(status, durationMs);
 		onClose();
 		PopoutCommands.close();
 	};
 	return (
 		<div className={styles.statusMenu} data-flx="app.floating.user-area-popout.status-menu.status-menu">
-			{STATUS_ORDER.map((status) => {
-				const hasExpiryOptions = status !== StatusTypes.ONLINE;
+			{STATUS_PICKER_ORDER.map((status) => {
+				const hasExpiryOptions = hasStatusExpiryOptions(status);
 				const description = STATUS_DESCRIPTIONS[status];
 				const rowContent = (
 					<FocusRing offset={-2} data-flx="app.floating.user-area-popout.status-menu.focus-ring">
@@ -351,7 +357,7 @@ export const UserAreaPopout = observer(() => {
 		);
 		PopoutCommands.close();
 	}, []);
-	const handleStatusChange = useCallback((statusType: (typeof STATUS_ORDER)[number], durationMs: number | null) => {
+	const handleStatusChange = useCallback((statusType: SelectableStatus, durationMs: number | null) => {
 		StatusExpiry.setActiveStatusExpiry({
 			status: statusType,
 			durationMs,

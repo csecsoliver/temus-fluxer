@@ -412,6 +412,7 @@ export type ThemeVariableName =
 	| "--spoiler-border-radius"
 	| "--spoiler-overlay-color"
 	| "--spoiler-overlay-hover-color"
+	| "--status-blue"
 	| "--status-danger"
 	| "--status-dnd"
 	| "--status-idle"
@@ -886,6 +887,7 @@ export const THEME_VARIABLES: ReadonlyArray<ThemeVariableDefinition> = [
 	{name: "--spoiler-border-radius", kind: "dimension", groupId: "markup", groupLabel: "Markup & mentions", source: "globals"},
 	{name: "--spoiler-overlay-color", kind: "color", groupId: "markup", groupLabel: "Markup & mentions", source: "color-system"},
 	{name: "--spoiler-overlay-hover-color", kind: "color", groupId: "markup", groupLabel: "Markup & mentions", source: "color-system"},
+	{name: "--status-blue", kind: "color", groupId: "status", groupLabel: "Status indicators", source: "color-system"},
 	{name: "--status-danger", kind: "color", groupId: "status", groupLabel: "Status indicators", source: "color-system"},
 	{name: "--status-dnd", kind: "color", groupId: "status", groupLabel: "Status indicators", source: "color-system"},
 	{name: "--status-idle", kind: "color", groupId: "status", groupLabel: "Status indicators", source: "color-system"},
@@ -1361,6 +1363,7 @@ export const THEME_VARIABLE_NAMES: ReadonlyArray<string> = [
 	"--spoiler-border-radius",
 	"--spoiler-overlay-color",
 	"--spoiler-overlay-hover-color",
+	"--status-blue",
 	"--status-danger",
 	"--status-dnd",
 	"--status-idle",
@@ -1836,6 +1839,7 @@ export const THEME_DARK_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string>
 	"--spoiler-border-radius": "0.375rem",
 	"--spoiler-overlay-color": "rgba(0, 0, 0, 0.2)",
 	"--spoiler-overlay-hover-color": "rgba(0, 0, 0, 0.3)",
+	"--status-blue": "hsl(214, calc(86% * var(--saturation-factor)), 56%)",
 	"--status-danger": "hsl(1, calc(77% * var(--saturation-factor)), 55%)",
 	"--status-dnd": "hsl(0, calc(84% * var(--saturation-factor)), 60%)",
 	"--status-idle": "hsl(45, calc(93% * var(--saturation-factor)), 50%)",
@@ -2311,6 +2315,7 @@ export const THEME_LIGHT_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string
 	"--spoiler-border-radius": "0.375rem",
 	"--spoiler-overlay-color": "rgba(0, 0, 0, 0.1)",
 	"--spoiler-overlay-hover-color": "rgba(0, 0, 0, 0.15)",
+	"--status-blue": "hsl(214, calc(86% * var(--saturation-factor)), 48%)",
 	"--status-danger": "hsl(1, calc(77% * var(--saturation-factor)), 55%)",
 	"--status-dnd": "hsl(359, calc(70% * var(--saturation-factor)), 50%)",
 	"--status-idle": "hsl(45, calc(90% * var(--saturation-factor)), 45%)",

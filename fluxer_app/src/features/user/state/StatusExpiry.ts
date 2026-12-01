@@ -53,6 +53,8 @@ class StatusExpiry {
 		switch (resetsTo) {
 			case 'online':
 				return StatusTypes.ONLINE;
+			case 'blue':
+				return StatusTypes.BLUE;
 			case 'idle':
 				return StatusTypes.IDLE;
 			case 'dnd':
@@ -67,7 +69,7 @@ class StatusExpiry {
 	setActiveStatusExpiry({
 		status,
 		durationMs,
-		fallbackStatus = StatusTypes.ONLINE,
+		fallbackStatus,
 	}: {
 		status: StatusType;
 		durationMs: number | null;
@@ -85,10 +87,11 @@ class StatusExpiry {
 			return;
 		}
 		const expiresAt = new Date(Date.now() + durationMs);
+		const previousStatus = this.activeExpiresAt !== null ? this.activeFallbackStatus : UserSettings.status;
 		UserSettingsCommands.update({
 			status,
 			statusResetsAt: expiresAt.toISOString(),
-			statusResetsTo: fallbackStatus,
+			statusResetsTo: fallbackStatus ?? (previousStatus === StatusTypes.BLUE ? StatusTypes.BLUE : StatusTypes.ONLINE),
 		}).catch((error) => {
 			this.logger.error('Failed to update status with expiry:', error);
 		});

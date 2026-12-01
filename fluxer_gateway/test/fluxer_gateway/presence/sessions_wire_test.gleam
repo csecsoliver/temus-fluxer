@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import fluxer_gateway/core/id
-import fluxer_gateway/core/presence.{type Status, Dnd, Idle, Offline, Online}
+import fluxer_gateway/core/presence.{
+  type Status, Blue, Dnd, Idle, Offline, Online,
+}
 import fluxer_gateway/core/session
 import fluxer_gateway/presence/sessions
 import gleam/bit_array
@@ -97,6 +99,18 @@ pub fn replace_wire_reports_mobile_online_test() {
     <> row(padded(5), False, True, "online")
     <> ","
     <> row(padded(4), True, False, "idle")
+    <> "]"
+}
+
+pub fn replace_wire_flattens_blue_and_online_as_active_test() {
+  let found = table([#(5, Blue, True, True), #(4, Online, True, False)])
+  assert wire(found, False)
+    == "["
+    <> row("all", False, True, "blue")
+    <> ","
+    <> row(padded(5), True, True, "blue")
+    <> ","
+    <> row(padded(4), True, False, "online")
     <> "]"
 }
 

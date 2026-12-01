@@ -37,9 +37,10 @@ function resolveVoiceChannelLabel(channelId: string | null): string | null {
 	return channel?.name ?? null;
 }
 
-function toTrayStatus(status: StatusType): 'online' | 'idle' | 'dnd' | 'invisible' | null {
+function toTrayStatus(status: StatusType): 'online' | 'blue' | 'idle' | 'dnd' | 'invisible' | null {
 	switch (status) {
 		case StatusTypes.ONLINE:
+		case StatusTypes.BLUE:
 		case StatusTypes.IDLE:
 		case StatusTypes.DND:
 		case StatusTypes.INVISIBLE:

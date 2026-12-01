@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
+	BLUE_DESCRIPTOR,
 	CANCEL_DESCRIPTOR,
 	COPIED_DESCRIPTOR,
 	IDLE_DESCRIPTOR,
@@ -724,6 +725,7 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.tray.openSettings': OPEN_SETTINGS_DESCRIPTOR,
 	'desktop.tray.status': STATUS_DESCRIPTOR,
 	'desktop.tray.statusOnline': ONLINE_DESCRIPTOR,
+	'desktop.tray.statusBlue': BLUE_DESCRIPTOR,
 	'desktop.tray.statusIdle': IDLE_DESCRIPTOR,
 	'desktop.tray.statusDnd': DO_NOT_DISTURB_DESCRIPTOR,
 	'desktop.tray.statusInvisible': INVISIBLE_DESCRIPTOR,

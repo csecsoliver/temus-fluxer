@@ -2,7 +2,7 @@
 
 import bouncer_proto/blob
 import fluxer_gateway/core/id
-import fluxer_gateway/core/presence.{Dnd, Idle, Online}
+import fluxer_gateway/core/presence.{Blue, Dnd, Idle, Online}
 import fluxer_gateway/core/raw_json
 import fluxer_gateway/core/session.{SessionRef}
 import fluxer_gateway/handoff/codec
@@ -43,7 +43,7 @@ fn status(text: String) -> custom_status.CustomStatus {
 fn full_request(user: Int) -> protocol.StartRequest {
   let first = scn.fake_session(user, 41)
   let second = scn.fake_session(user, 42)
-  let shown = display.new(status: Dnd, mobile: True, afk: False)
+  let shown = display.new(status: Blue, mobile: True, afk: False)
   let current_version = version.next(version.first(version.new_epoch()))
   let user_wire = raw_json.to_bits(scn.wire_for(user))
   let current =
@@ -100,7 +100,7 @@ fn full_request(user: Int) -> protocol.StartRequest {
         sessions: [
           CarriedSession(
             session: first.ref,
-            status: Online,
+            status: Blue,
             afk: True,
             mobile: False,
           ),
@@ -165,7 +165,7 @@ fn inputs(user: Int) -> List(Input(Nil)) {
   [
     protocol.ConnectSession(
       session: SessionRef(..fake.ref, user: user_id),
-      status: Idle,
+      status: Blue,
       afk: False,
       mobile: True,
       guilds: id_set.from_list([1]),
@@ -181,7 +181,7 @@ fn inputs(user: Int) -> List(Input(Nil)) {
       False,
       custom_status.OpMap(status("{\"text\":\"x\"}")),
     ),
-    protocol.Update(fake.ref.id, Online, False, False, custom_status.OpAbsent),
+    protocol.Update(fake.ref.id, Blue, False, False, custom_status.OpAbsent),
     protocol.Update(fake.ref.id, Online, False, False, custom_status.OpOther),
     protocol.SubscribeTargets(id_set.from_list([7, 8])),
     protocol.UnsubscribeTargets(id_set.from_list([7])),

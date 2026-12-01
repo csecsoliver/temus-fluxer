@@ -261,7 +261,7 @@ pub fn eligible_partners(state: State) -> Set(Int) {
 
 pub fn push_hold(state: State) -> Bool {
   case state.status {
-    presence.Online | presence.Dnd | presence.Invisible ->
+    presence.Online | presence.Blue | presence.Dnd | presence.Invisible ->
       !state.afk && !state.mobile
     _ -> False
   }

@@ -185,3 +185,9 @@ describe('credential id ownership', () => {
 		expect(await repository.getWebAuthnCredential(other, 'orphan-id')).not.toBeNull();
 	});
 });
+
+it('accepts blue for settings status and reset status', async () => {
+	const response = await validateRequest(UserSettingsUpdateRequest, {status: 'blue', status_resets_to: 'blue'});
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({status: 'blue', status_resets_to: 'blue'});
+});

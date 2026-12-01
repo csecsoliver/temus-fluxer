@@ -496,6 +496,7 @@ function buildTrayMenu(): Menu {
 			label: t('desktop.tray.status'),
 			submenu: [
 				statusItem(t('desktop.tray.statusOnline'), 'online'),
+				statusItem(t('desktop.tray.statusBlue'), 'blue'),
 				statusItem(t('desktop.tray.statusIdle'), 'idle'),
 				statusItem(t('desktop.tray.statusDnd'), 'dnd'),
 				statusItem(t('desktop.tray.statusInvisible'), 'invisible'),

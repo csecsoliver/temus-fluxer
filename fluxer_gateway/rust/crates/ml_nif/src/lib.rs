@@ -28,6 +28,7 @@ pub mod atoms {
         immediate,
         deferred,
         online,
+        blue,
         idle,
         dnd,
         invisible,

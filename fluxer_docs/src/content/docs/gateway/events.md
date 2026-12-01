@@ -210,7 +210,7 @@ An unavailable guild has only `id`, `unavailable: true` and, when hidden, `unava
 | Field | Type | Description |
 | --- | --- | --- |
 | session_id | string | Session identifier, or `all` for the combined entry |
-| status | string | `online`, `idle`, `dnd`, `invisible` or `offline` |
+| status | string | `online`, `blue`, `idle`, `dnd`, `invisible` or `offline` |
 | afk | boolean | Whether the session is away |
 | mobile | boolean | Whether the session is mobile |
 
@@ -684,13 +684,13 @@ A visible presence changed. The payload is a [presence object](#presence-object)
 | Field | Type | Description |
 | --- | --- | --- |
 | user | [partial user](/http-api/users/#partial-user-object) object | The user the presence belongs to |
-| status | string | `online`, `idle`, `dnd` or `offline` |
-| mobile | boolean | Whether `status` is `online` and one of the user's online sessions is mobile |
+| status | string | `online`, `blue`, `idle`, `dnd` or `offline` |
+| mobile | boolean | Whether the presence is active and one of the user's online sessions is mobile |
 | afk | boolean | Whether every one of the user's sessions is away, always false when `mobile` is true |
 | custom_status | ?[custom status object](#custom-status-object) | The user's custom status, null when `offline` |
 | guild_id? | snowflake | Guild the presence came through |
 
-`status` is the first of `dnd`, `online` and `idle` that any live session has. An invisible user, or one with no live session, shows as `offline`. A session that loses its connection stops counting after 5 seconds.
+`status` reflects the statuses of the user's live sessions, including `blue` for an active blue presence. An invisible user, or one with no live session, shows as `offline`. A session that loses its connection stops counting after 5 seconds.
 
 #### Custom status object
 

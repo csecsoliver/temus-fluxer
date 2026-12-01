@@ -215,6 +215,10 @@ export const ONLINE_DESCRIPTOR = msg({
 	message: 'Online',
 	comment: 'Generic presence-status label indicating the user is connected and available.',
 });
+export const BLUE_DESCRIPTOR = msg({
+	message: 'Blue',
+	comment: 'Presence status label for the blue version of Online.',
+});
 export const EMAIL_DESCRIPTOR = msg({
 	message: 'Email',
 	comment: 'Generic form-field label for an email address.',

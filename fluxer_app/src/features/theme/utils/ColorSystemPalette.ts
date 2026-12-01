@@ -55,6 +55,7 @@ export const COLOR_FAMILIES: Record<string, ColorFamily> = {
 	link: {hue: 198, saturation: 92, useSaturationFactor: true},
 	accentPurple: {hue: 278, saturation: 85, useSaturationFactor: true},
 	statusOnline: {hue: 152, saturation: 72, useSaturationFactor: true},
+	statusBlue: {hue: 214, saturation: 86, useSaturationFactor: true},
 	legacyDark: {hue: 220, saturation: 13, useSaturationFactor: true},
 	legacyLink: {hue: 210, saturation: 100, useSaturationFactor: true},
 	legacyAccentPurple: {hue: 270, saturation: 80, useSaturationFactor: true},

@@ -23,6 +23,7 @@ pub enum Status {
     #[default]
     Offline,
     Other,
+    Blue,
 }
 
 impl Status {

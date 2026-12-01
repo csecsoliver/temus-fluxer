@@ -37,6 +37,13 @@ pub fn presence_keeps_custom_status_test() {
     == Ok("online")
 }
 
+pub fn presence_update_keeps_blue_test() {
+  let assert codec.Forward(session.PresenceUpdate(normalised)) =
+    codec.route(opcode.PresenceUpdate, data("{\"status\":\"blue\"}"))
+  assert decode.run(normalised, decode.at(["status"], decode.string))
+    == Ok("blue")
+}
+
 pub fn presence_rejects_test() {
   assert codec.presence(data("{}")) == Error(Nil)
   assert codec.presence(data("{\"status\":\"away\"}")) == Error(Nil)

@@ -129,6 +129,13 @@ pub fn the_last_shown_content_is_what_counts_test() {
   shown(view, wire(None, 7, "online", False)).1 |> should.be_false
 }
 
+pub fn a_repeated_blue_update_is_suppressed_test() {
+  let view = presence_view.new()
+  let #(view, first) = shown(view, wire(None, 7, "blue", False))
+  first |> should.be_true
+  shown(view, wire(None, 7, "blue", False)).1 |> should.be_false
+}
+
 pub fn a_direct_offline_update_is_never_swallowed_test() {
   let view = presence_view.new()
   let #(view, first) = shown(view, wire(None, 7, "offline", False))

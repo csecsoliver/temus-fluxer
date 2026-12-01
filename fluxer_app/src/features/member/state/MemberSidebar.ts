@@ -1071,6 +1071,8 @@ class MemberSidebar {
 		switch (status.toLowerCase()) {
 			case 'online':
 				return StatusTypes.ONLINE;
+			case 'blue':
+				return StatusTypes.BLUE;
 			case 'idle':
 				return StatusTypes.IDLE;
 			case 'dnd':

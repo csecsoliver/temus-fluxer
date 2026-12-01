@@ -381,13 +381,7 @@ fn watch_loop(selector, guild_id, inbox, latest: Dict(Int, String)) -> Nil {
 }
 
 fn status_name(status: presence.Status) -> String {
-  case status {
-    presence.Online -> "online"
-    presence.Offline -> "offline"
-    presence.Idle -> "idle"
-    presence.Dnd -> "dnd"
-    presence.Invisible -> "invisible"
-  }
+  presence.status_to_wire(status)
 }
 
 fn command(guild: Int, message: Command) -> Nil {

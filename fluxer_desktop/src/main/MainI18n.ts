@@ -63,6 +63,7 @@ const FALLBACK_STRINGS: Readonly<Record<string, string>> = Object.freeze({
 	'desktop.tray.openSettings': 'Open settings',
 	'desktop.tray.status': 'Status',
 	'desktop.tray.statusOnline': 'Online',
+	'desktop.tray.statusBlue': 'Blue',
 	'desktop.tray.statusIdle': 'Idle',
 	'desktop.tray.statusDnd': 'Do not disturb',
 	'desktop.tray.statusInvisible': 'Invisible',

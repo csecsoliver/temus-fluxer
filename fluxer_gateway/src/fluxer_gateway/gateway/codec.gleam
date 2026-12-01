@@ -186,6 +186,7 @@ pub fn presence(data: Dynamic) -> Result(Dynamic, Nil) {
 fn status(raw: Dynamic) -> Result(String, Nil) {
   case decode.run(raw, decode.string) {
     Ok("") | Ok("online") -> Ok("online")
+    Ok("blue") -> Ok("blue")
     Ok("dnd") -> Ok("dnd")
     Ok("idle") -> Ok("idle")
     Ok("invisible") | Ok("offline") -> Ok("invisible")

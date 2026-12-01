@@ -22,6 +22,10 @@ type Presence = Readonly<{
 
 const ACCOUNT_PRESENCE_INTENT_MAX_AGE_MS = 60 * 1000;
 
+function getEffectiveStatus(status: StatusType, idleSince: number): StatusType {
+	return idleSince > 0 && (status === StatusTypes.ONLINE || status === StatusTypes.BLUE) ? StatusTypes.IDLE : status;
+}
+
 interface LocalPresenceUserSettings {
 	status: StatusType;
 	isHydrated(): boolean;
@@ -92,13 +96,11 @@ class LocalPresence {
 	}
 
 	private applySettings(isMobile: boolean, settings: LocalPresenceUserSettings): void {
-		const userStatus = settings.status;
 		const idleSince = Idle.getIdleSince();
 		const afk = this.syncAfk(isMobile, settings);
-		const effectiveStatus = userStatus === StatusTypes.ONLINE && idleSince > 0 ? StatusTypes.IDLE : userStatus;
 		const normalizedCustomStatus = normalizeCustomStatus(settings.getCustomStatus());
 		this.customStatus = normalizedCustomStatus ? {...normalizedCustomStatus} : null;
-		this.status = effectiveStatus;
+		this.status = getEffectiveStatus(settings.status, idleSince);
 		this.since = idleSince;
 		this.afk = afk;
 		this.mobile = isMobile;
@@ -170,10 +172,8 @@ class LocalPresence {
 			return;
 		}
 		const idleSince = Idle.getIdleSince();
-		const userStatus = this.restoredIntent.status;
-		const effectiveStatus = userStatus === StatusTypes.ONLINE && idleSince > 0 ? StatusTypes.IDLE : userStatus;
 		this.customStatus = this.restoredIntent.customStatus ? {...this.restoredIntent.customStatus} : null;
-		this.status = effectiveStatus;
+		this.status = getEffectiveStatus(this.restoredIntent.status, idleSince);
 		this.since = idleSince;
 		this.afk = this.syncAfk(isMobile, settings);
 		this.mobile = isMobile;

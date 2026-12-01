@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import fluxer_gateway/core/presence
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -82,6 +83,29 @@ pub fn presence_moves_member_into_hoisted_group_test() {
   process.sleep(400)
   let current = h.last_list(h.settle(g, a), current)
   assert h.rows(current) == ["g:online", "1", "g:offline", "2", "3"]
+  assert_consistent(g, current)
+  h.stop(g)
+}
+
+pub fn blue_moves_a_connected_member_into_the_online_group_test() {
+  let g = basic()
+  let _ = h.join(g, 3)
+  h.set_presence(g, h.status(3, presence.Invisible))
+  let #(watcher, first) = subscribed(g, 1)
+  assert h.rows(first) == ["g:online", "1", "g:offline", "2", "3"]
+  h.set_presence(g, h.status(3, presence.Blue))
+  process.sleep(400)
+  let current = h.last_list(h.settle(g, watcher), first)
+  assert h.rows(current) == ["g:online", "3", "1", "g:offline", "2"]
+  assert h.list_counts(current) == #(3, 2)
+  let items = current |> h.ops |> list.flat_map(fn(op) { op.items })
+  let assert [blue] =
+    list.filter(items, fn(item) { h.item_user_ids([item]) == [3] })
+  assert decode.run(
+      blue,
+      decode.at(["member", "presence", "status"], decode.string),
+    )
+    == Ok("blue")
   assert_consistent(g, current)
   h.stop(g)
 }

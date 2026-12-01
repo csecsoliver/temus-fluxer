@@ -124,7 +124,7 @@ pub fn is_online(row: Row) -> Bool {
 
 pub fn is_engaged(row: Row) -> Bool {
   let active_status = case row.status {
-    presence.Online | presence.Dnd -> True
+    presence.Online | presence.Blue | presence.Dnd -> True
     _ -> False
   }
   active_status && !row.afk && !row.mobile

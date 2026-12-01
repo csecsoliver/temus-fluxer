@@ -44,7 +44,7 @@ function getStatusWithTransientFallback(userId: string): StatusType {
 }
 
 function getStatusPriority(status: StatusType): number {
-	const index = GROUP_STATUS_PRIORITY.indexOf(status);
+	const index = GROUP_STATUS_PRIORITY.indexOf(status === StatusTypes.BLUE ? StatusTypes.ONLINE : status);
 	return index === -1 ? GROUP_STATUS_PRIORITY.length : index;
 }
 

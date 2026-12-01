@@ -312,7 +312,7 @@ export interface StreamerModeCaptureAppStatus {
 	processes: Array<StreamerModeCaptureProcess>;
 }
 
-export type TrayPresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible';
+export type TrayPresenceStatus = 'online' | 'blue' | 'idle' | 'dnd' | 'invisible';
 
 export interface TrayRuntimeStatePayload {
 	voiceConnected: boolean;

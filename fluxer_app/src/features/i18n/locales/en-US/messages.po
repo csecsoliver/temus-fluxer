@@ -6658,6 +6658,11 @@ msgstr "Blocked users"
 msgid "Blockquotes"
 msgstr "Blockquotes"
 
+#. Presence status label for the blue version of Online.
+#: src/features/i18n/utils/CommonMessageDescriptors.ts
+msgid "Blue"
+msgstr "Blue"
+
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #: src/features/user/components/settings_utils/search_index/LinkedAccountsIndex.ts
 msgid "Bluesky"
@@ -42578,8 +42583,8 @@ msgid "Visual"
 msgstr "Visual"
 
 #: src/features/user/components/modals/tabs/component_gallery_tab/IndicatorsTab.tsx
-msgid "Visual indicators showing user status, rendered using the same masked status badges as avatars: online, idle, do not disturb, invisible, and offline."
-msgstr "Visual indicators showing user status, rendered using the same masked status badges as avatars: online, idle, do not disturb, invisible, and offline."
+msgid "Visual indicators showing user status, rendered using the same masked status badges as avatars."
+msgstr "Visual indicators showing user status, rendered using the same masked status badges as avatars."
 
 #. Channel type chip label for a voice channel.
 #. Channel type option in the create channel modal.

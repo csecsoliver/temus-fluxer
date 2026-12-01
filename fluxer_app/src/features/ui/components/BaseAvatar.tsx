@@ -149,7 +149,8 @@ export const BaseAvatar = React.forwardRef<HTMLDivElement, BaseAvatarProps>(
 		const animatedMediaPlaybackEnabled = Boolean((shouldPlayAnimated || forceAnimatedPlayback) && hoverAvatarUrl);
 		const normalizedStatus = status == null ? null : normalizeStatus(status);
 		const renderableStatus = resolveRenderableStatus(normalizedStatus);
-		const isMobileOnline = isMobileStatus && renderableStatus === StatusTypes.ONLINE && !isTyping;
+		const isMobileOnline =
+			isMobileStatus && (renderableStatus === StatusTypes.ONLINE || renderableStatus === StatusTypes.BLUE) && !isTyping;
 		const layout = getAvatarStatusLayout(size, isMobileOnline);
 		const hasCustomStatusBadge = customStatusBadge != null;
 		const shouldShowPresenceStatus =

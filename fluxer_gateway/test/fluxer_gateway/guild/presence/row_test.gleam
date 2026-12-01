@@ -60,6 +60,10 @@ pub fn engagement_test() {
     owner(False),
   ))
   assert row.is_engaged(row.from_presence(
+    status(presence.Blue, False, False),
+    owner(False),
+  ))
+  assert row.is_engaged(row.from_presence(
     status(presence.Dnd, False, False),
     owner(False),
   ))

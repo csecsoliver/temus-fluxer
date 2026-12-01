@@ -8,7 +8,13 @@ import {
 	type TimeWindowKey,
 	type TimeWindowPreset,
 } from '@app/features/app/config/TimeWindowPresets';
-import {getStatusTypeLabel, STATUS_UNTIL_I_CHANGE_IT_DESCRIPTOR} from '@app/features/app/constants/AppConstants';
+import {
+	getStatusTypeLabel,
+	hasStatusExpiryOptions,
+	type SelectableStatus,
+	STATUS_PICKER_ORDER,
+	STATUS_UNTIL_I_CHANGE_IT_DESCRIPTOR,
+} from '@app/features/app/constants/AppConstants';
 import DeveloperMode from '@app/features/devtools/state/DeveloperMode';
 import Presence from '@app/features/presence/state/Presence';
 import {BottomSheet} from '@app/features/ui/bottom_sheet/BottomSheet';
@@ -33,9 +39,9 @@ const SET_STATUS_DESCRIPTOR = msg({
 	message: 'Set status',
 	comment: 'Short label in the status change bottom sheet. Keep it concise.',
 });
-const STATUS_ORDER = [StatusTypes.ONLINE, StatusTypes.IDLE, StatusTypes.DND, StatusTypes.INVISIBLE] as const;
-const STATUS_DESCRIPTIONS: Record<(typeof STATUS_ORDER)[number], React.ReactNode | null> = {
+const STATUS_DESCRIPTIONS: Record<SelectableStatus, React.ReactNode> = {
 	[StatusTypes.ONLINE]: null,
+	[StatusTypes.BLUE]: null,
 	[StatusTypes.IDLE]: null,
 	[StatusTypes.DND]: <Trans>You won't receive notifications on desktop</Trans>,
 	[StatusTypes.INVISIBLE]: <Trans>You'll appear offline</Trans>,
@@ -67,7 +73,7 @@ interface StatusChangeBottomSheetProps {
 }
 
 interface StatusItemProps {
-	status: StatusType;
+	status: SelectableStatus;
 	currentStatus: StatusType;
 	expiryOptions: ReadonlyArray<StatusExpiryOption>;
 	onSelect: (status: StatusType, durationMs: number | null) => void;
@@ -77,7 +83,7 @@ const StatusItem = observer(({status, currentStatus, expiryOptions, onSelect}: S
 	const {i18n} = useLingui();
 	const isSelected = currentStatus === status;
 	const description = STATUS_DESCRIPTIONS[status as keyof typeof STATUS_DESCRIPTIONS];
-	const hasExpiryOptions = status !== StatusTypes.ONLINE;
+	const hasExpiryOptions = hasStatusExpiryOptions(status);
 	const [showExpiry, setShowExpiry] = useState(false);
 	const handleSelect = () => {
 		if (hasExpiryOptions) {
@@ -282,7 +288,7 @@ export const StatusChangeBottomSheet = observer(({isOpen, onClose}: StatusChange
 							<Trans>Online status</Trans>
 						</div>
 						<div className={styles.statusContainer} data-flx="user.status-change-bottom-sheet.status-container">
-							{STATUS_ORDER.map((statusType, index, arr) => (
+							{STATUS_PICKER_ORDER.map((statusType, index, arr) => (
 								<React.Fragment key={statusType}>
 									<StatusItem
 										status={statusType}

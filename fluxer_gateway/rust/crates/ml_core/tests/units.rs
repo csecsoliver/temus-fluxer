@@ -2,8 +2,15 @@
 
 use ml_core::casefold;
 use ml_core::casefold_table::{FOLD_BYTES, FOLD_KEYS, FOLD_SPANS};
-use ml_core::{ListKey, Range, Ranges};
+use ml_core::{ListKey, Range, Ranges, Status};
 use perm_core::ChannelId;
+
+#[test]
+fn blue_counts_as_online_when_connected() {
+    assert!(Status::Blue.counts_as_online());
+    assert!(Status::Blue.shown_online(true));
+    assert!(!Status::Blue.shown_online(false));
+}
 
 struct Rng(u64);
 

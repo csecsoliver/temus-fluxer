@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import fluxer_gateway/core/presence.{
-  type Status, Dnd, Idle, Invisible, Offline, Online,
+  type Status, Blue, Dnd, Idle, Invisible, Offline, Online,
 }
 import gleam/list
 import gleam/option.{type Option, None, Some}
 
 pub fn settings_invisible(raw: Option(String)) -> Option(Bool) {
   case raw {
-    Some("online") | Some("idle") | Some("dnd") -> Some(False)
+    Some("online") | Some("blue") | Some("idle") | Some("dnd") -> Some(False)
     Some("invisible") | Some("offline") -> Some(True)
     _ -> None
   }
@@ -17,6 +17,7 @@ pub fn settings_invisible(raw: Option(String)) -> Option(Bool) {
 pub fn to_wire(status: Status) -> String {
   case status {
     Online -> "online"
+    Blue -> "blue"
     Idle -> "idle"
     Dnd -> "dnd"
     Invisible | Offline -> "offline"
@@ -25,7 +26,7 @@ pub fn to_wire(status: Status) -> String {
 
 pub fn is_visible(status: Status) -> Bool {
   case status {
-    Online | Idle | Dnd -> True
+    Online | Blue | Idle | Dnd -> True
     Invisible | Offline -> False
   }
 }
@@ -43,7 +44,8 @@ pub fn stronger(status: Status, best: Status) -> Status {
 
 fn rank(status: Status) -> Int {
   case status {
-    Dnd -> 4
+    Dnd -> 5
+    Blue -> 4
     Online -> 3
     Idle -> 2
     Invisible -> 1

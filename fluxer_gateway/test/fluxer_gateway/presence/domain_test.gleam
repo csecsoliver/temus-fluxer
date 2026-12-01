@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import fluxer_gateway/core/json_tree
-import fluxer_gateway/core/presence.{Dnd, Idle, Invisible, Offline, Online}
+import fluxer_gateway/core/presence.{Blue, Dnd, Idle, Invisible, Offline, Online}
 import fluxer_gateway/core/raw_json
 import fluxer_gateway/presence/custom_status
 import fluxer_gateway/presence/digest
@@ -26,20 +26,47 @@ pub fn status_parse_test() {
   status.to_wire(Invisible) |> should.equal("offline")
 }
 
+pub fn blue_is_a_visible_wire_status_test() {
+  assert presence.status_from_wire("blue") == Ok(Blue)
+  assert presence.status_to_wire(Blue) == "blue"
+  assert presence.visible_status(Blue) == Blue
+  assert presence.is_online(Blue)
+  assert status.settings_invisible(Some("blue")) == Some(False)
+  assert status.to_wire(Blue) == "blue"
+  assert status.is_visible(Blue)
+}
+
 pub fn precedence_test() {
   status.precedence([Idle, Online, Invisible]) |> should.equal(Online)
-  status.precedence([Idle, Dnd]) |> should.equal(Dnd)
+  status.precedence([Idle, Online, Blue]) |> should.equal(Blue)
+  status.precedence([Blue, Online, Idle]) |> should.equal(Blue)
+  status.precedence([Blue, Dnd]) |> should.equal(Dnd)
   status.precedence([]) |> should.equal(Offline)
 }
 
 pub fn display_round_trip_test() {
-  list.each([Online, Idle, Dnd, Invisible, Offline], fn(s) {
-    let shown = display.new(status: s, mobile: True, afk: False)
-    display.status(shown) |> should.equal(s)
-    display.mobile(shown) |> should.be_true
-    display.afk(shown) |> should.be_false
-    display.from_int(display.to_int(shown)) |> should.equal(Ok(shown))
-  })
+  list.each(
+    [
+      #(0, Online),
+      #(4, Idle),
+      #(8, Dnd),
+      #(12, Invisible),
+      #(16, Offline),
+      #(20, Blue),
+    ],
+    fn(pair) {
+      let #(base, s) = pair
+      let shown = display.new(status: s, mobile: True, afk: False)
+      display.status(shown) |> should.equal(s)
+      display.mobile(shown) |> should.be_true
+      display.afk(shown) |> should.be_false
+      display.to_int(shown) |> should.equal(base + 2)
+      display.from_int(base + 2) |> should.equal(Ok(shown))
+    },
+  )
+  let last = display.new(status: Blue, mobile: True, afk: True)
+  assert display.from_int(23) == Ok(last)
+  assert display.from_int(24) == Error(Nil)
 }
 
 pub fn flatten_rules_test() {
@@ -53,6 +80,19 @@ pub fn flatten_rules_test() {
   display.status(hidden) |> should.equal(Invisible)
   display.afk(hidden) |> should.be_true
   display.flatten([], invisible: False) |> should.equal(display.offline())
+}
+
+pub fn blue_flattens_like_active_mobile_presence_test() {
+  let desktop = SessionState(status: Blue, afk: True, mobile: False)
+  let phone = SessionState(status: Online, afk: True, mobile: True)
+  let blue_mobile = SessionState(..phone, status: Blue)
+  let dnd = SessionState(status: Dnd, afk: True, mobile: False)
+  let expected = display.new(status: Blue, mobile: True, afk: False)
+  assert display.flatten([desktop, phone], invisible: False) == expected
+  assert display.flatten([blue_mobile], invisible: False) == expected
+  assert display.external(expected) == expected
+  assert display.flatten([blue_mobile, dnd], invisible: False)
+    == display.new(status: Dnd, mobile: False, afk: True)
 }
 
 pub fn external_display_test() {

@@ -191,6 +191,7 @@ pub fn status(term: Term<'_>, path: &str) -> Decoded<Status> {
     if let Some(found) = atom(term) {
         return match found {
             f if f == atoms::online() => Ok(Status::Online),
+            f if f == atoms::blue() => Ok(Status::Blue),
             f if f == atoms::idle() => Ok(Status::Idle),
             f if f == atoms::dnd() => Ok(Status::Dnd),
             f if f == atoms::invisible() => Ok(Status::Invisible),
