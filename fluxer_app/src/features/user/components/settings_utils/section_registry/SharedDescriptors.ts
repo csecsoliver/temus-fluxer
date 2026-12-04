@@ -27,6 +27,14 @@ export const INDICATOR_DESCRIPTOR = msg({
 	message: 'Indicator',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
+export const CUSTOM_TYPING_INDICATOR_DESCRIPTOR = msg({
+	message: 'Custom typing indicator phrase',
+	comment: 'Label for the custom phrase appended to the user’s name in their typing indicator.',
+});
+export const CUSTOM_TYPING_INDICATOR_DESCRIPTION = msg({
+	message: 'Others see this phrase after your name when you’re the only one typing. Leave it blank to use the default.',
+	comment: 'Description of the custom typing indicator setting.',
+});
 export const KEYBOARD_HINTS_DESCRIPTOR = msg({
 	message: 'Keyboard hints',
 	comment: 'Toggle label and settings search entry for controlling tooltip keyboard shortcut hints.',

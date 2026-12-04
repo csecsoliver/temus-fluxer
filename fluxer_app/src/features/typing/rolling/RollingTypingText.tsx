@@ -3,6 +3,7 @@
 import styles from '@app/features/channel/components/TypingUsers.module.css';
 import type {Channel} from '@app/features/channel/models/Channel';
 import GuildMembers from '@app/features/member/state/GuildMembers';
+import RollingTypingStore from '@app/features/typing/rolling/RollingTypingStore';
 import {TYPING_ROLLING_MAX_NAMES} from '@app/features/typing/rolling/TypingSendThrottle';
 import {getTypingTierText} from '@app/features/typing/utils/TypingTierText';
 import type {User} from '@app/features/user/models/User';
@@ -35,17 +36,26 @@ function getTypistName(user: User, channel: Channel): string {
 	return NicknameUtils.getNickname(user, channel.guildId ?? null);
 }
 
-function getTypingNames(typingUsers: ReadonlyArray<User>, channel: Channel): ReactNode {
-	const [a, b, c] = typingUsers.slice(0, TYPING_ROLLING_MAX_NAMES).map((user) => (
+export function getDefaultSingleTypingText(i18n: I18n, name: string): string {
+	return i18n._(ONE_TYPIST_DESCRIPTOR, {a: name});
+}
+
+function renderTypistName(user: User, channel: Channel): ReactNode {
+	return (
 		<span
 			key={user.id}
+			dir="auto"
 			className={styles.username}
 			style={{color: GuildMembers.getMember(channel.guildId ?? '', user.id)?.getColorString()}}
 			data-flx="channel.typing-users.get-typing-text.username"
 		>
 			{getTypistName(user, channel)}
 		</span>
-	));
+	);
+}
+
+function getTypingNames(typingUsers: ReadonlyArray<User>, channel: Channel): ReactNode {
+	const [a, b, c] = typingUsers.slice(0, TYPING_ROLLING_MAX_NAMES).map((user) => renderTypistName(user, channel));
 	if (typingUsers.length === 1) {
 		return <Trans>{a} is typing...</Trans>;
 	}
@@ -75,6 +85,16 @@ export function getRollingTypingText(
 	if (typingUsers.length > TYPING_ROLLING_MAX_NAMES) {
 		return getTypingTierText(i18n, typingUsers.length);
 	}
+	const customText =
+		typingUsers.length === 1 ? RollingTypingStore.getCustomText(channel.id, typingUsers[0].id) : undefined;
+	if (customText) {
+		return (
+			<>
+				{renderTypistName(typingUsers[0], channel)}{' '}
+				<bdi data-flx="typing.rolling-typing-text.get-rolling-typing-text.custom-text">{customText}</bdi>
+			</>
+		);
+	}
 	if (overflowing) {
 		return i18n._(MULTIPLE_PEOPLE_ARE_TYPING_DESCRIPTOR);
 	}
@@ -90,7 +110,8 @@ export function getRollingTypingAnnouncement(i18n: I18n, typingUsers: ReadonlyAr
 	}
 	const [a, b, c] = typingUsers.map((user) => getTypistName(user, channel));
 	if (typingUsers.length === 1) {
-		return i18n._(ONE_TYPIST_DESCRIPTOR, {a});
+		const customText = RollingTypingStore.getCustomText(channel.id, typingUsers[0].id);
+		return customText ? `${a} ${customText}` : getDefaultSingleTypingText(i18n, a);
 	}
 	if (typingUsers.length === 2) {
 		return i18n._(TWO_TYPISTS_DESCRIPTOR, {a, b});

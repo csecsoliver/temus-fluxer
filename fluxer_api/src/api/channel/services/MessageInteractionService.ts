@@ -8,9 +8,16 @@ import {MessagePinService} from '@app/api/channel/services/interaction/MessagePi
 import {MessageReactionService} from '@app/api/channel/services/interaction/MessageReactionService';
 import {MessageReadStateService} from '@app/api/channel/services/interaction/MessageReadStateService';
 import {MessageChannelAuthService} from '@app/api/channel/services/message/MessageChannelAuthService';
+import {ensureTextChannel, isOperationDisabled} from '@app/api/channel/services/message/MessageHelpers';
 import type {MessagePersistenceService} from '@app/api/channel/services/message/MessagePersistenceService';
 import {maskThreadArtifactsFor} from '@app/api/channel/services/message/ThreadMessageResponses';
 import {assertThreadAllowed} from '@app/api/channel/services/thread/ThreadDenials';
+import {
+	channelToContentWarningView,
+	computeEffectiveChannelNsfw,
+	guildResponseToContentWarningView,
+} from '@app/api/channel/utils/EffectiveContentWarning';
+import {SYSTEM_USER_ID} from '@app/api/constants/Core';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
 import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
@@ -19,16 +26,29 @@ import type {ISnowflakeService} from '@app/api/infrastructure/ISnowflakeService'
 import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {Channel} from '@app/api/models/Channel';
+import type {User} from '@app/api/models/User';
+import {isAccountLimited} from '@app/api/user/AccountLimit';
+import {canTierPerform, NO_TIER_CONTEXT} from '@app/api/user/AccountTier';
 import {
 	assertMayStartConversation,
 	getNewConversationLimit,
 	oneToOneDmRecipient,
 } from '@app/api/user/NewConversationLimit';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
+import {systemDmsHidden} from '@app/api/user/services/SystemDmMessage';
+import {isDirectDeliverySuppressed} from '@app/api/user/UserHelpers';
+import {canUserAccessNsfwContent} from '@app/api/utils/AgeUtils';
 import {assertGuildMemberCanCommunicate} from '@app/api/utils/GuildCommunicationUtils';
+import {checkGuildVerificationWithResponse} from '@app/api/utils/GuildVerificationUtils';
+import {TierGatedActions} from '@fluxer/constants/src/AccountTierConstants';
 import {ChannelTypes, Permissions} from '@fluxer/constants/src/ChannelConstants';
+import {GuildOperations} from '@fluxer/constants/src/GuildConstants';
 import {threadWriteBlock} from '@fluxer/constants/src/ThreadPermissionUtils';
+import {UserFlags} from '@fluxer/constants/src/UserConstants';
+import {CannotSendMessagesToUserError} from '@fluxer/errors/src/domains/channel/CannotSendMessagesToUserError';
+import {CommunityMemberDmsDisabledError} from '@fluxer/errors/src/domains/channel/CommunityMemberDmsDisabledError';
 import {InvalidChannelTypeError} from '@fluxer/errors/src/domains/channel/InvalidChannelTypeError';
+import {ForbiddenError} from '@fluxer/errors/src/domains/core/ForbiddenError';
 import {NewConversationsLimitedError} from '@fluxer/errors/src/domains/user/NewConversationsLimitedError';
 import type {ChannelPinResponse, MessageResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import type {UserPartialResponse} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
@@ -80,24 +100,79 @@ export class MessageInteractionService {
 	}
 
 	async startTyping({
-		userId,
+		user,
 		channelId,
 		viewer,
+		customText,
 	}: {
-		userId: UserID;
+		user: User;
 		viewer: ThreadViewer;
 		channelId: ChannelID;
+		customText?: string;
 	}): Promise<AuthenticatedChannel> {
+		const userId = user.id;
 		const authChannel = await this.authService.getChannelAuthenticated({userId, channelId, viewer});
-		if (authChannel.channel.isThreadOnly()) throw new InvalidChannelTypeError();
+		const {channel, guild, member, thread} = authChannel;
+		if (channel.isThreadOnly()) throw new InvalidChannelTypeError();
 		await authChannel.checkPermission(Permissions.SEND_MESSAGES);
-		assertGuildMemberCanCommunicate(authChannel.member);
-		if (authChannel.thread) {
-			assertThreadAllowed(threadWriteBlock('send', authChannel.thread.actor));
+		assertGuildMemberCanCommunicate(member);
+		if (thread) {
+			assertThreadAllowed(threadWriteBlock('send', thread.actor));
 		}
-		if (!authChannel.guild && (await this.startsNewConversation(authChannel.channel, userId))) return authChannel;
-		await this.readStateService.startTyping({authChannel, userId});
+		if (!guild && (await this.startsNewConversation(channel, userId))) return authChannel;
+		ensureTextChannel(channel);
+		if (isOperationDisabled(guild, GuildOperations.TYPING_EVENTS)) return authChannel;
+
+		const phrase = customText && (await this.canAuthorTypingText(user, authChannel)) ? customText : undefined;
+		await this.readStateService.startTyping({channel, userId, customText: phrase});
 		return authChannel;
+	}
+
+	private async canAuthorTypingText(
+		user: User,
+		{channel, guild, member, thread}: AuthenticatedChannel,
+	): Promise<boolean> {
+		if (!user.isBot && user.id !== SYSTEM_USER_ID && !(user.flags & UserFlags.HAS_SESSION_STARTED)) return false;
+		if (channel.type === ChannelTypes.DM_PERSONAL_NOTES) return true;
+		if (isAccountLimited(user) || !canTierPerform(user, TierGatedActions.MESSAGE, NO_TIER_CONTEXT)) return false;
+		if (user.contentHiddenSince !== null && user.contentHiddenSince.getTime() <= Date.now()) return false;
+
+		try {
+			if (guild) {
+				if (!member || isOperationDisabled(guild, GuildOperations.SEND_MESSAGE)) return false;
+				checkGuildVerificationWithResponse({user, guild, member});
+				if (!canUserAccessNsfwContent(user)) {
+					const source = thread?.parent ?? channel;
+					const category =
+						source.nsfwOverride === null && source.parentId
+							? await this.channelRepository.channelData.findUnique(source.parentId)
+							: null;
+					if (
+						computeEffectiveChannelNsfw(
+							channelToContentWarningView(source),
+							category && channelToContentWarningView(category),
+							guildResponseToContentWarningView(guild),
+						)
+					)
+						return false;
+				}
+			} else {
+				if (user.id !== SYSTEM_USER_ID && (await systemDmsHidden())) return false;
+				if (channel.type === ChannelTypes.DM) {
+					if (isDirectDeliverySuppressed(user)) return false;
+					await this.authService.validateDMSendPermissions({channel, userId: user.id});
+				}
+			}
+		} catch (error) {
+			if (
+				error instanceof ForbiddenError ||
+				error instanceof CannotSendMessagesToUserError ||
+				error instanceof CommunityMemberDmsDisabledError
+			)
+				return false;
+			throw error;
+		}
+		return true;
 	}
 
 	async getChannelPins({

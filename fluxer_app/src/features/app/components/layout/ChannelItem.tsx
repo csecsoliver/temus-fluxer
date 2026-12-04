@@ -646,39 +646,37 @@ export const ChannelItem = observer(
 					{className: clsx(styles.channelItemIcon, channelIconStateClass)},
 					channelIconOptions,
 				);
-		const typingIndicatorNode =
+		const showTypingIndicator =
 			!channelIsCategory &&
 			typingUsers.length > 0 &&
 			channelTypingIndicatorMode !== ChannelTypingIndicatorMode.HIDDEN &&
-			!isSelected ? (
-				<Tooltip
-					text={() => (
-						<span className={styles.typingTooltip} data-flx="app.channel-item.typing-tooltip">
-							{getTypingText(i18n, typingUsers, channel)}
-						</span>
-					)}
-					data-flx="app.channel-item.tooltip"
-				>
-					<div className={styles.channelTypingIndicator} data-flx="app.channel-item.channel-typing-indicator">
-						<Typing
-							className={styles.typingIndicatorIcon}
-							size={20}
-							data-flx="app.channel-item.typing-indicator-icon"
+			!isSelected;
+		const typingText = showTypingIndicator ? getTypingText(i18n, typingUsers, channel) : null;
+		const typingIndicatorNode = showTypingIndicator ? (
+			<Tooltip
+				text={() => (
+					<span className={styles.typingTooltip} data-flx="app.channel-item.typing-tooltip">
+						{typingText}
+					</span>
+				)}
+				data-flx="app.channel-item.tooltip"
+			>
+				<div className={styles.channelTypingIndicator} data-flx="app.channel-item.channel-typing-indicator">
+					<Typing className={styles.typingIndicatorIcon} size={20} data-flx="app.channel-item.typing-indicator-icon" />
+					{channelTypingIndicatorMode === ChannelTypingIndicatorMode.AVATARS && (
+						<AvatarStack
+							size={12}
+							maxVisible={5}
+							className={styles.typingAvatars}
+							users={typingUsers}
+							guildId={channel.guildId}
+							channelId={channel.id}
+							data-flx="app.channel-item.typing-avatars"
 						/>
-						{channelTypingIndicatorMode === ChannelTypingIndicatorMode.AVATARS && (
-							<AvatarStack
-								size={12}
-								maxVisible={5}
-								className={styles.typingAvatars}
-								users={typingUsers}
-								guildId={channel.guildId}
-								channelId={channel.id}
-								data-flx="app.channel-item.typing-avatars"
-							/>
-						)}
-					</div>
-				</Tooltip>
-			) : null;
+					)}
+				</div>
+			</Tooltip>
+		) : null;
 		const categoryCaretNode = channelIsCategory ? (
 			<CaretDownIcon
 				weight="bold"

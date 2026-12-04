@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+.typingIndicatorForm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-2);
+}
+
+.typingIndicatorDescription,
+.typingIndicatorPreview {
+	margin: 0;
+	font-size: 0.875rem;
+	line-height: 1.25rem;
+	color: var(--text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.typingIndicatorPreviewLabel {
+	display: block;
+	font-size: 0.75rem;
+}
+
+.typingIndicatorSave {
+	align-self: flex-start;
+}

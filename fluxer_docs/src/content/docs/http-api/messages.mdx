@@ -1426,6 +1426,14 @@ The rate limit is 30 requests per 10 seconds, on the `channel:reactions::channel
 
 Shows that you're typing, and Fluxer sends [Typing Start](/gateway/events/#typing-start). In a guild channel you need `SEND_MESSAGES`, or `SEND_MESSAGES_IN_THREADS` in a thread.
 
+### Optional JSON body
+
+| Field | Type | Description |
+| --- | --- | --- |
+| custom_text? | string | A single-line typing phrase of up to 80 UTF-16 code units after trimming. Control characters and explicit bidirectional controls are disallowed. |
+
+Fluxer trims leading and trailing whitespace. An omitted or empty phrase uses the default typing indicator. If you can type but don't have access to write messages in the channel, Fluxer also uses the default indicator. You can omit the entire request body.
+
 ### Response body
 
 | Field | Type | Description |
@@ -1441,7 +1449,7 @@ Fluxer only returns this body during a slowmode cooldown, and only to a session 
 | --- | --- | --- |
 | 200 | response body | You're typing and slowmode is counting down |
 | 204 | empty | You're typing |
-| 400 | [error response](/http-api/#error-response) | `INVALID_CHANNEL_TYPE` for a forum or media channel |
+| 400 | [error response](/http-api/#error-response) | Invalid request body, or `INVALID_CHANNEL_TYPE` for a forum or media channel |
 
 The rate limit is 20 requests per 10 seconds, on the `channel:typing::channel_id` bucket.
 

@@ -12413,6 +12413,11 @@ msgstr "Custom translator"
 msgid "Custom translators"
 msgstr "Custom translators"
 
+#. Label for the custom phrase appended to the user’s name in their typing indicator.
+#: src/features/user/components/settings_utils/section_registry/SharedDescriptors.ts
+msgid "Custom typing indicator phrase"
+msgstr "Custom typing indicator phrase"
+
 #. Developer tools debug menu label. Internal-only surface for developers; translators may keep this terse.
 #: src/features/channel/components/channel_header_components/developer_tools/DeveloperToolsShared.ts
 msgid "Custom value"
@@ -15690,6 +15695,10 @@ msgstr "Enter a reason for the ban"
 #: src/features/user/components/modals/tabs/component_gallery_tab/ComponentGalleryTabInputsTab.tsx
 msgid "Enter a secure password"
 msgstr "Enter a secure password"
+
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
+msgid "Enter a single line of plain text."
+msgstr "Enter a single line of plain text."
 
 #. Error under the "Site address" field in Settings > Themes when the text is not a valid https web address.
 #: src/features/theme_settings/components/TrustedSitesSettings.tsx
@@ -20716,6 +20725,11 @@ msgstr "IP address authorized"
 #: src/features/moderation/components/report/OptionDescriptors.ts
 msgid "Ireland"
 msgstr "Ireland"
+
+#. Example custom typing indicator phrase. This fragment appears after the user’s display name.
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
+msgid "is composing a reply…"
+msgstr "is composing a reply…"
 
 #. Setup wizard title for choosing between many communities and a single community.
 #: src/features/app/components/setup/SetupPolicySteps.tsx
@@ -27070,6 +27084,11 @@ msgstr "Other people can only see your current UTC offset when you choose to sha
 #: src/features/ui/action_menu/MessageContextMenu.tsx
 msgid "Other reaction…"
 msgstr "Other reaction…"
+
+#. Description of the custom typing indicator setting.
+#: src/features/user/components/settings_utils/section_registry/SharedDescriptors.ts
+msgid "Others see this phrase after your name when you’re the only one typing. Leave it blank to use the default."
+msgstr "Others see this phrase after your name when you’re the only one typing. Leave it blank to use the default."
 
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #: src/features/user/components/settings_utils/section_registry/AccountSecuritySections.ts

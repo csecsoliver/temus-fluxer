@@ -54,6 +54,7 @@ message SyncedPreferences {
   AnnouncementPromptsState announcement_prompts = 116;
   DoubleTapAction double_tap_action = 117;
   SwipeAction swipe_right_to_left_action = 118;
+  TypingIndicatorSettings typing_indicator = 119;
 
 }
 
@@ -282,6 +283,10 @@ message ChannelFrecencyState {
 
 message ChatInputSettings {
   optional bool convert_emoticons = 1;
+}
+
+message TypingIndicatorSettings {
+  string custom_text = 1;
 }
 
 enum DoubleTapAction {

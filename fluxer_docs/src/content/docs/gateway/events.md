@@ -859,6 +859,7 @@ A user started typing. The [Lazy Request](/gateway/commands/#lazy-request) `typi
 | channel_id | snowflake | Channel the user is typing in |
 | user_id | snowflake | User that started typing |
 | timestamp | integer | Unix seconds when typing started |
+| custom_text? | string | The trimmed custom typing phrase, when supplied by a user with access to write messages in the channel. If absent, use the default typing indicator. |
 | guild_id? | snowflake | Guild the channel belongs to |
 | member? | [guild member](/http-api/guild-members/#guild-member-object) object | The typing user's member object, in a guild channel |
 

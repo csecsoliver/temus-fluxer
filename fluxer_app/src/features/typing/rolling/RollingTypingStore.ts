@@ -9,7 +9,7 @@ import {action, computed, type IComputedValue, makeObservable, type ObservableMa
 
 type RollingTypingOrigin = 'local' | 'gateway';
 
-type RollingTypingEntry = Readonly<{confirmed: boolean}>;
+type RollingTypingEntry = Readonly<{confirmed: boolean; customText?: string}>;
 
 const LOCAL_ENTRY: RollingTypingEntry = Object.freeze({confirmed: false});
 const CONFIRMED_ENTRY: RollingTypingEntry = Object.freeze({confirmed: true});
@@ -38,7 +38,7 @@ class RollingTypingStore {
 		makeObservable<this, 'expire'>(this, {start: action, remove: action, reset: action, expire: action});
 	}
 
-	start(channelId: string, userId: string, origin: RollingTypingOrigin): void {
+	start(channelId: string, userId: string, origin: RollingTypingOrigin, customText?: string): void {
 		const key = timerKey(channelId, userId);
 		const previousTimer = this.timers.get(key);
 		if (previousTimer !== undefined) {
@@ -49,14 +49,15 @@ class RollingTypingStore {
 		const confirmed = origin === 'gateway';
 		const existingEntries = this.entries.get(channelId);
 		const existing = existingEntries?.get(userId);
-		if (existing !== undefined && (existing.confirmed || !confirmed)) {
+		if (existing !== undefined && (!confirmed || (existing.confirmed && existing.customText === customText))) {
 			return;
 		}
 		const channelEntries = existingEntries ?? observable.map<string, RollingTypingEntry>(undefined, {deep: false});
 		if (existingEntries === undefined) {
 			this.entries.set(channelId, channelEntries);
 		}
-		channelEntries.set(userId, confirmed ? CONFIRMED_ENTRY : LOCAL_ENTRY);
+		const entry = confirmed ? CONFIRMED_ENTRY : LOCAL_ENTRY;
+		channelEntries.set(userId, confirmed && customText ? {confirmed, customText} : entry);
 	}
 
 	remove(channelId: string, userId: string): void {
@@ -93,6 +94,10 @@ class RollingTypingStore {
 
 	isTyping(channelId: string, userId: string): boolean {
 		return this.entries.get(channelId)?.has(userId) ?? false;
+	}
+
+	getCustomText(channelId: string, userId: string): string | undefined {
+		return this.entries.get(channelId)?.get(userId)?.customText;
 	}
 
 	isMemberListTyping(channelId: string, userId: string, currentUserId: string | null | undefined): boolean {

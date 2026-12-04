@@ -22,6 +22,7 @@ import {Validator} from '@app/api/Validator';
 import {TierGatedActions} from '@fluxer/constants/src/AccountTierConstants';
 import {SudoVerificationSchema} from '@fluxer/schema/src/domains/auth/AuthSchemas';
 import {TypingCooldownResponse} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
+import {TypingIndicatorRequest} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import {
 	ChannelIdMessageIdAttachmentIdParam,
 	ChannelIdMessageIdParam,
@@ -494,25 +495,29 @@ export function MessageController(app: HonoApp) {
 		RateLimitMiddleware(RateLimitConfigs.CHANNEL_TYPING),
 		LoginRequired,
 		Validator('param', ChannelIdParam),
+		Validator('json', TypingIndicatorRequest),
 		OpenAPI({
 			operationId: 'indicate_typing',
 			summary: 'Indicate typing activity',
+			requestSchema: TypingIndicatorRequest,
+			requestBodyRequired: false,
 			responseSchema: TypingCooldownResponse,
 			statusCode: [200, 204],
 			security: ['botToken', 'bearerToken', 'sessionToken'],
 			tags: ['Channels', 'Messages'],
 			description:
-				'Notifies other users in the channel that you are actively typing. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.',
+				'Notifies other users in the channel that you are actively typing. The TYPING_START event includes a nonblank custom_text phrase when you have access to write messages. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.',
 		}),
 		async (ctx) => {
 			const user = ctx.get('user');
 			const viewer = viewerFromCtx(ctx);
 			const channelId = createChannelID(ctx.req.valid('param').channel_id);
+			const {custom_text: customText} = ctx.req.valid('json');
 			if (!isPersonalNotesChannelId({userId: user.id, channelId})) {
 				assertTierAllows(user, TierGatedActions.TYPING, NO_TIER_CONTEXT);
 			}
 			const channelService = ctx.get('channelService');
-			const auth = await channelService.interactions.startTyping({viewer, userId: user.id, channelId});
+			const auth = await channelService.interactions.startTyping({viewer, user, channelId, customText});
 			const cooldown = await channelService.getTypingCooldown({user, viewer, auth});
 			return cooldown ? ctx.json(cooldown, 200) : ctx.body(null, 204);
 		},

@@ -7012,7 +7012,7 @@
 						"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
 					}
 				},
-				"description": "Notifies other users in the channel that you are actively typing. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.",
+				"description": "Notifies other users in the channel that you are actively typing. The TYPING_START event includes a nonblank custom_text phrase when you have access to write messages. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.",
 				"security": [{"botToken": []}, {"sessionToken": []}],
 				"parameters": [
 					{
@@ -7022,7 +7022,11 @@
 						"schema": {"description": "The ID of the channel", "$ref": "#/components/schemas/SnowflakeType"},
 						"description": "The ID of the channel"
 					}
-				]
+				],
+				"requestBody": {
+					"required": false,
+					"content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypingIndicatorRequest"}}}
+				}
 			}
 		},
 		"/channels/{channel_id}/users/@me/threads/archived/private": {
@@ -48239,6 +48243,15 @@
 					"This community is for adults only.",
 					"You're not previewing this community anymore."
 				]
+			},
+			"TypingIndicatorRequest": {
+				"type": "object",
+				"properties": {"custom_text": {"$ref": "#/components/schemas/TypingIndicatorTextSchema"}}
+			},
+			"TypingIndicatorTextSchema": {
+				"type": "string",
+				"maxLength": 80,
+				"description": "Optional single-line typing phrase. Leading and trailing whitespace is trimmed. An empty phrase uses the default."
 			}
 		},
 		"securitySchemes": {

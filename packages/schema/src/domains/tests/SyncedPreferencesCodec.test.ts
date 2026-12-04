@@ -23,6 +23,7 @@ import {
 	DoubleTapAction,
 	ReactionEmojiSchema,
 	SwipeAction,
+	TypingIndicatorSettingsSchema,
 } from '@fluxer/schema/src/gen/fluxer/user/preferences/v1/preferences_pb';
 import {describe, expect, it} from 'vitest';
 
@@ -87,6 +88,16 @@ describe('SyncedPreferencesCodec', () => {
 		const decoded = decodeSyncedPreferences(encodeSyncedPreferences(original));
 		expect(equals(SyncedPreferencesSchema, decoded, original)).toBe(true);
 		expect(decoded.chatInput?.convertEmoticons).toBe(true);
+	});
+	it('round-trips a custom typing indicator and an explicitly cleared phrase', () => {
+		const original = create(SyncedPreferencesSchema, {
+			typingIndicator: create(TypingIndicatorSettingsSchema, {customText: 'is writing a reply…'}),
+		});
+		const decoded = decodeSyncedPreferences(encodeSyncedPreferences(original));
+		expect(decoded.typingIndicator?.customText).toBe('is writing a reply…');
+		original.typingIndicator = create(TypingIndicatorSettingsSchema);
+		expect(decodeSyncedPreferences(encodeSyncedPreferences(original)).typingIndicator?.customText).toBe('');
+		expect(decodeSyncedPreferences('').typingIndicator).toBeUndefined();
 	});
 	it('round-trips a unicode and a custom double tap reaction', () => {
 		const unicode = create(SyncedPreferencesSchema, {

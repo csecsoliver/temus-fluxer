@@ -2,6 +2,7 @@
 
 import {Endpoints} from '@app/features/app/constants/Endpoints';
 import Authentication from '@app/features/auth/state/Authentication';
+import ChatInputSettings from '@app/features/messaging/state/ChatInputSettings';
 import {http} from '@app/features/platform/transport/RestTransport';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {decideComposerTyping} from '@app/features/typing/rolling/RollingComposerTypingGate';
@@ -101,7 +102,8 @@ class RollingTypingSender {
 
 	private async postTyping(channelId: string): Promise<void> {
 		try {
-			await http.post(Endpoints.CHANNEL_TYPING(channelId));
+			const customText = ChatInputSettings.customTypingIndicatorText;
+			await http.post(Endpoints.CHANNEL_TYPING(channelId), customText ? {body: {custom_text: customText}} : undefined);
 		} catch (error) {
 			logger.error(`Failed to send typing indicator to channel ${channelId}:`, error);
 		}
