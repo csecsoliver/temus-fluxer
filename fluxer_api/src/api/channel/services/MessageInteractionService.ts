@@ -23,8 +23,10 @@ import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {ISnowflakeService} from '@app/api/infrastructure/ISnowflakeService';
+import {Logger} from '@app/api/Logger';
 import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
+import {getInstanceConfigRepository} from '@app/api/middleware/ServiceSingletons';
 import type {Channel} from '@app/api/models/Channel';
 import type {User} from '@app/api/models/User';
 import {isAccountLimited} from '@app/api/user/AccountLimit';
@@ -50,6 +52,7 @@ import {CommunityMemberDmsDisabledError} from '@fluxer/errors/src/domains/channe
 import {InvalidChannelTypeError} from '@fluxer/errors/src/domains/channel/InvalidChannelTypeError';
 import {ForbiddenError} from '@fluxer/errors/src/domains/core/ForbiddenError';
 import {NewConversationsLimitedError} from '@fluxer/errors/src/domains/user/NewConversationsLimitedError';
+import type {TypingIndicatorsConfig} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import type {ChannelPinResponse, MessageResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import type {UserPartialResponse} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 
@@ -104,11 +107,15 @@ export class MessageInteractionService {
 		channelId,
 		viewer,
 		customText,
+		typingIndicatorsConfig,
+		hasMessageSendCooldown,
 	}: {
 		user: User;
 		viewer: ThreadViewer;
 		channelId: ChannelID;
 		customText?: string;
+		typingIndicatorsConfig?: TypingIndicatorsConfig;
+		hasMessageSendCooldown?: (authChannel: AuthenticatedChannel) => Promise<boolean>;
 	}): Promise<AuthenticatedChannel> {
 		const userId = user.id;
 		const authChannel = await this.authService.getChannelAuthenticated({userId, channelId, viewer});
@@ -123,9 +130,36 @@ export class MessageInteractionService {
 		ensureTextChannel(channel);
 		if (isOperationDisabled(guild, GuildOperations.TYPING_EVENTS)) return authChannel;
 
-		const phrase = customText && (await this.canAuthorTypingText(user, authChannel)) ? customText : undefined;
+		const phrase = await this.resolveTypingText({
+			customText,
+			user,
+			authChannel,
+			typingIndicatorsConfig,
+			hasMessageSendCooldown,
+		});
 		await this.readStateService.startTyping({channel, userId, customText: phrase});
 		return authChannel;
+	}
+
+	private async resolveTypingText({
+		customText,
+		user,
+		authChannel,
+		typingIndicatorsConfig,
+		hasMessageSendCooldown,
+	}: {
+		customText?: string;
+		user: User;
+		authChannel: AuthenticatedChannel;
+		typingIndicatorsConfig?: TypingIndicatorsConfig;
+		hasMessageSendCooldown?: (authChannel: AuthenticatedChannel) => Promise<boolean>;
+	}): Promise<string | undefined> {
+		if (!customText) return undefined;
+		const config = typingIndicatorsConfig ?? (await getInstanceConfigRepository().getTypingIndicatorsConfig());
+		if (config.presets.includes(customText)) return customText;
+		if (!config.allow_custom_text) return undefined;
+		if (hasMessageSendCooldown && (await hasMessageSendCooldown(authChannel))) return undefined;
+		return (await this.canAuthorTypingText(user, authChannel)) ? customText : undefined;
 	}
 
 	private async canAuthorTypingText(
@@ -170,7 +204,8 @@ export class MessageInteractionService {
 				error instanceof CommunityMemberDmsDisabledError
 			)
 				return false;
-			throw error;
+			Logger.warn({error, userId: user.id, channelId: channel.id}, 'Falling back to default typing indicator');
+			return false;
 		}
 		return true;
 	}

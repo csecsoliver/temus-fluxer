@@ -173,6 +173,12 @@ import {
 } from '@fluxer/schema/src/domains/admin/PushRelaySchemas';
 import {type VoiceP2pConfig, VoiceP2pConfigSchema} from '@fluxer/schema/src/domains/admin/VoiceP2pSchemas';
 import {
+	DEFAULT_TYPING_INDICATOR_PRESETS,
+	normalizeTypingIndicatorPresets,
+	type TypingIndicatorsConfig,
+	TypingIndicatorsConfigSchema,
+} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
+import {
 	type ExperimentDeliveryConfig,
 	ExperimentDeliveryConfigSchema,
 } from '@fluxer/schema/src/domains/experiment/ExperimentSchemas';
@@ -196,6 +202,7 @@ const GATEWAY_ROLLOUT_CONFIG_KEY = 'gateway_rollout_config';
 const PUSH_RELAY_CONFIG_KEY = 'push_service_delivery_config';
 const DOMAIN_MIGRATION_CONFIG_KEY = 'domain_migration_config';
 const VOICE_P2P_CONFIG_KEY = 'voice_p2p_config';
+const TYPING_INDICATORS_CONFIG_KEY = 'typing_indicators_config';
 const DISTRIBUTION_PRICING_CONFIG_KEY = 'distribution_pricing_config';
 const CAPTCHA_CONFIG_KEY = 'captcha_config';
 const AUTH_CONFIG_KEY = 'auth_config';
@@ -591,6 +598,7 @@ type StoredConfigSection =
 	| 'push relay'
 	| 'domain migration'
 	| 'voice p2p'
+	| 'typing indicators'
 	| 'distribution pricing'
 	| 'captcha'
 	| 'auth'
@@ -822,6 +830,27 @@ function parseStoredDomainMigrationConfig(raw: string | null): DomainMigrationCo
 
 function parseStoredVoiceP2pConfig(raw: string | null): VoiceP2pConfig {
 	return parseStoredConfigOrDefault(VoiceP2pConfigSchema, raw, 'voice p2p');
+}
+
+export function defaultTypingIndicatorsConfig(): TypingIndicatorsConfig {
+	return {
+		presets: [...DEFAULT_TYPING_INDICATOR_PRESETS],
+		allow_custom_text: false,
+	};
+}
+
+function parseStoredTypingIndicatorsConfig(raw: string | null): TypingIndicatorsConfig {
+	if (raw === null) return defaultTypingIndicatorsConfig();
+	const value = readStoredConfigValue(raw, 'typing indicators');
+	if (!isJsonRecord(value)) {
+		Logger.warn({config: 'typing indicators'}, 'Invalid stored typing indicators config, using defaults');
+		return defaultTypingIndicatorsConfig();
+	}
+	const presets = Array.isArray(value.presets)
+		? normalizeTypingIndicatorPresets(value.presets.filter((entry): entry is string => typeof entry === 'string'))
+		: [...DEFAULT_TYPING_INDICATOR_PRESETS];
+	const allow_custom_text = typeof value.allow_custom_text === 'boolean' ? value.allow_custom_text : false;
+	return {presets, allow_custom_text};
 }
 
 function parseStoredDistributionPricingConfig(raw: string | null): DistributionPricingConfig {
@@ -1905,6 +1934,7 @@ export class InstanceConfigRepository {
 		parseStoredPushRelayConfig(snapshot.get(PUSH_RELAY_CONFIG_KEY) ?? null);
 		parseStoredDomainMigrationConfig(snapshot.get(DOMAIN_MIGRATION_CONFIG_KEY) ?? null);
 		parseStoredVoiceP2pConfig(snapshot.get(VOICE_P2P_CONFIG_KEY) ?? null);
+		parseStoredTypingIndicatorsConfig(snapshot.get(TYPING_INDICATORS_CONFIG_KEY) ?? null);
 		setDistributionPricingConfig(
 			parseStoredDistributionPricingConfig(snapshot.get(DISTRIBUTION_PRICING_CONFIG_KEY) ?? null),
 		);
@@ -2294,6 +2324,31 @@ export class InstanceConfigRepository {
 		return this.updateStoredConfig(VOICE_P2P_CONFIG_KEY, (raw) =>
 			validateStoredConfig(VoiceP2pConfigSchema, update(parseStoredVoiceP2pConfig(raw)), 'voice p2p'),
 		);
+	}
+
+	async getTypingIndicatorsConfig(): Promise<TypingIndicatorsConfig> {
+		const raw = await this.getConfig(TYPING_INDICATORS_CONFIG_KEY);
+		return parseStoredTypingIndicatorsConfig(raw);
+	}
+
+	async setTypingIndicatorsConfig(config: TypingIndicatorsConfig): Promise<void> {
+		await this.updateTypingIndicatorsConfig(() => config);
+	}
+
+	updateTypingIndicatorsConfig(
+		update: (current: TypingIndicatorsConfig) => TypingIndicatorsConfig,
+	): Promise<TypingIndicatorsConfig> {
+		return this.updateStoredConfig(TYPING_INDICATORS_CONFIG_KEY, (raw) => {
+			const next = update(parseStoredTypingIndicatorsConfig(raw));
+			return validateStoredConfig(
+				TypingIndicatorsConfigSchema,
+				{
+					presets: normalizeTypingIndicatorPresets(next.presets),
+					allow_custom_text: next.allow_custom_text,
+				},
+				'typing indicators',
+			);
+		});
 	}
 
 	async getDistributionPricingConfig(): Promise<DistributionPricingConfig> {

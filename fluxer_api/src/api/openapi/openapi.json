@@ -7012,7 +7012,7 @@
 						"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
 					}
 				},
-				"description": "Notifies other users in the channel that you are actively typing. The TYPING_START event includes a nonblank custom_text phrase when you have access to write messages. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.",
+				"description": "Notifies other users in the channel that you are actively typing. The TYPING_START event includes a visible custom_text phrase when it matches an instance preset, or when the instance allows custom typing text and the user can write messages without an active slowmode cooldown; otherwise Fluxer omits custom_text. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.",
 				"security": [{"botToken": []}, {"sessionToken": []}],
 				"parameters": [
 					{
@@ -39783,6 +39783,10 @@
 						"maxItems": 1000,
 						"type": "array",
 						"items": {"type": "string"}
+					},
+					"typing_indicators": {
+						"description": "Typing indicator presets and whether arbitrary custom typing indicator phrases are allowed on this instance",
+						"$ref": "#/components/schemas/TypingIndicatorsConfigSchema"
 					}
 				},
 				"required": [
@@ -48249,9 +48253,31 @@
 				"properties": {"custom_text": {"$ref": "#/components/schemas/TypingIndicatorTextSchema"}}
 			},
 			"TypingIndicatorTextSchema": {
+				"description": "Optional single-line visible typing phrase. Leading/trailing whitespace is trimmed and internal whitespace is collapsed. An empty phrase uses the default.",
 				"type": "string",
-				"maxLength": 80,
-				"description": "Optional single-line typing phrase. Leading and trailing whitespace is trimmed. An empty phrase uses the default."
+				"maxLength": 160
+			},
+			"TypingIndicatorsConfigSchema": {
+				"type": "object",
+				"properties": {
+					"presets": {
+						"maxItems": 50,
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 80,
+							"description": "Single-line visible typing indicator preset phrase"
+						},
+						"description": "Admin-managed list of premade typing indicator phrases users can select"
+					},
+					"allow_custom_text": {
+						"type": "boolean",
+						"description": "Whether users may also enter arbitrary custom typing indicator phrases outside the premade list"
+					}
+				},
+				"required": ["presets", "allow_custom_text"],
+				"additionalProperties": false
 			}
 		},
 		"securitySchemes": {

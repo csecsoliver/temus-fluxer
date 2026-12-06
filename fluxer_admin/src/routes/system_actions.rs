@@ -5,10 +5,11 @@ use crate::{
         client::AdminApiClient,
         types::{
             CAPTCHA_COST_RANGE, CAPTCHA_MAX_COUNTER_RANGE, CaptchaConfigUpdateRequest,
-            GatewayRolloutConfigUpdateRequest, GatewayRolloutMode,
-            InstanceAttachmentDecayUpdateRequest, InstanceConfigUpdateRequest,
+            DEFAULT_TYPING_INDICATOR_PRESETS, GatewayRolloutConfigUpdateRequest,
+            GatewayRolloutMode, InstanceAttachmentDecayUpdateRequest, InstanceConfigUpdateRequest,
             InstanceMediaUpdateRequest, InstanceRegistrationConfigUpdateRequest,
-            PushRelayConfigUpdateRequest, RegistrationMode, VoiceE2eeScope,
+            PushRelayConfigUpdateRequest, RegistrationMode, TYPING_INDICATOR_PRESETS_MAX_COUNT,
+            TYPING_INDICATOR_TEXT_MAX_LENGTH, TypingIndicatorsConfigUpdateRequest, VoiceE2eeScope,
         },
     },
     config::AdminConfig,
@@ -233,6 +234,10 @@ pub async fn instance_config_post(
             "update_voice_p2p" => {
                 experiments::build_voice_p2p_update(&form).map_err(FlashData::error)
             }
+            "update_typing_indicators" => {
+                build_typing_indicators_update(&form).map_err(FlashData::error)
+            }
+            "reset_typing_indicator_presets" => Ok(build_typing_indicator_presets_reset()),
             "update_captcha" => build_captcha_update(&form).map_err(FlashData::error),
             "update_accounts" => accounts::build_accounts_update(&form).map_err(FlashData::error),
             "update_guild_visits" => {
@@ -567,5 +572,253 @@ fn build_media_access_update(form: &MultiValueForm) -> InstanceConfigUpdateReque
                 .map(|value| value == "true"),
         }),
         ..Default::default()
+    }
+}
+
+fn build_typing_indicators_update(
+    form: &MultiValueForm,
+) -> Result<InstanceConfigUpdateRequest, String> {
+    let raw = form.first("typing_indicator_presets").unwrap_or_default();
+    let mut presets = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in raw.lines() {
+        let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() {
+            continue;
+        }
+        if normalized.encode_utf16().count() > TYPING_INDICATOR_TEXT_MAX_LENGTH {
+            return Err(format!(
+                "Typing indicator preset \"{normalized}\" exceeds {TYPING_INDICATOR_TEXT_MAX_LENGTH} characters."
+            ));
+        }
+        if seen.insert(normalized.clone()) {
+            presets.push(normalized);
+        }
+    }
+    if presets.len() > TYPING_INDICATOR_PRESETS_MAX_COUNT {
+        return Err(format!(
+            "At most {TYPING_INDICATOR_PRESETS_MAX_COUNT} typing indicator presets are allowed (found {}).",
+            presets.len()
+        ));
+    }
+    let allow_custom_text = form.bool_value("typing_indicator_allow_custom_text");
+    Ok(InstanceConfigUpdateRequest {
+        typing_indicators: Some(TypingIndicatorsConfigUpdateRequest {
+            presets: Some(presets),
+            allow_custom_text: Some(allow_custom_text),
+        }),
+        ..Default::default()
+    })
+}
+
+fn build_typing_indicator_presets_reset() -> InstanceConfigUpdateRequest {
+    InstanceConfigUpdateRequest {
+        typing_indicators: Some(TypingIndicatorsConfigUpdateRequest {
+            presets: Some(
+                DEFAULT_TYPING_INDICATOR_PRESETS
+                    .iter()
+                    .map(|preset| (*preset).to_owned())
+                    .collect(),
+            ),
+            allow_custom_text: None,
+        }),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod typing_indicator_tests {
+    use super::*;
+
+    fn form(body: &str) -> MultiValueForm {
+        MultiValueForm::parse(body.as_bytes())
+    }
+
+    fn encode(presets: &str, allow_custom_text: Option<&str>) -> MultiValueForm {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        serializer.append_pair("typing_indicator_presets", presets);
+        if let Some(value) = allow_custom_text {
+            serializer.append_pair("typing_indicator_allow_custom_text", value);
+        }
+        form(&serializer.finish())
+    }
+
+    fn update_of(request: InstanceConfigUpdateRequest) -> TypingIndicatorsConfigUpdateRequest {
+        request
+            .typing_indicators
+            .expect("typing_indicators update should be present")
+    }
+
+    #[test]
+    fn trims_and_collapses_whitespace() {
+        let request = build_typing_indicators_update(&encode(
+            "  is   meowing...  \r\n\tis\t barking...\t\n",
+            None,
+        ))
+        .expect("valid presets");
+        assert_eq!(
+            update_of(request).presets,
+            Some(vec!["is meowing...".to_owned(), "is barking...".to_owned()])
+        );
+    }
+
+    #[test]
+    fn skips_blank_lines() {
+        let request = build_typing_indicators_update(&encode("\n  \nis cooking...\n\n\t\n", None))
+            .expect("valid presets");
+        assert_eq!(
+            update_of(request).presets,
+            Some(vec!["is cooking...".to_owned()])
+        );
+    }
+
+    #[test]
+    fn deduplicates_after_normalization_preserving_order() {
+        let request =
+            build_typing_indicators_update(&encode("is a\nis  b\nis   a\n is b \nis c", None))
+                .expect("valid presets");
+        assert_eq!(
+            update_of(request).presets,
+            Some(vec![
+                "is a".to_owned(),
+                "is b".to_owned(),
+                "is c".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn empty_input_yields_empty_preset_list() {
+        let request = build_typing_indicators_update(&form("")).expect("empty is allowed");
+        assert_eq!(update_of(request).presets, Some(Vec::new()));
+    }
+
+    #[test]
+    fn accepts_preset_at_max_length() {
+        let preset = "a".repeat(TYPING_INDICATOR_TEXT_MAX_LENGTH);
+        let request = build_typing_indicators_update(&encode(&preset, None)).expect("at limit");
+        assert_eq!(update_of(request).presets, Some(vec![preset]));
+    }
+
+    #[test]
+    fn rejects_preset_over_max_length() {
+        let preset = "a".repeat(TYPING_INDICATOR_TEXT_MAX_LENGTH + 1);
+        let error = build_typing_indicators_update(&encode(&preset, None))
+            .expect_err("over limit should fail");
+        assert!(error.contains("exceeds"), "unexpected error: {error}");
+        assert!(error.contains(&TYPING_INDICATOR_TEXT_MAX_LENGTH.to_string()));
+    }
+
+    #[test]
+    fn max_length_is_measured_after_whitespace_collapse() {
+        let padded = format!(
+            "  {}     {}  ",
+            "a".repeat(TYPING_INDICATOR_TEXT_MAX_LENGTH / 2),
+            "b".repeat(TYPING_INDICATOR_TEXT_MAX_LENGTH / 2 - 1)
+        );
+        assert!(build_typing_indicators_update(&encode(&padded, None)).is_ok());
+    }
+
+    #[test]
+    fn max_length_counts_utf16_code_units() {
+        // Each emoji is 2 UTF-16 code units, so 41 of them exceed 80.
+        let preset = "😀".repeat(TYPING_INDICATOR_TEXT_MAX_LENGTH / 2 + 1);
+        assert!(build_typing_indicators_update(&encode(&preset, None)).is_err());
+        let preset = "😀".repeat(TYPING_INDICATOR_TEXT_MAX_LENGTH / 2);
+        assert!(build_typing_indicators_update(&encode(&preset, None)).is_ok());
+    }
+
+    #[test]
+    fn accepts_max_preset_count() {
+        let body = (0..TYPING_INDICATOR_PRESETS_MAX_COUNT)
+            .map(|i| format!("is thing {i}..."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = build_typing_indicators_update(&encode(&body, None)).expect("at limit");
+        assert_eq!(
+            update_of(request).presets.map(|p| p.len()),
+            Some(TYPING_INDICATOR_PRESETS_MAX_COUNT)
+        );
+    }
+
+    #[test]
+    fn rejects_too_many_presets() {
+        let body = (0..=TYPING_INDICATOR_PRESETS_MAX_COUNT)
+            .map(|i| format!("is thing {i}..."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = build_typing_indicators_update(&encode(&body, None))
+            .expect_err("over count should fail");
+        assert!(error.contains("At most"), "unexpected error: {error}");
+        assert!(error.contains(&TYPING_INDICATOR_PRESETS_MAX_COUNT.to_string()));
+    }
+
+    #[test]
+    fn duplicates_do_not_count_towards_max_count() {
+        let mut lines: Vec<String> = (0..TYPING_INDICATOR_PRESETS_MAX_COUNT)
+            .map(|i| format!("is thing {i}..."))
+            .collect();
+        lines.push("is   thing 0...".to_owned());
+        let request =
+            build_typing_indicators_update(&encode(&lines.join("\n"), None)).expect("deduped");
+        assert_eq!(
+            update_of(request).presets.map(|p| p.len()),
+            Some(TYPING_INDICATOR_PRESETS_MAX_COUNT)
+        );
+    }
+
+    #[test]
+    fn allow_custom_text_checkbox_states() {
+        for (field, expected) in [
+            (None, false),
+            (Some("1"), true),
+            (Some("on"), true),
+            (Some("true"), true),
+            (Some("0"), false),
+            (Some(""), false),
+        ] {
+            let request =
+                build_typing_indicators_update(&encode("is a", field)).expect("valid presets");
+            assert_eq!(
+                update_of(request).allow_custom_text,
+                Some(expected),
+                "field value {field:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_only_sets_typing_indicators() {
+        let request = build_typing_indicators_update(&encode("is a", Some("1"))).expect("valid");
+        let json = serde_json::to_value(&request).expect("serializable");
+        let object = json.as_object().expect("object");
+        assert_eq!(object.len(), 1, "unexpected fields: {object:?}");
+        assert_eq!(
+            json["typing_indicators"],
+            serde_json::json!({ "presets": ["is a"], "allow_custom_text": true })
+        );
+    }
+
+    #[test]
+    fn reset_restores_defaults_and_leaves_custom_text_untouched() {
+        let update = update_of(build_typing_indicator_presets_reset());
+        let expected: Vec<String> = DEFAULT_TYPING_INDICATOR_PRESETS
+            .iter()
+            .map(|preset| (*preset).to_owned())
+            .collect();
+        assert_eq!(update.presets, Some(expected));
+        assert_eq!(update.allow_custom_text, None);
+    }
+
+    #[test]
+    fn default_presets_satisfy_validation_limits() {
+        assert!(DEFAULT_TYPING_INDICATOR_PRESETS.len() <= TYPING_INDICATOR_PRESETS_MAX_COUNT);
+        for preset in DEFAULT_TYPING_INDICATOR_PRESETS {
+            assert!(preset.encode_utf16().count() <= TYPING_INDICATOR_TEXT_MAX_LENGTH);
+            assert_eq!(
+                *preset,
+                preset.split_whitespace().collect::<Vec<_>>().join(" ")
+            );
+        }
     }
 }

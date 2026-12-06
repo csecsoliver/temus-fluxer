@@ -40,10 +40,15 @@ import {
 	type InstanceServices,
 	type InstanceSetup,
 	type InstanceSso,
+	type InstanceTypingIndicators,
 	PUSH_DELIVERY_MODES,
 	REGISTRATION_MODES,
 } from '@fluxer/instance_bootstrap/src/Types';
 import type {LimitConfigSnapshot, LimitConfigWireFormat, LimitFilter, LimitRule} from '@fluxer/limits/src/LimitTypes';
+import {
+	DEFAULT_TYPING_INDICATOR_PRESETS,
+	normalizeTypingIndicatorPresets,
+} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import {EXPERIMENT_BUCKET_RESOLUTION} from '@fluxer/schema/src/domains/experiment/ExperimentBucket';
 import {INSTALL_METHODS} from '@fluxer/schema/src/domains/instance/InstanceSchemas';
 
@@ -160,6 +165,7 @@ export interface InstanceDiscoveryDocument {
 	readonly customBadgesVersion?: string | null;
 	readonly builtInGuildBadgeImages?: InstanceBuiltInGuildBadgeImages;
 	readonly hiddenBuiltInGuildBadges?: InstanceHiddenBuiltInGuildBadges;
+	readonly typingIndicators?: InstanceTypingIndicators;
 }
 
 interface InstanceDiscoveryAttempt {
@@ -327,7 +333,25 @@ export function parseInstanceDiscoveryDocument(payload: unknown): InstanceDiscov
 		customBadgesVersion: readNonEmptyString(source, 'custom_badges_version'),
 		builtInGuildBadgeImages: parseBuiltInGuildBadgeImages(source.built_in_guild_badge_images),
 		hiddenBuiltInGuildBadges: parseHiddenBuiltInGuildBadges(source.hidden_built_in_guild_badges),
+		typingIndicators: parseInstanceTypingIndicators(source.typing_indicators),
 	};
+}
+
+export function defaultInstanceTypingIndicators(): InstanceTypingIndicators {
+	return {
+		presets: [...DEFAULT_TYPING_INDICATOR_PRESETS],
+		allow_custom_text: false,
+	};
+}
+
+export function parseInstanceTypingIndicators(value: unknown): InstanceTypingIndicators {
+	const record = asRecord(value);
+	if (record == null) return defaultInstanceTypingIndicators();
+	const presets = Array.isArray(record.presets)
+		? normalizeTypingIndicatorPresets(record.presets.filter((entry): entry is string => typeof entry === 'string'))
+		: [...DEFAULT_TYPING_INDICATOR_PRESETS];
+	const allow_custom_text = record.allow_custom_text === true;
+	return {presets, allow_custom_text};
 }
 
 async function requestInstanceDiscovery(

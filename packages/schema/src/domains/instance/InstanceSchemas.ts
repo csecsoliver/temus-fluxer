@@ -24,6 +24,7 @@ import {
 import {CustomBadgeCursorType, CustomBadgePositionType} from '@fluxer/schema/src/domains/admin/AdminBadgeSchemas';
 import {DomainMigrationDiscoveryResponse} from '@fluxer/schema/src/domains/admin/DomainMigrationSchemas';
 import {SsoStatusResponse} from '@fluxer/schema/src/domains/auth/AuthSchemas';
+import {TypingIndicatorsConfigSchema} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import {createQueryIntegerType} from '@fluxer/schema/src/primitives/QueryValidators';
 import {
 	createNamedStringLiteralUnion,
@@ -584,6 +585,9 @@ export const WellKnownFluxerResponse = z.object({
 		.describe(
 			'Origins of every voice server endpoint, such as wss://voice.example.com, for content security policies. Voice servers that share a domain are listed once as a wildcard, such as wss://*.example.com',
 		),
+	typing_indicators: TypingIndicatorsConfigSchema.optional().describe(
+		'Typing indicator presets and whether arbitrary custom typing indicator phrases are allowed on this instance',
+	),
 });
 
 export type WellKnownFluxerResponse = z.infer<typeof WellKnownFluxerResponse>;

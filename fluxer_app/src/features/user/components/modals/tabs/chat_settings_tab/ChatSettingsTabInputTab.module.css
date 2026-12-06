@@ -3,11 +3,57 @@
 .typingIndicatorForm {
 	display: flex;
 	flex-direction: column;
-	gap: var(--spacing-2);
+	gap: var(--spacing-3);
+}
+
+.typingIndicatorHeader {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-1);
+}
+
+.typingIndicatorLabel {
+	font-size: 0.875rem;
+	font-weight: 600;
+	color: var(--text-primary);
+}
+
+.typingIndicatorPresetGrid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--spacing-1-5, 6px);
+}
+
+.typingIndicatorPresetButton {
+	appearance: none;
+	border: 1px solid var(--border-subtle, var(--background-modifier-accent));
+	border-radius: var(--radius-md, 6px);
+	background: var(--background-secondary);
+	color: var(--text-normal, var(--text-primary));
+	padding: 6px 10px;
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+	cursor: pointer;
+	transition:
+		background-color 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease;
+}
+
+.typingIndicatorPresetButton:hover {
+	background: var(--background-modifier-hover);
+}
+
+.typingIndicatorPresetButtonSelected {
+	border-color: var(--brand-experiment, var(--text-link));
+	background: var(--background-modifier-selected);
+	color: var(--text-primary);
+	font-weight: 600;
 }
 
 .typingIndicatorDescription,
-.typingIndicatorPreview {
+.typingIndicatorPreview,
+.typingIndicatorNote {
 	margin: 0;
 	font-size: 0.875rem;
 	line-height: 1.25rem;
@@ -18,6 +64,25 @@
 .typingIndicatorPreviewLabel {
 	display: block;
 	font-size: 0.75rem;
+}
+
+.typingIndicatorCustomSection {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-2);
+}
+
+.typingIndicatorFooterRow {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: var(--spacing-2);
+}
+
+.typingIndicatorCounter {
+	font-size: 0.75rem;
+	color: var(--text-muted, var(--text-secondary));
+	white-space: nowrap;
 }
 
 .typingIndicatorSave {

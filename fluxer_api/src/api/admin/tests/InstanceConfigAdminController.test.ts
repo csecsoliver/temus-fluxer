@@ -10,7 +10,7 @@ import type {ApiTestHarness} from '@app/api/test/ApiTestHarness';
 import {createApiTestHarness} from '@app/api/test/ApiTestHarness';
 import {InMemoryCassandraQueryExecutor} from '@app/api/test/InMemoryCassandraQueryExecutor';
 import {HTTP_STATUS} from '@app/api/test/TestConstants';
-import {createBuilder} from '@app/api/test/TestRequestBuilder';
+import {createBuilder, createBuilderWithoutAuth} from '@app/api/test/TestRequestBuilder';
 import {AdminACLs} from '@fluxer/constants/src/AdminACLs';
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
 import type {InstanceConfigResponse} from '@fluxer/schema/src/domains/admin/AdminSchemas';
@@ -18,6 +18,7 @@ import {
 	type LegacyPushServiceDeliveryWire,
 	toLegacyPushServiceDeliveryWire,
 } from '@fluxer/schema/src/domains/admin/PushRelaySchemas';
+import {DEFAULT_TYPING_INDICATOR_PRESETS} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 const PUSH_RELAY_CONFIG_KEY = 'push_service_delivery_config';
@@ -73,6 +74,41 @@ describe('instance config admin PATCH under concurrent writes', () => {
 			standalone_forwarding: true,
 			config_version: 2,
 		});
+	});
+
+	it('updates typing_indicators presets and allow_custom_text, merging partial patches and publishing them', async () => {
+		const admin = await createAdmin();
+
+		const initial = await createBuilder<InstanceConfigResponse>(harness, admin.token)
+			.get('/admin/instance/config')
+			.execute();
+		expect(initial.typing_indicators).toEqual({
+			presets: [...DEFAULT_TYPING_INDICATOR_PRESETS],
+			allow_custom_text: false,
+		});
+
+		const withPresets = await patchConfig(admin, {
+			typing_indicators: {presets: ['  is brewing...  ', 'is brewing...', 'is  stargazing...']},
+		}).execute();
+		expect(withPresets.typing_indicators).toEqual({
+			presets: ['is brewing...', 'is stargazing...'],
+			allow_custom_text: false,
+		});
+
+		const withCustomText = await patchConfig(admin, {typing_indicators: {allow_custom_text: true}}).execute();
+		expect(withCustomText.typing_indicators).toEqual({
+			presets: ['is brewing...', 'is stargazing...'],
+			allow_custom_text: true,
+		});
+
+		const {json: discovery} = await createBuilderWithoutAuth<{typing_indicators: unknown}>(harness)
+			.get('/.well-known/fluxer')
+			.executeRaw();
+		expect(discovery.typing_indicators).toEqual(withCustomText.typing_indicators);
+
+		await patchConfig(admin, {typing_indicators: {presets: ['\u200b']}})
+			.expect(HTTP_STATUS.BAD_REQUEST, APIErrorCodes.INVALID_FORM_BODY)
+			.execute();
 	});
 
 	it('answers with a conflict and neither writes, publishes nor audits once every attempt has lost the race', async () => {

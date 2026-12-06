@@ -2,6 +2,7 @@
 
 import type {LimitConfigSnapshot, LimitConfigWireFormat} from '@fluxer/limits/src/LimitTypes';
 import type {DomainMigrationDiscoveryResponse} from '@fluxer/schema/src/domains/admin/DomainMigrationSchemas';
+import type {TypingIndicatorsConfig} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import type {
 	GeoEntry,
 	GeolocationResponse as GeolocationWireResponse,
@@ -39,6 +40,7 @@ export type {
 
 export type InstanceLegal = InstanceAppPublic['legal'];
 export type InstanceDomainMigration = DomainMigrationDiscoveryResponse;
+export type InstanceTypingIndicators = TypingIndicatorsConfig;
 export type InstanceAppRegistration = InstanceAppPublic['registration'];
 
 export const CURRENT_INSTANCE_CODENAME = 'tungsten';

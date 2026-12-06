@@ -1430,9 +1430,9 @@ Shows that you're typing, and Fluxer sends [Typing Start](/gateway/events/#typin
 
 | Field | Type | Description |
 | --- | --- | --- |
-| custom_text? | string | A single-line typing phrase of up to 80 UTF-16 code units after trimming. Control characters and explicit bidirectional controls are disallowed. |
+| custom_text? | string | A single-line visible typing phrase of up to 80 UTF-16 code units after trimming and collapsing whitespace. Control characters, tabs, newlines, invisible filler characters, explicit bidirectional controls, and excessive combining marks are disallowed. |
 
-Fluxer trims leading and trailing whitespace. An omitted or empty phrase uses the default typing indicator. If you can type but don't have access to write messages in the channel, Fluxer also uses the default indicator. You can omit the entire request body.
+Fluxer trims leading/trailing whitespace and collapses internal whitespace. An omitted or empty phrase uses the default typing indicator. Phrases matching the instance's configured preset list are allowed for anyone who can send typing indicators; arbitrary phrases outside the preset list require the instance to enable custom typing text, require write access in the channel, and are omitted during slowmode cooldowns. Fluxer may omit `custom_text` and fall back to the default indicator. You can omit the entire request body.
 
 ### Response body
 

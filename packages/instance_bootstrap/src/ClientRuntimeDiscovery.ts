@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
+	defaultInstanceTypingIndicators,
 	type InstanceDiscoveryDocument,
 	type InstanceGeneration,
 	InvalidInstanceDiscoveryDocumentError,
@@ -21,6 +22,7 @@ import type {
 	InstanceRegistration,
 	InstanceServices,
 	InstanceSso,
+	InstanceTypingIndicators,
 } from '@fluxer/instance_bootstrap/src/Types';
 import type {LimitConfigSnapshot, LimitConfigWireFormat} from '@fluxer/limits/src/LimitTypes';
 
@@ -70,6 +72,7 @@ export interface ClientRuntimeDiscovery {
 	readonly customBadgesVersion: string | null;
 	readonly builtInGuildBadgeImages: InstanceBuiltInGuildBadgeImages;
 	readonly hiddenBuiltInGuildBadges: InstanceHiddenBuiltInGuildBadges;
+	readonly typingIndicators: InstanceTypingIndicators;
 }
 
 export function projectClientRuntimeDiscovery(document: InstanceDiscoveryDocument): ClientRuntimeDiscovery {
@@ -94,6 +97,7 @@ export function projectClientRuntimeDiscovery(document: InstanceDiscoveryDocumen
 		customBadgesVersion: document.customBadgesVersion ?? null,
 		builtInGuildBadgeImages: document.builtInGuildBadgeImages ?? NO_BUILT_IN_GUILD_BADGE_IMAGES,
 		hiddenBuiltInGuildBadges: document.hiddenBuiltInGuildBadges ?? [],
+		typingIndicators: document.typingIndicators ?? defaultInstanceTypingIndicators(),
 	};
 }
 

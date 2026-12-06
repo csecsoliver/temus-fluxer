@@ -98,6 +98,10 @@ import {DomainMigrationConfigSchema} from '@fluxer/schema/src/domains/admin/Doma
 import {GatewayRolloutConfigSchema} from '@fluxer/schema/src/domains/admin/GatewayRolloutSchemas';
 import type {PushRelayConfig, PushRelayConfigUpdateRequest} from '@fluxer/schema/src/domains/admin/PushRelaySchemas';
 import {VoiceP2pConfigSchema} from '@fluxer/schema/src/domains/admin/VoiceP2pSchemas';
+import {
+	normalizeTypingIndicatorPresets,
+	TypingIndicatorsConfigSchema,
+} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import {UserIdParam} from '@fluxer/schema/src/domains/common/CommonParamSchemas';
 import {ExperimentDeliveryConfigSchema} from '@fluxer/schema/src/domains/experiment/ExperimentSchemas';
 import type {InstanceBranding, InstanceNotice} from '@fluxer/schema/src/domains/instance/InstanceSchemas';
@@ -234,6 +238,7 @@ async function buildInstanceConfigResponse(warnings: Array<string> = []): Promis
 		pushRelay,
 		domainMigration,
 		voiceP2p,
+		typingIndicators,
 		captcha,
 		experimentDelivery,
 		registrationConfig,
@@ -247,6 +252,7 @@ async function buildInstanceConfigResponse(warnings: Array<string> = []): Promis
 		instanceConfigRepository.getPushRelayConfig(),
 		instanceConfigRepository.getDomainMigrationConfig(),
 		instanceConfigRepository.getVoiceP2pConfig(),
+		instanceConfigRepository.getTypingIndicatorsConfig(),
 		instanceConfigRepository.getCaptchaConfig(),
 		instanceConfigRepository.getExperimentDeliveryConfig(),
 		instanceConfigRepository.getRegistrationConfig(),
@@ -307,6 +313,7 @@ async function buildInstanceConfigResponse(warnings: Array<string> = []): Promis
 		push_relay: pushRelay,
 		domain_migration: domainMigration,
 		voice_p2p: voiceP2p,
+		typing_indicators: typingIndicators,
 		captcha: {...captcha, enabled: isCaptchaActive(captcha)},
 		auth: {...authConfig, instant_account_availability: instantAccountAvailability},
 		accounts: accountsConfig,
@@ -717,6 +724,17 @@ const INSTANCE_CONFIG_SECTION_APPLIERS = {
 				const next = VoiceP2pConfigSchema.parse({...current, ...patch});
 				return isDeepStrictEqual(next, current) ? current : {...next, config_version: current.config_version + 1};
 			});
+		},
+	),
+	typing_indicators: createInstanceConfigSectionApplier(
+		({data}) => nonEmptyPatch(data.typing_indicators),
+		async (patch, {instanceConfigRepository}) => {
+			await instanceConfigRepository.updateTypingIndicatorsConfig((current) =>
+				TypingIndicatorsConfigSchema.parse({
+					presets: patch.presets !== undefined ? normalizeTypingIndicatorPresets(patch.presets) : current.presets,
+					allow_custom_text: patch.allow_custom_text ?? current.allow_custom_text,
+				}),
+			);
 		},
 	),
 	captcha: createInstanceConfigSectionApplier(

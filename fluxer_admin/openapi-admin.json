@@ -17951,6 +17951,7 @@
 					"push_relay": {"$ref": "#/components/schemas/PushRelayConfigResponse"},
 					"domain_migration": {"$ref": "#/components/schemas/DomainMigrationConfigResponse"},
 					"voice_p2p": {"$ref": "#/components/schemas/VoiceP2pConfigResponse"},
+					"typing_indicators": {"$ref": "#/components/schemas/TypingIndicatorsConfigSchema"},
 					"captcha": {"$ref": "#/components/schemas/CaptchaConfigResponse"},
 					"auth": {
 						"type": "object",
@@ -18480,6 +18481,7 @@
 					"push_relay",
 					"domain_migration",
 					"voice_p2p",
+					"typing_indicators",
 					"captcha",
 					"auth",
 					"accounts",
@@ -18702,6 +18704,10 @@
 						"allOf": [{"$ref": "#/components/schemas/DomainMigrationConfigUpdateRequest"}]
 					},
 					"voice_p2p": {"nullable": true, "allOf": [{"$ref": "#/components/schemas/VoiceP2pConfigUpdateRequest"}]},
+					"typing_indicators": {
+						"nullable": true,
+						"allOf": [{"$ref": "#/components/schemas/TypingIndicatorsConfigUpdateRequest"}]
+					},
 					"captcha": {"nullable": true, "allOf": [{"$ref": "#/components/schemas/CaptchaConfigUpdateRequest"}]},
 					"auth": {"nullable": true, "allOf": [{"$ref": "#/components/schemas/AuthConfigUpdateRequest"}]},
 					"accounts": {"nullable": true, "allOf": [{"$ref": "#/components/schemas/AccountsConfigUpdateRequest"}]},
@@ -28642,6 +28648,48 @@
 					"This community is for adults only.",
 					"You're not previewing this community anymore."
 				]
+			},
+			"TypingIndicatorPresetSchema": {
+				"description": "Single-line visible typing indicator preset phrase",
+				"type": "string",
+				"maxLength": 160
+			},
+			"TypingIndicatorsConfigSchema": {
+				"type": "object",
+				"properties": {
+					"presets": {
+						"maxItems": 50,
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 80,
+							"description": "Single-line visible typing indicator preset phrase"
+						},
+						"description": "Admin-managed list of premade typing indicator phrases users can select"
+					},
+					"allow_custom_text": {
+						"type": "boolean",
+						"description": "Whether users may also enter arbitrary custom typing indicator phrases outside the premade list"
+					}
+				},
+				"required": ["presets", "allow_custom_text"],
+				"additionalProperties": false
+			},
+			"TypingIndicatorsConfigUpdateRequest": {
+				"type": "object",
+				"properties": {
+					"presets": {
+						"description": "Updated list of premade typing indicator phrases",
+						"maxItems": 50,
+						"type": "array",
+						"items": {"allOf": [{"$ref": "#/components/schemas/TypingIndicatorPresetSchema"}]}
+					},
+					"allow_custom_text": {
+						"description": "Whether users may also enter arbitrary custom typing indicator phrases outside the premade list",
+						"type": "boolean"
+					}
+				}
 			}
 		},
 		"securitySchemes": {

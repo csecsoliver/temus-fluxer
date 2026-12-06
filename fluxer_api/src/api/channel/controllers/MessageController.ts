@@ -506,7 +506,7 @@ export function MessageController(app: HonoApp) {
 			security: ['botToken', 'bearerToken', 'sessionToken'],
 			tags: ['Channels', 'Messages'],
 			description:
-				'Notifies other users in the channel that you are actively typing. The TYPING_START event includes a nonblank custom_text phrase when you have access to write messages. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.',
+				'Notifies other users in the channel that you are actively typing. The TYPING_START event includes a visible custom_text phrase when it matches an instance preset, or when the instance allows custom typing text and the user can write messages without an active slowmode cooldown; otherwise Fluxer omits custom_text. Typing indicators typically expire after a short period (usually 10 seconds). Returns 204 No Content, or 200 with a JSON body holding the remaining slowmode cooldowns in message_send_cooldown_ms and thread_create_cooldown_ms when the user is rate limited. Commonly called repeatedly while the user is composing a message.',
 		}),
 		async (ctx) => {
 			const user = ctx.get('user');
@@ -517,8 +517,23 @@ export function MessageController(app: HonoApp) {
 				assertTierAllows(user, TierGatedActions.TYPING, NO_TIER_CONTEXT);
 			}
 			const channelService = ctx.get('channelService');
-			const auth = await channelService.interactions.startTyping({viewer, user, channelId, customText});
-			const cooldown = await channelService.getTypingCooldown({user, viewer, auth});
+			let cooldownFetched = false;
+			let cachedCooldown: Awaited<ReturnType<typeof channelService.getTypingCooldown>> = null;
+			const auth = await channelService.interactions.startTyping({
+				viewer,
+				user,
+				channelId,
+				customText,
+				typingIndicatorsConfig: customText
+					? await ctx.get('instanceConfigRepository').getTypingIndicatorsConfig()
+					: undefined,
+				hasMessageSendCooldown: async (authChannel) => {
+					cooldownFetched = true;
+					cachedCooldown = await channelService.getTypingCooldown({user, viewer, auth: authChannel});
+					return (cachedCooldown?.message_send_cooldown_ms ?? 0) > 0;
+				},
+			});
+			const cooldown = cooldownFetched ? cachedCooldown : await channelService.getTypingCooldown({user, viewer, auth});
 			return cooldown ? ctx.json(cooldown, 200) : ctx.body(null, 204);
 		},
 	);

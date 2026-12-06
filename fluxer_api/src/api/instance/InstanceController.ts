@@ -283,6 +283,7 @@ export function InstanceController(app: Hono<HonoEnv>) {
 				badgeHead,
 				builtInBadgeImages,
 				hiddenBuiltInBadges,
+				typingIndicators,
 			] = await Promise.all([
 				instanceConfigRepository.getRegistrationPublicConfig(),
 				instanceConfigRepository.getInstanceCommunityPublicConfig(),
@@ -299,6 +300,7 @@ export function InstanceController(app: Hono<HonoEnv>) {
 				getCustomBadgeCatalog().readDiscoveryHead(),
 				instanceConfigRepository.getBuiltInBadgeImages(),
 				instanceConfigRepository.getHiddenBuiltInBadges(),
+				instanceConfigRepository.getTypingIndicatorsConfig(),
 			]);
 			const mediaService = ctx.get('mediaService');
 			const connectionProviders = [...(await instanceConfigRepository.getConnectionProviderIndex()).values()]
@@ -362,6 +364,7 @@ export function InstanceController(app: Hono<HonoEnv>) {
 				built_in_guild_badge_images: mapBuiltInGuildBadgeImagesForDiscovery(builtInBadgeImages),
 				hidden_built_in_guild_badges: mapHiddenBuiltInGuildBadgesForDiscovery(hiddenBuiltInBadges),
 				voice_origins: listVoiceOrigins(),
+				typing_indicators: typingIndicators,
 			};
 			discoveryValidators = nextDiscoveryValidators(response, discoveryValidators);
 			ctx.header('ETag', discoveryValidators.etag);

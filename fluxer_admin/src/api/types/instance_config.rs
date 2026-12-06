@@ -48,6 +48,8 @@ pub struct InstanceConfigResponse {
     pub domain_migration: DomainMigrationConfigResponse,
     #[serde(default)]
     pub voice_p2p: VoiceP2pConfigResponse,
+    #[serde(default)]
+    pub typing_indicators: TypingIndicatorsConfigResponse,
     pub captcha: CaptchaConfigResponse,
     #[serde(default)]
     pub experiment_delivery: ExperimentDeliveryConfigResponse,
@@ -773,6 +775,50 @@ pub struct VoiceP2pConfigUpdateRequest {
     pub max_participants: Option<u32>,
 }
 
+pub const TYPING_INDICATOR_PRESETS_MAX_COUNT: usize = 50;
+pub const TYPING_INDICATOR_TEXT_MAX_LENGTH: usize = 80;
+pub const DEFAULT_TYPING_INDICATOR_PRESETS: &[&str] = &[
+    "is meowing...",
+    "is barking...",
+    "is yapping...",
+    "is babbling...",
+    "is cooking...",
+    "is scheming...",
+    "is pondering...",
+    "is ranting...",
+    "is plotting...",
+    "is scribbling...",
+    "is vibrating...",
+    "is typing furiously...",
+];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct TypingIndicatorsConfigResponse {
+    pub presets: Vec<String>,
+    pub allow_custom_text: bool,
+}
+
+impl Default for TypingIndicatorsConfigResponse {
+    fn default() -> Self {
+        Self {
+            presets: DEFAULT_TYPING_INDICATOR_PRESETS
+                .iter()
+                .map(|preset| (*preset).to_owned())
+                .collect(),
+            allow_custom_text: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TypingIndicatorsConfigUpdateRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presets: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_custom_text: Option<bool>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CaptchaConfigResponse {
     pub provider: CaptchaProvider,
@@ -1049,6 +1095,8 @@ pub struct InstanceConfigUpdateRequest {
     pub domain_migration: Option<DomainMigrationConfigUpdateRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_p2p: Option<VoiceP2pConfigUpdateRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typing_indicators: Option<TypingIndicatorsConfigUpdateRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captcha: Option<CaptchaConfigUpdateRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]

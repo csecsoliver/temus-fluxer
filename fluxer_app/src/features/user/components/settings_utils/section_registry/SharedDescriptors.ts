@@ -28,12 +28,12 @@ export const INDICATOR_DESCRIPTOR = msg({
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 export const CUSTOM_TYPING_INDICATOR_DESCRIPTOR = msg({
-	message: 'Custom typing indicator phrase',
-	comment: 'Label for the custom phrase appended to the user’s name in their typing indicator.',
+	message: 'Typing indicator phrase',
+	comment: 'Label for choosing the phrase appended to the user’s name in their typing indicator.',
 });
 export const CUSTOM_TYPING_INDICATOR_DESCRIPTION = msg({
-	message: 'Others see this phrase after your name when you’re the only one typing. Leave it blank to use the default.',
-	comment: 'Description of the custom typing indicator setting.',
+	message: 'Pick a phrase others see after your name when you’re the only one typing.',
+	comment: 'Description of the typing indicator phrase setting.',
 });
 export const KEYBOARD_HINTS_DESCRIPTOR = msg({
 	message: 'Keyboard hints',

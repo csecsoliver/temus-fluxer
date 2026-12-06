@@ -42,6 +42,7 @@ mod integrations;
 mod media;
 mod policy;
 mod sso;
+mod typing_indicators;
 
 use self::{
     accounts::{AccountsSectionInput, account_identity_section, accounts_section},
@@ -52,6 +53,7 @@ use self::{
     media::{HostingMode, media_access_section, media_config_section},
     policy::policy_config_section,
     sso::sso_config_section,
+    typing_indicators::typing_indicators_section,
 };
 
 pub use self::connections::{CONNECTION_PROVIDER_COUNT_FIELD, connection_provider_field};
@@ -266,6 +268,11 @@ pub fn instance_config_page(
                             ),
                     ))
                 }
+                (config_group(
+                    "Chat & typing",
+                    "Curated typing indicator presets and optional freeform custom typing text.",
+                    typing_indicators_section(base, config_form, &instance_config.typing_indicators),
+                ))
                 (config_group(
                     "Push notifications",
                     "Consent for the relay that delivers official mobile app notifications.",

@@ -47,9 +47,13 @@ class RollingTypingStore {
 		const timer: NodeJS.Timeout = setTimeout(() => this.expire(channelId, userId, timer), TYPING_ROLLING_EXPIRY_MS);
 		this.timers.set(key, timer);
 		const confirmed = origin === 'gateway';
+		const normalizedCustomText = customText || undefined;
 		const existingEntries = this.entries.get(channelId);
 		const existing = existingEntries?.get(userId);
-		if (existing !== undefined && (!confirmed || (existing.confirmed && existing.customText === customText))) {
+		if (
+			existing !== undefined &&
+			(!confirmed || (existing.confirmed && existing.customText === normalizedCustomText))
+		) {
 			return;
 		}
 		const channelEntries = existingEntries ?? observable.map<string, RollingTypingEntry>(undefined, {deep: false});
@@ -57,7 +61,10 @@ class RollingTypingStore {
 			this.entries.set(channelId, channelEntries);
 		}
 		const entry = confirmed ? CONFIRMED_ENTRY : LOCAL_ENTRY;
-		channelEntries.set(userId, confirmed && customText ? {confirmed, customText} : entry);
+		channelEntries.set(
+			userId,
+			confirmed && normalizedCustomText ? {confirmed, customText: normalizedCustomText} : entry,
+		);
 	}
 
 	remove(channelId: string, userId: string): void {

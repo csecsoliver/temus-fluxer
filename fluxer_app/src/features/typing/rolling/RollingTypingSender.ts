@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {Endpoints} from '@app/features/app/constants/Endpoints';
+import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import Authentication from '@app/features/auth/state/Authentication';
 import ChatInputSettings from '@app/features/messaging/state/ChatInputSettings';
 import {http} from '@app/features/platform/transport/RestTransport';
@@ -103,7 +104,12 @@ class RollingTypingSender {
 	private async postTyping(channelId: string): Promise<void> {
 		try {
 			const customText = ChatInputSettings.customTypingIndicatorText;
-			await http.post(Endpoints.CHANNEL_TYPING(channelId), customText ? {body: {custom_text: customText}} : undefined);
+			const {presets, allow_custom_text: allowCustomText} = RuntimeConfig.typingIndicators;
+			const effectiveText = customText && (allowCustomText || presets.includes(customText)) ? customText : '';
+			await http.post(
+				Endpoints.CHANNEL_TYPING(channelId),
+				effectiveText ? {body: {custom_text: effectiveText}} : undefined,
+			);
 		} catch (error) {
 			logger.error(`Failed to send typing indicator to channel ${channelId}:`, error);
 		}

@@ -54,6 +54,10 @@ import {
 } from '@fluxer/schema/src/domains/admin/InstanceDistributionPricingSchemas';
 import {PushRelayConfigResponse, PushRelayConfigUpdateRequest} from '@fluxer/schema/src/domains/admin/PushRelaySchemas';
 import {VoiceP2pConfigResponse, VoiceP2pConfigUpdateRequest} from '@fluxer/schema/src/domains/admin/VoiceP2pSchemas';
+import {
+	TypingIndicatorsConfigSchema,
+	TypingIndicatorsConfigUpdateRequest,
+} from '@fluxer/schema/src/domains/channel/TypingIndicatorSchemas';
 import {ConnectionProviderIdType} from '@fluxer/schema/src/domains/connection/OAuthConnectionSchemas';
 import {
 	ExperimentDeliveryConfigResponse,
@@ -1011,6 +1015,7 @@ export const InstanceConfigResponse = z.object({
 	push_relay: PushRelayConfigResponse,
 	domain_migration: DomainMigrationConfigResponse,
 	voice_p2p: VoiceP2pConfigResponse,
+	typing_indicators: TypingIndicatorsConfigSchema,
 	captcha: CaptchaConfigResponse,
 	auth: AuthConfigSchema.extend({
 		instant_account_availability: InstantAccountAvailabilitySchema.describe(
@@ -1115,6 +1120,7 @@ export const InstanceConfigUpdateRequest = z.object({
 	push_relay: PushRelayConfigUpdateRequest.nullish(),
 	domain_migration: DomainMigrationConfigUpdateRequest.nullish(),
 	voice_p2p: VoiceP2pConfigUpdateRequest.nullish(),
+	typing_indicators: TypingIndicatorsConfigUpdateRequest.nullish(),
 	captcha: CaptchaConfigUpdateRequest.nullish(),
 	auth: AuthConfigUpdateRequest.nullish(),
 	accounts: AccountsConfigUpdateRequest.nullish(),

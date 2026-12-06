@@ -23,6 +23,7 @@ import {
 	AGE_POLICY_GEOS_MAX,
 	LIMIT_RULES_MAX,
 	parseInstanceDomainMigration,
+	parseInstanceTypingIndicators,
 } from '@fluxer/instance_bootstrap/src/Discovery';
 import {InstanceEndpointKind, normalizeInstanceEndpoint} from '@fluxer/instance_bootstrap/src/EndpointNormalization';
 import {CanonicalNetworkProtocol} from '@fluxer/instance_bootstrap/src/NetworkOrigin';
@@ -43,6 +44,7 @@ import {
 	type InstanceRegistration,
 	type InstanceServices,
 	type InstanceSso,
+	type InstanceTypingIndicators,
 	REGISTRATION_MODES,
 } from '@fluxer/instance_bootstrap/src/Types';
 import type {LimitConfigSnapshot, LimitFilter, LimitRule} from '@fluxer/limits/src/LimitTypes';
@@ -86,6 +88,7 @@ export interface RuntimeConfigSnapshot extends RuntimeConfigIdentity {
 	readonly customBadgesVersion: string | null;
 	readonly builtInGuildBadgeImages: InstanceBuiltInGuildBadgeImages;
 	readonly hiddenBuiltInGuildBadges: InstanceHiddenBuiltInGuildBadges;
+	readonly typingIndicators: InstanceTypingIndicators;
 }
 
 export class InvalidRuntimeConfigSnapshotError extends Error {
@@ -717,5 +720,6 @@ export function requireRuntimeConfigSnapshot(value: unknown): RuntimeConfigSnaps
 				: readNonEmptyString(source, 'customBadgesVersion', 'customBadgesVersion'),
 		builtInGuildBadgeImages: readBuiltInGuildBadgeImages(source.builtInGuildBadgeImages),
 		hiddenBuiltInGuildBadges: readHiddenBuiltInGuildBadges(source.hiddenBuiltInGuildBadges),
+		typingIndicators: parseInstanceTypingIndicators(source.typingIndicators),
 	};
 }

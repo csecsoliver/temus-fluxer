@@ -12326,6 +12326,10 @@ msgstr "Custom max uses"
 msgid "Custom notification"
 msgstr "Custom notification"
 
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
+msgid "Custom phrase"
+msgstr "Custom phrase"
+
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #: src/features/user/components/settings_utils/section_registry/VoiceVideoSections.ts
 msgid "Custom profile"
@@ -12412,11 +12416,6 @@ msgstr "Custom translator"
 #: src/features/user/components/modals/tabs/chat_settings_tab/SearchEnginesTab.tsx
 msgid "Custom translators"
 msgstr "Custom translators"
-
-#. Label for the custom phrase appended to the user’s name in their typing indicator.
-#: src/features/user/components/settings_utils/section_registry/SharedDescriptors.ts
-msgid "Custom typing indicator phrase"
-msgstr "Custom typing indicator phrase"
 
 #. Developer tools debug menu label. Internal-only surface for developers; translators may keep this terse.
 #: src/features/channel/components/channel_header_components/developer_tools/DeveloperToolsShared.ts
@@ -12822,6 +12821,10 @@ msgstr "Default"
 msgctxt "device-option"
 msgid "Default"
 msgstr "Default"
+
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
+msgid "Default (is typing…)"
+msgstr "Default (is typing…)"
 
 #. Fallback label for the system default camera in the screen-share devices tab.
 #: src/features/voice/components/modals/ScreenSharePickerModal.tsx
@@ -15697,8 +15700,8 @@ msgid "Enter a secure password"
 msgstr "Enter a secure password"
 
 #: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
-msgid "Enter a single line of plain text."
-msgstr "Enter a single line of plain text."
+msgid "Enter a single line of visible plain text."
+msgstr "Enter a single line of visible plain text."
 
 #. Error under the "Site address" field in Settings > Themes when the text is not a valid https web address.
 #: src/features/theme_settings/components/TrustedSitesSettings.tsx
@@ -27085,11 +27088,6 @@ msgstr "Other people can only see your current UTC offset when you choose to sha
 msgid "Other reaction…"
 msgstr "Other reaction…"
 
-#. Description of the custom typing indicator setting.
-#: src/features/user/components/settings_utils/section_registry/SharedDescriptors.ts
-msgid "Others see this phrase after your name when you’re the only one typing. Leave it blank to use the default."
-msgstr "Others see this phrase after your name when you’re the only one typing. Leave it blank to use the default."
-
 #. Settings search synonym. Used to match this term when the user types it in the settings search bar.
 #: src/features/user/components/settings_utils/section_registry/AccountSecuritySections.ts
 msgid "OTP"
@@ -27893,6 +27891,11 @@ msgstr "Pick a child element while picking"
 msgid "Pick a friend to pass it on to. They can accept or decline, and you can take it back until it moves."
 msgstr "Pick a friend to pass it on to. They can accept or decline, and you can take it back until it moves."
 
+#. Description of the typing indicator phrase setting.
+#: src/features/user/components/settings_utils/section_registry/SharedDescriptors.ts
+msgid "Pick a phrase others see after your name when you’re the only one typing."
+msgstr "Pick a phrase others see after your name when you’re the only one typing."
+
 #. Body of the closing call to action on the Plutonium page for people without the paid tier.
 #: src/features/premium/components/plutonium_page/PlutoniumPageMessages.ts
 msgid "Pick a plan and your perks switch on the moment checkout finishes."
@@ -28531,6 +28534,7 @@ msgstr "Prevent members from sending messages, reacting, and joining voice for a
 #: src/features/expressions/components/modals/sticker_form/StickerPreview.tsx
 #: src/features/forum/utils/ForumMessageDescriptors.ts
 #: src/features/guild/components/modals/guild_tabs/guild_overview_tab/fields/GuildInviteSplashSettingsField.tsx
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
 #: src/features/user/components/modals/tabs/EmbedDebuggerTab.tsx
 msgid "Preview"
 msgstr "Preview"
@@ -31700,6 +31704,7 @@ msgstr "Saturation"
 #: src/features/user/components/modals/CustomStatusBottomSheet.tsx
 #: src/features/user/components/modals/NoteEditSheet.tsx
 #: src/features/user/components/modals/tabs/chat_settings_tab/AddCustomSearchEngineModal.tsx
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
 #: src/features/user/components/modals/tabs/operator_pass_tab/OperatorPassWallSettings.tsx
 msgid "Save"
 msgstr "Save"
@@ -40181,6 +40186,11 @@ msgstr "Typing indicator + avatars"
 msgid "Typing indicator only"
 msgstr "Typing indicator only"
 
+#. Label for choosing the phrase appended to the user’s name in their typing indicator.
+#: src/features/user/components/settings_utils/section_registry/SharedDescriptors.ts
+msgid "Typing indicator phrase"
+msgstr "Typing indicator phrase"
+
 #: src/features/app/components/shared/GroupDMAvatar.tsx
 msgid "Typing indicator, status: {effectiveStatusLabel}"
 msgstr "Typing indicator, status: {effectiveStatusLabel}"
@@ -45658,6 +45668,10 @@ msgstr "Your personal space for quick access to channels, DMs, and groups you lo
 #: src/features/expressions/components/FavoritesWelcomeSection.tsx
 msgid "Your personal space for quick access to the channels you love. Press the star on any channel to add it here."
 msgstr "Your personal space for quick access to the channels you love. Press the star on any channel to add it here."
+
+#: src/features/user/components/modals/tabs/chat_settings_tab/ChatSettingsTabInputTab.tsx
+msgid "Your previously saved custom phrase is not enabled on this instance. The default typing indicator will be shown until you pick a preset."
+msgstr "Your previously saved custom phrase is not enabled on this instance. The default typing indicator will be shown until you pick a preset."
 
 #: src/features/channel/components/bottomsheets/channel_details_bottom_sheet/ChannelInfoHeader.tsx
 msgid "Your private space"
