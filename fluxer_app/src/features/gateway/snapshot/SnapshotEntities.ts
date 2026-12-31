@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {FavoriteMemeWire} from '@app/features/expressions/models/FavoriteMeme';
 import {SNAPSHOT_SCHEMA_EPOCH} from '@app/features/gateway/snapshot/SnapshotSchemaEpoch';
 import type {StateSnapshotEntries} from '@app/features/gateway/snapshot/SnapshotTypes';
 import type {VoiceState} from '@app/features/gateway/types/GatewayVoiceTypes';
@@ -8,6 +7,7 @@ import type {RelationshipWire} from '@app/features/relationship/models/Relations
 import type {GatewayCustomStatusPayload} from '@app/features/user/state/CustomStatus';
 import type {GatewayGuildSettings} from '@app/features/user/state/UserGuildSettings';
 import type {WebAuthnCredential} from '@app/features/user/state/WebAuthnCredentials';
+import type {StageInstanceWire} from '@app/features/voice/state/StageWireTypes';
 import type {RtcRegionResponse, Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
 import type {ConnectionListResponse} from '@fluxer/schema/src/domains/connection/ConnectionSchemas';
 import type {GuildEmoji, GuildSticker} from '@fluxer/schema/src/domains/guild/GuildEmojiSchemas';
@@ -176,6 +176,7 @@ export interface SnapshotGuildRow {
 	member_count: number;
 	online_count?: number;
 	threads_active?: boolean;
+	stage_instances?: ReadonlyArray<StageInstanceWire>;
 }
 
 export interface SnapshotUnavailableGuildRow {
@@ -206,7 +207,6 @@ export interface SnapshotAccountMetadataRow {
 	staticClientSessionId: string | null;
 	countryCode: string | null;
 	pinnedDmIds: Array<string>;
-	favoriteMemes: Array<FavoriteMemeWire>;
 	rtcRegions: Array<RtcRegionResponse>;
 	webAuthnCredentials: Array<WebAuthnCredential>;
 	notes: Record<string, string>;
@@ -396,7 +396,6 @@ export function accountMetadataFromReady(data: {
 	static_client_session_id?: string;
 	country_code?: string;
 	pinned_dms?: Array<string>;
-	favorite_memes?: Array<FavoriteMemeWire>;
 	rtc_regions?: Array<RtcRegionResponse>;
 	webauthn_credentials?: Array<WebAuthnCredential>;
 	notes?: Record<string, string>;
@@ -406,7 +405,6 @@ export function accountMetadataFromReady(data: {
 		staticClientSessionId: data.static_client_session_id ?? null,
 		countryCode: data.country_code ?? null,
 		pinnedDmIds: [...(data.pinned_dms ?? [])],
-		favoriteMemes: [...(data.favorite_memes ?? [])],
 		rtcRegions: [...(data.rtc_regions ?? [])],
 		webAuthnCredentials: [...(data.webauthn_credentials ?? [])],
 		notes: {...(data.notes ?? {})},

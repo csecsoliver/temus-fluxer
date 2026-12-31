@@ -12,6 +12,7 @@ import {HttpError} from '@app/features/platform/types/EndpointError';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {failureCode, ipAuthorizationRequiredResponseFromError} from '@app/features/platform/utils/ResponseInspection';
 import {forgetPurchaseIntent} from '@app/features/premium/state/PurchaseIntent';
+import LayerManager from '@app/features/ui/state/LayerManager';
 import {getCurrentOrDetectedLocale} from '@app/features/user/utils/LocaleUtils';
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
 import type {ValueOf} from '@fluxer/constants/src/ValueOf';
@@ -630,6 +631,28 @@ export async function logout(options: {notifyServer?: boolean} = {}): Promise<vo
 	await Accounts.logout(options);
 }
 
+const deletedAccountRemovals = new Map<string, Promise<void>>();
+
+export function forgetDeletedAccount(accountKey: string): Promise<void> {
+	const pending = deletedAccountRemovals.get(accountKey);
+	if (pending !== undefined) return pending;
+	const removal = removeDeletedAccount(accountKey).finally(() => deletedAccountRemovals.delete(accountKey));
+	deletedAccountRemovals.set(accountKey, removal);
+	return removal;
+}
+
+async function removeDeletedAccount(accountKey: string): Promise<void> {
+	const account = Accounts.getAccount(accountKey);
+	if (account === null) return;
+	if (account.storageKey !== Accounts.currentAccountKey) {
+		await Accounts.removeStoredAccount(account.storageKey);
+		return;
+	}
+	LayerManager.closeAll();
+	await logout({notifyServer: false});
+	if (Accounts.getAccount(account.storageKey) !== null) await Accounts.removeStoredAccount(account.storageKey);
+}
+
 export async function redeemSignInLink(token: string, target: InstanceHTTPTarget): Promise<AuthTokenResponse> {
 	const response = await instanceRequest<AuthTokenResponse>({
 		method: 'POST',
@@ -836,15 +859,18 @@ export async function completeLogin(
 export async function startSso({
 	redirectTo,
 	redirectUri,
+	registrationUrlCode,
 	target,
 }: {
 	redirectTo?: string;
 	redirectUri?: string;
+	registrationUrlCode?: string;
 	target: InstanceHTTPTarget;
 }): Promise<SsoStartResponse> {
 	const body: SsoStartRequest = {
 		redirect_to: redirectTo,
 		redirect_uri: redirectUri,
+		registration_url_code: registrationUrlCode,
 	};
 	const response = await instanceRequest<SsoStartResponse>({
 		method: 'POST',

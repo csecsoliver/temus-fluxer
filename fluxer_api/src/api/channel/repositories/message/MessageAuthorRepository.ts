@@ -49,9 +49,7 @@ export class MessageAuthorRepository {
 				),
 			),
 		);
-		const results = pages
-			.flat()
-			.sort((a, b) => (a.message_id > b.message_id ? -1 : a.message_id < b.message_id ? 1 : 0));
+		const results = pages.flat().sort((a, b) => Number(b.message_id - a.message_id));
 		// Keep equal IDs on the same page so existing exclusive snowflake cursors retain both copies.
 		const boundary = results[limit - 1]?.message_id;
 		return results

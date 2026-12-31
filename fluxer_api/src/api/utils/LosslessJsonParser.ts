@@ -74,8 +74,46 @@ export function coerceUnsafeIntegersToStrings(jsonText: string): string {
 	return outputParts.join('');
 }
 
+const MAX_JSON_NESTING_DEPTH = 64;
+const MAX_JSON_VALUES = 1_000_000;
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const OPEN_BRACKET = 0x5b;
+const CLOSE_BRACKET = 0x5d;
+const OPEN_BRACE = 0x7b;
+const CLOSE_BRACE = 0x7d;
+const COMMA = 0x2c;
+
+function assertJsonComplexity(jsonText: string): void {
+	if (jsonText.length <= MAX_JSON_NESTING_DEPTH) return;
+	let depth = 0;
+	let values = 1;
+	let inString = false;
+	for (let i = 0; i < jsonText.length; i++) {
+		const code = jsonText.charCodeAt(i);
+		if (inString) {
+			if (code === BACKSLASH) i++;
+			else if (code === QUOTE) inString = false;
+		} else if (code === QUOTE) {
+			inString = true;
+		} else if (code === OPEN_BRACKET || code === OPEN_BRACE) {
+			if (++depth > MAX_JSON_NESTING_DEPTH) throw new SyntaxError('JSON nesting is too deep');
+			if (++values > MAX_JSON_VALUES) throw new SyntaxError('JSON has too many values');
+		} else if (code === CLOSE_BRACKET || code === CLOSE_BRACE) {
+			depth--;
+		} else if (code === COMMA) {
+			if (++values > MAX_JSON_VALUES) throw new SyntaxError('JSON has too many values');
+		}
+	}
+}
+
+export function parseUntrustedJson(jsonText: string): unknown {
+	assertJsonComplexity(jsonText);
+	const parsed: unknown = JSON.parse(jsonText);
+	return parsed;
+}
+
 export function parseJsonPreservingLargeIntegers(jsonText: string): unknown {
 	const processed = UNSAFE_INTEGER_DIGIT_RUN.test(jsonText) ? coerceUnsafeIntegersToStrings(jsonText) : jsonText;
-	const parsed: unknown = JSON.parse(processed);
-	return parsed;
+	return parseUntrustedJson(processed);
 }

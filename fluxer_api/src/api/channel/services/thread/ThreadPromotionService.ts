@@ -22,11 +22,11 @@ import {getThreadPromotionSource} from '@app/api/channel/services/thread/ThreadP
 import type {ThreadServiceContext} from '@app/api/channel/services/thread/ThreadServiceContext';
 import {withRetryingLock} from '@app/api/channel/utils/RetryingLock';
 import {SYSTEM_USER_ID} from '@app/api/constants/Core';
-import type {MessageEmbed, MessageRow} from '@app/api/database/types/MessageTypes';
+import type {MessageEmbed, MessagePoll, MessageRow} from '@app/api/database/types/MessageTypes';
 import type {ThreadPromotionRow} from '@app/api/database/types/ThreadTypes';
 import type {ThreadViewer} from '@app/api/experiment/ChannelThreadsGate';
 import type {GuildAuditLogChange} from '@app/api/guild/GuildAuditLogTypes';
-import {ChannelHelpers} from '@app/api/guild/services/channel/ChannelHelpers';
+import {getNextGlobalChannelPosition} from '@app/api/guild/services/channel/ChannelHelpers';
 import {contentModerationService} from '@app/api/infrastructure/ContentModerationService';
 import {resolveLimitSafe} from '@app/api/limits/LimitConfigUtils';
 import {createLimitMatchContext} from '@app/api/limits/LimitMatchContextBuilder';
@@ -34,6 +34,7 @@ import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import type {Channel} from '@app/api/models/Channel';
 import type {ThreadMember} from '@app/api/models/ThreadMember';
 import type {User} from '@app/api/models/User';
+import {defaultUserGuildSettingsRow} from '@app/api/models/UserGuildSettings';
 import {invalidateReadStateChannelMeta} from '@app/api/read_state/ReadStateChannelMeta';
 import {getMessageSearchService} from '@app/api/SearchFactory';
 import {messageSearchKey} from '@app/api/search/message/MessageSearchSerializer';
@@ -89,6 +90,13 @@ interface PromoteParams {
 
 const LOCK_TTL_SECONDS = 30;
 
+function notificationsFromThreadFlags(flags: number): number {
+	if (flags & ThreadMemberFlags.NO_MESSAGES) return UserNotificationSettings.NO_MESSAGES;
+	if (flags & ThreadMemberFlags.ONLY_MENTIONS) return UserNotificationSettings.ONLY_MENTIONS;
+	if (flags & ThreadMemberFlags.ALL_MESSAGES) return UserNotificationSettings.ALL_MESSAGES;
+	return UserNotificationSettings.INHERIT;
+}
+
 export class ThreadPromotionService {
 	private readonly promotions = new ThreadPromotionRepository();
 
@@ -130,8 +138,10 @@ export class ThreadPromotionService {
 
 	private async hasGuildPromotionAuthority(guildId: GuildID, userId: UserID): Promise<boolean> {
 		const permissions = await this.ctx.gatewayService.getUserPermissions({guildId, userId});
-		return (permissions & (Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD)) !== 0n &&
-			(permissions & Permissions.MANAGE_CHANNELS) !== 0n;
+		return (
+			(permissions & (Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD)) !== 0n &&
+			(permissions & Permissions.MANAGE_CHANNELS) !== 0n
+		);
 	}
 
 	private async promoteLocked(params: PromoteParams, guildId: GuildID): Promise<PromoteThreadResponse> {
@@ -143,12 +153,8 @@ export class ThreadPromotionService {
 		const guild = await this.ctx.guildRepository.findUnique(guildId);
 		const flexibleNames = guild?.features.has(GuildFeatures.TEXT_CHANNEL_FLEXIBLE_NAMES) ?? false;
 		const fallbackName = channel.promotionSourceThreadName ?? channel.name ?? 'promoted-thread';
-		const rawName =
-			params.body.name !== undefined
-				? params.body.name
-				: flexibleNames
-					? fallbackName
-					: slugifyDefaultChannelName(fallbackName);
+		const defaultName = flexibleNames ? fallbackName : slugifyDefaultChannelName(fallbackName);
+		const rawName = params.body.name === undefined ? defaultName : params.body.name;
 		const parsedName = (flexibleNames ? GeneralChannelNameType : ChannelNameType).safeParse(rawName);
 		if (!parsedName.success)
 			throw inputValidationErrorFromZodIssues(
@@ -160,8 +166,11 @@ export class ThreadPromotionService {
 		// A promotion interrupted mid-flight (e.g. crashed between the channel CAS and publishing) can be
 		// resumed by the original promoter with the same key, or by a guild admin holding MANAGE_CHANNELS
 		// with a fresh key, so a crash never strands the journal.
-		const canResumeAsAdmin = journal !== null && journal.phase !== 'published' && journal.actor_id !== params.user.id &&
-			await this.hasGuildPromotionAuthority(guildId, params.user.id);
+		const canResumeAsAdmin =
+			journal !== null &&
+			journal.phase !== 'published' &&
+			journal.actor_id !== params.user.id &&
+			(await this.hasGuildPromotionAuthority(guildId, params.user.id));
 		if (
 			journal &&
 			!canResumeAsAdmin &&
@@ -212,7 +221,7 @@ export class ThreadPromotionService {
 				type: ChannelTypes.GUILD_TEXT,
 				parent_id: categoryId,
 				name,
-				position: ChannelHelpers.getNextGlobalChannelPosition(ChannelTypes.GUILD_TEXT, categoryId, prepared.channels),
+				position: getNextGlobalChannelPosition(ChannelTypes.GUILD_TEXT, categoryId, prepared.channels),
 				owner_id: null,
 				last_message_id: channel.lastMessageId ?? prepared.starterId,
 				nsfw: channel.isNsfw || thread.parent.isNsfw || (prepared.category?.isNsfw ?? false) ? true : null,
@@ -523,7 +532,7 @@ export class ThreadPromotionService {
 						message_id: messageId,
 						author_id: row?.author_id ?? SYSTEM_USER_ID,
 						type: row?.type === MessageTypes.REPLY ? MessageTypes.REPLY : MessageTypes.DEFAULT,
-						content: row?.content ?? (source ? null : 'Original message was deleted.'),
+						content: starterContent(row ?? null),
 						webhook_id: row?.webhook_id ?? null,
 						webhook_name: row?.webhook_name ?? null,
 						webhook_avatar_hash: row?.webhook_avatar_hash ?? null,
@@ -536,6 +545,7 @@ export class ThreadPromotionService {
 						mention_channels: row?.mention_channels ?? null,
 						attachments,
 						embeds: row?.embeds ?? null,
+						poll: null,
 						sticker_items: row?.sticker_items ?? null,
 						message_reference: row?.message_reference ?? null,
 						message_snapshots: row?.message_snapshots ?? null,
@@ -583,33 +593,12 @@ export class ThreadPromotionService {
 	}
 
 	private async migrateSettings(channel: Channel, guildId: GuildID, member: ThreadMember): Promise<void> {
-		const flags = member.flags;
-		const notifications =
-			flags & ThreadMemberFlags.NO_MESSAGES
-				? UserNotificationSettings.NO_MESSAGES
-				: flags & ThreadMemberFlags.ONLY_MENTIONS
-					? UserNotificationSettings.ONLY_MENTIONS
-					: flags & ThreadMemberFlags.ALL_MESSAGES
-						? UserNotificationSettings.ALL_MESSAGES
-						: UserNotificationSettings.INHERIT;
+		const notifications = notificationsFromThreadFlags(member.flags);
 		if (notifications === UserNotificationSettings.INHERIT && !member.muted && member.muteConfig === null) {
 			return;
 		}
 		const settings = await this.ctx.userRepository.mutateGuildSettings(member.userId, guildId, (current) => {
-			const row = current?.toRow() ?? {
-				user_id: member.userId,
-				guild_id: guildId,
-				version: 1,
-				message_notifications: UserNotificationSettings.INHERIT,
-				muted: false,
-				mute_config: null,
-				mobile_push: true,
-				suppress_everyone: false,
-				suppress_roles: false,
-				hide_muted_channels: false,
-				channel_overrides: null,
-				unread_badges: null,
-			};
+			const row = current?.toRow() ?? defaultUserGuildSettingsRow(member.userId, guildId);
 			const overrides = new Map(row.channel_overrides);
 			const prior = overrides.get(channel.id);
 			overrides.set(channel.id, {
@@ -634,6 +623,20 @@ export class ThreadPromotionService {
 		});
 		return PromotedTextChannelResponse.parse(mapped);
 	}
+}
+
+function starterContent(row: MessageRow | null): string | null {
+	if (!row) return 'Original message was deleted.';
+	return row.content || (row.poll ? pollAsText(row.poll) : row.content);
+}
+
+// Votes and poll expiries belong to the original message, which keeps the poll in the parent channel, so the copy
+// in the promoted channel only shows what was asked.
+function pollAsText(poll: MessagePoll): string {
+	const [question, ...answers] = [poll.question, ...(poll.answers ?? []).map((answer) => answer.poll_media)].map(
+		(media) => [media?.emoji?.id ? null : media?.emoji?.name, media?.text].filter(Boolean).join(' '),
+	);
+	return [question, ...answers.filter(Boolean).map((answer) => `- ${answer}`)].filter(Boolean).join('\n');
 }
 
 function slugifyDefaultChannelName(raw: string): string {

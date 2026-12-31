@@ -84,7 +84,7 @@ pub async fn spa_catch_all(
             &state.local_files,
             request_path.trim_start_matches('/'),
             &headers,
-            state.csp.asset_header(),
+            state.asset_csp_header(request_path),
         )
         .await;
     }
@@ -684,10 +684,6 @@ fn build_spa_response(
         headers.insert(header::ETAG, entity_tag);
     }
     super::set_security_headers(headers);
-    headers.insert(
-        HeaderName::from_static("x-fluxer-app-shell"),
-        HeaderValue::from_static("1"),
-    );
     response
 }
 

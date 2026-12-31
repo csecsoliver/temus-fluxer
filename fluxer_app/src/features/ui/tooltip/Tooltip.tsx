@@ -5,6 +5,7 @@ import {useMergeRefs} from '@app/features/app/hooks/useMergeRefs';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
+import {useRequestedState} from '@app/features/ui/hooks/useRequestedState';
 import {usePortalHost} from '@app/features/ui/overlay/PortalHostContext';
 import ContextMenuState from '@app/features/ui/state/ContextMenu';
 import KeyboardMode from '@app/features/ui/state/KeyboardMode';
@@ -25,7 +26,7 @@ import {
 	tooltipSnapshotsAreEquivalent,
 	transitionTooltipSnapshot,
 } from '@app/features/ui/tooltip/TooltipStateMachine';
-import {appZoomCssPx, appZoomLayoutPx} from '@app/features/ui/utils/AppZoomUtils';
+import {appZoomPx} from '@app/features/ui/utils/AppZoomUtils';
 import {toDocumentPlacement} from '@app/features/ui/utils/DocumentPlacement';
 import {getReducedMotionProps, TOOLTIP_MOTION} from '@app/features/ui/utils/ReducedMotionAnimation';
 import {
@@ -35,7 +36,7 @@ import {
 import {elementSupportsRef} from '@app/lib/react';
 import type {ExtendedDocument} from '@app/types/browser.d';
 import {FloatingPortal} from '@floating-ui/react';
-import {arrow, autoUpdate, computePosition, flip, offset, shift} from '@floating-ui/react-dom';
+import {arrow, autoUpdate, computePosition, flip, hide, offset, shift} from '@floating-ui/react-dom';
 import {clsx} from 'clsx';
 import {AnimatePresence, motion} from 'framer-motion';
 import {observer} from 'mobx-react-lite';
@@ -47,6 +48,7 @@ export type TooltipPosition = 'top' | 'left' | 'right' | 'bottom';
 type TooltipType = 'normal' | 'error';
 
 const HOVER_VERIFY_INTERVAL_MS = 100;
+const TOOLTIP_EDGE_PADDING_PX = 8;
 
 const TOOLTIP_AUTO_UPDATE_OPTIONS = {
 	ancestorScroll: false,
@@ -69,6 +71,12 @@ export const getFullscreenOverflowBoundary = (target: HTMLElement): HTMLElement 
 	return fullscreenElement.contains(target) ? fullscreenElement : null;
 };
 
+function getTitlebarInset(target: HTMLElement): number {
+	const titlebar = target.ownerDocument.querySelector('[data-native-titlebar]');
+	if (!titlebar || titlebar.contains(target)) return 0;
+	return Math.max(0, titlebar.getBoundingClientRect().bottom);
+}
+
 const tooltipPortalRoots = new WeakMap<Document, HTMLElement>();
 
 const getTooltipPortalRoot = (ownerDocument: Document): HTMLElement => {
@@ -79,6 +87,7 @@ const getTooltipPortalRoot = (ownerDocument: Document): HTMLElement => {
 	const root = ownerDocument.createElement('div');
 	root.className = styles.tooltips;
 	root.setAttribute('data-tooltip-portal-root', 'true');
+	root.setAttribute('data-non-dismissing-layer', '');
 	ownerDocument.body.appendChild(root);
 	tooltipPortalRoots.set(ownerDocument, root);
 	return root;
@@ -115,6 +124,8 @@ const TooltipTypeToStyle: Record<TooltipType, string> = {
 	error: styles.tooltipRed,
 };
 
+const TAP_TOOLTIP_DURATION_MS = 2500;
+
 interface TooltipProps {
 	text: string | (() => React.ReactNode);
 	type?: TooltipType;
@@ -128,10 +139,31 @@ interface TooltipProps {
 	openOnMountHover?: boolean;
 	allowWhenContextMenuOpen?: boolean;
 	ariaHidden?: boolean;
+	openOnTap?: boolean;
 	children?: React.ReactElement;
 }
 
 type TooltipVisibilityDriver = 'hover' | 'focus';
+
+interface TooltipPlacementState {
+	readonly x: number;
+	readonly y: number;
+	readonly arrowX: number;
+	readonly arrowY: number;
+	readonly isReady: boolean;
+	readonly actualPlacement: TooltipPosition;
+}
+
+function tooltipPlacementStatesAreEqual(a: TooltipPlacementState, b: TooltipPlacementState): boolean {
+	return (
+		a.x === b.x &&
+		a.y === b.y &&
+		a.arrowX === b.arrowX &&
+		a.arrowY === b.arrowY &&
+		a.isReady === b.isReady &&
+		a.actualPlacement === b.actualPlacement
+	);
+}
 
 const nodeHasAccessibleText = (node: React.ReactNode): boolean => {
 	if (typeof node === 'string') return node.trim().length > 0;
@@ -176,12 +208,12 @@ const TooltipContainer = React.forwardRef<
 	const arrowStyle: React.CSSProperties = {};
 	if (position === 'top' || position === 'bottom') {
 		if (arrowX != null) {
-			arrowStyle.left = appZoomCssPx(arrowX);
+			arrowStyle.left = `${arrowX}px`;
 			arrowStyle.marginLeft = 0;
 		}
 	} else {
 		if (arrowY != null) {
-			arrowStyle.top = appZoomCssPx(arrowY);
+			arrowStyle.top = `${arrowY}px`;
 			arrowStyle.marginTop = 0;
 		}
 	}
@@ -228,6 +260,7 @@ export const Tooltip = observer(
 		openOnMountHover = true,
 		allowWhenContextMenuOpen = false,
 		ariaHidden = false,
+		openOnTap = false,
 		children,
 	}: TooltipProps) => {
 		const tooltipId = useId();
@@ -287,7 +320,8 @@ export const Tooltip = observer(
 		const [tooltipSnapshot, setTooltipSnapshot] = useState(() => initialTooltipSnapshot(tooltipEnvironment));
 		const tooltipModel = selectTooltipModel(tooltipSnapshot);
 		const tooltipStateValue = getTooltipStateValue(tooltipSnapshot);
-		const shouldRenderTooltip = tooltipModel.shouldRender;
+		const [tapOpen, setTapOpen] = useState(false);
+		const shouldRenderTooltip = tooltipModel.shouldRender || tapOpen;
 		const hasActiveVisibilityState = tooltipStateValue !== 'hidden' || tooltipModel.hasVisibilityDriver;
 		const portalRoot = useTooltipPortalRoot(shouldRenderTooltip, getTooltipOwnerDocument());
 		const timerRef = useRef<number | null>(null);
@@ -318,14 +352,17 @@ export const Tooltip = observer(
 			TOOLTIP_MOTION,
 			Accessibility.useReducedMotion || isCrossDocumentTooltip,
 		);
-		const [tooltipState, setTooltipState] = useState({
-			x: 0,
-			y: 0,
-			arrowX: 0,
-			arrowY: 0,
-			isReady: false,
-			actualPlacement: position,
-		});
+		const [tooltipState, requestTooltipState, requestedTooltipStateRef] = useRequestedState<TooltipPlacementState>(
+			() => ({
+				x: 0,
+				y: 0,
+				arrowX: 0,
+				arrowY: 0,
+				isReady: false,
+				actualPlacement: position,
+			}),
+			tooltipPlacementStatesAreEqual,
+		);
 		const sendTooltipEvent = useCallback((event: TooltipMachineEvent) => {
 			if (!mountedRef.current) return;
 			const prev = tooltipSnapshotRef.current;
@@ -380,13 +417,12 @@ export const Tooltip = observer(
 		}, []);
 		const resetTooltipPosition = useCallback(() => {
 			positionRequestIdRef.current += 1;
-			setTooltipState((prev) =>
-				prev.isReady || prev.actualPlacement !== position ? {...prev, isReady: false, actualPlacement: position} : prev,
-			);
-		}, [position]);
+			requestTooltipState({...requestedTooltipStateRef.current, isReady: false, actualPlacement: position});
+		}, [position, requestTooltipState, requestedTooltipStateRef]);
 		const dismissTooltip = useCallback(() => {
 			clearDelayTimer();
 			cancelRaf();
+			setTapOpen(false);
 			const model = tooltipModelRef.current;
 			if (model.state === 'hidden' && !model.hasVisibilityDriver && !model.delayPending) return;
 			sendTooltipEvent({type: 'tooltip.dismiss'});
@@ -415,11 +451,17 @@ export const Tooltip = observer(
 				} as CSSStyleDeclaration);
 				const overflowBoundary = getFullscreenOverflowBoundary(target);
 				const boundaryOptions = overflowBoundary ? {boundary: overflowBoundary} : undefined;
+				const titlebarInset = overflowBoundary ? 0 : getTitlebarInset(target);
+				const edgePadding = appZoomPx(TOOLTIP_EDGE_PADDING_PX, target.ownerDocument);
 				const middleware = [
-					offset(padding + nudge),
-					flip(boundaryOptions),
-					shift({padding: 8, ...boundaryOptions}),
+					offset(appZoomPx(padding + nudge, target.ownerDocument)),
+					flip({...boundaryOptions, padding: {top: titlebarInset}}),
+					shift({
+						...boundaryOptions,
+						padding: {top: titlebarInset + edgePadding, right: edgePadding, bottom: edgePadding, left: edgePadding},
+					}),
 					...(arrowRef.current ? [arrow({element: arrowRef.current})] : []),
+					hide(boundaryOptions),
 				];
 				const {x, y, placement, middlewareData} = await computePosition(target, tooltip, {
 					placement: toDocumentPlacement(position, target),
@@ -435,25 +477,18 @@ export const Tooltip = observer(
 				) {
 					return;
 				}
-				setTooltipState((prev) => {
-					const next = {
-						x,
-						y,
-						arrowX: middlewareData.arrow?.x ?? 0,
-						arrowY: middlewareData.arrow?.y ?? 0,
-						isReady: true,
-						actualPlacement: placement.split('-')[0] as TooltipPosition,
-					};
-					return prev.x !== next.x ||
-						prev.y !== next.y ||
-						prev.arrowX !== next.arrowX ||
-						prev.arrowY !== next.arrowY ||
-						prev.isReady !== next.isReady ||
-						prev.actualPlacement !== next.actualPlacement
-						? next
-						: prev;
+				const referenceHidden = middlewareData.hide?.referenceHidden === true;
+				requestTooltipState({
+					x,
+					y,
+					arrowX: middlewareData.arrow?.x ?? 0,
+					arrowY: middlewareData.arrow?.y ?? 0,
+					isReady: !referenceHidden,
+					actualPlacement: placement.split('-')[0] as TooltipPosition,
 				});
-				Object.assign(tooltip.style, {left: appZoomCssPx(x), top: appZoomCssPx(y)} as CSSStyleDeclaration);
+				if (!referenceHidden) {
+					Object.assign(tooltip.style, {left: `${x}px`, top: `${y}px`} as CSSStyleDeclaration);
+				}
 			} catch (error) {
 				logger.error('Error positioning tooltip:', error);
 				if (tooltipRef.current) {
@@ -462,7 +497,7 @@ export const Tooltip = observer(
 			} finally {
 				isCalculatingRef.current = false;
 			}
-		}, [hasRenderableContent, nudge, padding, position]);
+		}, [hasRenderableContent, nudge, padding, position, requestTooltipState]);
 		const updatePosition = useCallback(() => {
 			cancelRaf();
 			const ownerWindow = getTooltipOwnerWindow();
@@ -545,6 +580,24 @@ export const Tooltip = observer(
 				longPressTimeoutRef.current = null;
 			}
 		}, []);
+		useEffect(() => {
+			if (!tapOpen) return;
+			const ownerDocument = getTooltipOwnerDocument();
+			const ownerWindow = getTooltipOwnerWindow();
+			const close = () => setTapOpen(false);
+			const handlePointerDown = (event: PointerEvent) => {
+				if (event.target instanceof Node && targetRef.current?.contains(event.target)) return;
+				close();
+			};
+			const timer = ownerWindow.setTimeout(close, TAP_TOOLTIP_DURATION_MS);
+			ownerDocument.addEventListener('pointerdown', handlePointerDown, true);
+			ownerWindow.addEventListener('scroll', close, true);
+			return () => {
+				ownerWindow.clearTimeout(timer);
+				ownerDocument.removeEventListener('pointerdown', handlePointerDown, true);
+				ownerWindow.removeEventListener('scroll', close, true);
+			};
+		}, [getTooltipOwnerDocument, getTooltipOwnerWindow, tapOpen]);
 		const mountEnvironmentRef = useRef<TooltipEnvironment | null>(tooltipEnvironment);
 		useEffect(() => {
 			const mountEnvironment = mountEnvironmentRef.current;
@@ -684,6 +737,7 @@ export const Tooltip = observer(
 		}, [beginVisibilityDriver, dismissTooltip, endVisibilityDriver, hasChild, isDisabled, mobileLayout.enabled]);
 		useEffect(() => {
 			if (!tooltipModel.hovered || tooltipModel.dismissed || mobileLayout.enabled) return;
+			if (getTooltipOwnerDocument() !== document) return;
 			const ownerWindow = getTooltipOwnerWindow();
 			const intervalId = ownerWindow.setInterval(() => {
 				if (!targetRef.current?.matches(':hover')) {
@@ -695,6 +749,7 @@ export const Tooltip = observer(
 			};
 		}, [
 			endVisibilityDriver,
+			getTooltipOwnerDocument,
 			getTooltipOwnerWindow,
 			mobileLayout.enabled,
 			tooltipModel.dismissed,
@@ -726,6 +781,9 @@ export const Tooltip = observer(
 						childTouchCancel?.(event);
 					},
 					onClick: (event: React.MouseEvent<HTMLElement>) => {
+						if (openOnTap && hasRenderableContent && !isDisabled) {
+							setTapOpen((open) => !open);
+						}
 						childClick?.(event);
 					},
 				}
@@ -816,10 +874,11 @@ export const Tooltip = observer(
 								}}
 								style={{
 									position: 'fixed',
-									left: appZoomLayoutPx(tooltipState.x),
-									top: appZoomLayoutPx(tooltipState.y),
+									left: tooltipState.x,
+									top: tooltipState.y,
 									zIndex: 'var(--z-index-tooltip)',
 									visibility: tooltipState.isReady ? 'visible' : 'hidden',
+									pointerEvents: 'none',
 								}}
 								data-flx="ui.tooltip.tooltip.tooltip"
 								{...tooltipMotion}

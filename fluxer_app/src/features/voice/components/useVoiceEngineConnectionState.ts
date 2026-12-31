@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {type Room, RoomEvent} from '@app/features/voice/call/CallModel';
+import {useMaybeVoiceRoom} from '@app/features/voice/components/VoiceRoomContext';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
 import {VoiceEngineConnectionState} from '@app/features/voice/engine/VoiceConnectionStateMachine';
-import {useMaybeRoomContext} from '@livekit/components-react';
-import {RoomEvent} from 'livekit-client';
 import {useEffect, useState} from 'react';
 
 export function useVoiceEngineConnectionState(): VoiceEngineConnectionState {
 	useMediaEngineVersion();
-	const room = useMaybeRoomContext();
-	const [roomState, setRoomState] = useState<unknown>(room?.state ?? VoiceEngineConnectionState.Disconnected);
+	const room = useMaybeVoiceRoom();
+	const [observed, setObserved] = useState<{room: Room; state: Room['state']} | null>(null);
 
 	useEffect(() => {
 		if (!room) {
-			setRoomState(VoiceEngineConnectionState.Disconnected);
+			setObserved(null);
 			return;
 		}
-		const update = () => setRoomState(room.state);
+		const update = () => setObserved({room, state: room.state});
 		update();
 		room.on(RoomEvent.ConnectionStateChanged, update);
 		return () => {
@@ -25,7 +25,7 @@ export function useVoiceEngineConnectionState(): VoiceEngineConnectionState {
 	}, [room]);
 
 	if (room) {
-		return roomState as VoiceEngineConnectionState;
+		return (observed?.room === room ? observed.state : room.state) as unknown as VoiceEngineConnectionState;
 	}
 	if (MediaEngine.reconnecting) return VoiceEngineConnectionState.Reconnecting;
 	if (MediaEngine.connecting) return VoiceEngineConnectionState.Connecting;

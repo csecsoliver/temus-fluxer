@@ -14,6 +14,7 @@ const BUILD_IN_PROGRESS_FILE_NAME = '.build-in-progress';
 const BUILD_IN_PROGRESS_FILE = path.join(DIST_DIR, BUILD_IN_PROGRESS_FILE_NAME);
 const NATIVE_DIR = path.join(ROOT_DIR, 'native');
 const MONOREPO_ROOT = path.join(ROOT_DIR, '..');
+const FLUXER_VOICE_DESKTOP_DIR = path.join(MONOREPO_ROOT, 'fluxer_voice', 'desktop');
 const APP_DIST_DIR = path.join(MONOREPO_ROOT, 'fluxer_app', 'dist');
 const RENDERER_DIST_ENTRY_NAME = 'renderer';
 const RENDERER_DIST_DIR = path.join(DIST_DIR, RENDERER_DIST_ENTRY_NAME);
@@ -42,6 +43,12 @@ const APP_SRC_DIR = path.join(MONOREPO_ROOT, 'fluxer_app', 'src');
 const ACCOUNT_ENGINE_SOURCE = path.join(SRC_DIR, 'engine', 'AccountEngineMain.ts');
 const ACCOUNT_ENGINE_CORE_SOURCE = path.join(APP_SRC_DIR, 'features', 'account_engine', 'core', 'index.ts');
 const ACCOUNT_ENGINE_OUTPUT_FILE_NAME = 'AccountEngine.cjs';
+const FAVORITES_COPIER_SOURCE = path.join(SRC_DIR, 'engine', 'FavoritesCopierMain.ts');
+const FAVORITES_COPIER_OUTPUT_FILE_NAME = 'FavoritesCopier.cjs';
+const FLUXER_VOICE_HOST_SOURCE = path.join(SRC_DIR, 'voice-host', 'FluxerVoiceHost.ts');
+const FLUXER_VOICE_HOST_OUTPUT_FILE_NAME = 'FluxerVoiceHost.cjs';
+const FLUXER_LOOPBACK_HOST_SOURCE = path.join(SRC_DIR, 'loopback-host', 'FluxerLoopbackHost.ts');
+const FLUXER_LOOPBACK_HOST_OUTPUT_FILE_NAME = 'FluxerLoopbackHost.cjs';
 const requireModule = createRequire(import.meta.url);
 const isProduction =
 	process.env.NODE_ENV === 'production' ||
@@ -68,6 +75,9 @@ function resolveBuildChannel() {
 	return channel;
 }
 const buildChannel = resolveBuildChannel();
+const shipsFluxerVoiceAddon = requireModule('./packaged-native-artifacts.cjs').shipsFluxerVoiceAddonOnChannel(
+	buildChannel,
+);
 let embeddedBuildVersion = process.env.BUILD_VERSION || '';
 const modulesEnabled = process.env.FLUXER_MODULES === '1' || process.env.FLUXER_MODULES === 'true';
 const offlineBuild = process.env.FLUXER_OFFLINE === '1' || process.env.FLUXER_OFFLINE === 'true';
@@ -369,6 +379,13 @@ function expectedNativeRuntimeArtifactsForArch(platform, arch) {
 		relativePath: `gateway-socket.${tag}.node`,
 		runtimeFiles: ['index.js', 'loader-diagnostics.cjs'],
 	});
+	if (shipsFluxerVoiceAddon) {
+		artifacts.push({
+			label: '@fluxer/fluxer-voice',
+			relativePath: `fluxer-voice.${tag}.node`,
+			runtimeFiles: ['index.js', 'loader-diagnostics.cjs'],
+		});
+	}
 	if (platform === 'darwin') {
 		artifacts.push({
 			label: '@fluxer/mac-app-audio',
@@ -513,8 +530,7 @@ function runFluxerCi(args, {cwd = MONOREPO_ROOT, env = process.env} = {}) {
 	execFileSync(compiledFluxerCiBin(), args, {cwd, stdio: 'inherit', env});
 }
 
-function buildNativeAddon({label, dirName}) {
-	const packageDir = path.join(NATIVE_DIR, dirName);
+function buildNativeAddon({label, dirName, packageDir = path.join(NATIVE_DIR, dirName)}) {
 	if (!fs.existsSync(packageDir)) {
 		throw new Error(`Native addon directory missing: ${packageDir}`);
 	}
@@ -564,6 +580,13 @@ function buildNativeAddons() {
 		label: '@fluxer/gateway-socket',
 		dirName: 'gateway-socket',
 	});
+	if (shipsFluxerVoiceAddon) {
+		buildNativeAddon({
+			label: '@fluxer/fluxer-voice',
+			dirName: 'fluxer-voice',
+			packageDir: FLUXER_VOICE_DESKTOP_DIR,
+		});
+	}
 	if (process.platform === 'darwin') {
 		buildNativeAddon({
 			label: '@fluxer/mac-app-audio',
@@ -905,10 +928,77 @@ export function accountEngineBuildOptions({outfile, minify = isProduction, sourc
 	};
 }
 
+function fluxerVoiceHostBuildOptions({outfile, minify = isProduction, sourcemap = true} = {}) {
+	return {
+		entryPoints: [FLUXER_VOICE_HOST_SOURCE],
+		bundle: true,
+		platform: 'node',
+		target: 'node22',
+		format: 'cjs',
+		outfile: outfile ?? path.join(DIST_DIR, 'voice-host', FLUXER_VOICE_HOST_OUTPUT_FILE_NAME),
+		minify,
+		sourcemap,
+		external: ['electron', '@fluxer/fluxer-voice'],
+		tsconfig: DESKTOP_TSCONFIG,
+		define: {
+			'process.env.NODE_ENV': JSON.stringify(isProduction ? 'production' : 'development'),
+			[BUILD_CHANNEL_DEFINE]: JSON.stringify(buildChannel),
+		},
+	};
+}
+
+function fluxerLoopbackHostBuildOptions({outfile, minify = isProduction, sourcemap = true} = {}) {
+	return {
+		entryPoints: [FLUXER_LOOPBACK_HOST_SOURCE],
+		bundle: true,
+		platform: 'node',
+		target: 'node22',
+		format: 'cjs',
+		outfile: outfile ?? path.join(DIST_DIR, 'loopback-host', FLUXER_LOOPBACK_HOST_OUTPUT_FILE_NAME),
+		minify,
+		sourcemap,
+		external: ['electron', '@fluxer/win-process-loopback'],
+		tsconfig: DESKTOP_TSCONFIG,
+		define: {
+			'process.env.NODE_ENV': JSON.stringify(isProduction ? 'production' : 'development'),
+			[BUILD_CHANNEL_DEFINE]: JSON.stringify(buildChannel),
+		},
+	};
+}
+
+async function buildFluxerLoopbackHost() {
+	console.log('Building audio capture host...');
+	await esbuild.build(fluxerLoopbackHostBuildOptions());
+	console.log('Audio capture host build complete.');
+}
+
+async function buildFluxerVoiceHost() {
+	console.log('Building voice host...');
+	await esbuild.build(fluxerVoiceHostBuildOptions());
+	console.log('Voice host build complete.');
+}
+
 async function buildAccountEngine() {
 	console.log('Building account engine...');
 	await esbuild.build(accountEngineBuildOptions());
 	console.log('Account engine build complete.');
+}
+
+async function buildFavoritesCopier() {
+	console.log('Building favorites copier...');
+	await esbuild.build({
+		entryPoints: [FAVORITES_COPIER_SOURCE],
+		bundle: true,
+		platform: 'node',
+		target: 'node22',
+		format: 'cjs',
+		outfile: path.join(DIST_DIR, 'engine', FAVORITES_COPIER_OUTPUT_FILE_NAME),
+		minify: isProduction,
+		sourcemap: true,
+		tsconfig: DESKTOP_TSCONFIG,
+		define: {'process.env.NODE_ENV': JSON.stringify(isProduction ? 'production' : 'development')},
+	});
+	console.log('Favorites copier build complete.');
 }
 
 async function buildPreload() {
@@ -916,6 +1006,9 @@ async function buildPreload() {
 	await Promise.all([
 		esbuild.build(preloadBuildOptions('index.ts', 'index.cjs')),
 		esbuild.build(preloadBuildOptions('LegacyHarvestPreload.ts', 'legacy-harvest.cjs')),
+		esbuild.build(preloadBuildOptions('rail.ts', 'rail.cjs')),
+		esbuild.build(preloadBuildOptions('strip.ts', 'strip.cjs')),
+		esbuild.build(preloadBuildOptions('overlay.ts', 'overlay.cjs')),
 	]);
 	console.log('Preload script build complete.');
 }
@@ -961,6 +1054,8 @@ async function build() {
 	fs.mkdirSync(path.join(DIST_DIR, 'main'), {recursive: true});
 	fs.mkdirSync(path.join(DIST_DIR, 'preload'), {recursive: true});
 	fs.mkdirSync(path.join(DIST_DIR, 'engine'), {recursive: true});
+	fs.mkdirSync(path.join(DIST_DIR, 'voice-host'), {recursive: true});
+	fs.mkdirSync(path.join(DIST_DIR, 'loopback-host'), {recursive: true});
 	if (!options.useSharedRenderer) {
 		copyRendererIntoDist();
 	}
@@ -968,7 +1063,14 @@ async function build() {
 	if (modulesEnabled) {
 		prunePackedRendererModules();
 	}
-	await Promise.all([buildMain(), buildPreload(), buildAccountEngine()]);
+	await Promise.all([
+		buildMain(),
+		buildPreload(),
+		buildAccountEngine(),
+		buildFavoritesCopier(),
+		buildFluxerVoiceHost(),
+		buildFluxerLoopbackHost(),
+	]);
 	assertBuildChannelDefined();
 	copySplashAssets();
 	writeBuildInfo();
@@ -977,7 +1079,7 @@ async function build() {
 }
 
 function assertBuildChannelDefined() {
-	for (const bundleDir of ['main', 'preload', 'engine']) {
+	for (const bundleDir of ['main', 'preload', 'engine', 'voice-host', 'loopback-host']) {
 		for (const entry of fs.readdirSync(path.join(DIST_DIR, bundleDir), {recursive: true})) {
 			if (!/\.c?js$/u.test(entry)) continue;
 			if (fs.readFileSync(path.join(DIST_DIR, bundleDir, entry), 'utf8').includes(BUILD_CHANNEL_DEFINE)) {

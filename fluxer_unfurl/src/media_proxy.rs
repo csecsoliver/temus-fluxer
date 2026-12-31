@@ -10,7 +10,8 @@ pub struct MediaProxyClient {
     http_client: reqwest::Client,
     endpoint: String,
     public_endpoint: String,
-    secret_key: String,
+    internal_key: String,
+    url_signing_key: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,13 +35,15 @@ pub struct MediaMetadata {
     pub nsfw: bool,
 }
 
+pub const EMBED_MEDIA_FLAG_IS_ANIMATED: u32 = 1 << 5;
+
 fn embed_media_flags(meta: &MediaMetadata) -> u32 {
     let mut flags = 0;
     if meta.nsfw {
         flags |= 1 << 4;
     }
     if meta.animated.unwrap_or(false) {
-        flags |= 1 << 5;
+        flags |= EMBED_MEDIA_FLAG_IS_ANIMATED;
     }
     flags
 }
@@ -77,7 +80,8 @@ impl MediaMetadata {
 impl MediaProxyClient {
     pub fn new_with_public_endpoint(
         endpoint: &str,
-        secret_key: &str,
+        internal_key: &str,
+        url_signing_key: &str,
         public_endpoint: Option<&str>,
         http_client: reqwest::Client,
     ) -> Self {
@@ -88,7 +92,8 @@ impl MediaProxyClient {
                 .unwrap_or(endpoint)
                 .trim_end_matches('/')
                 .to_owned(),
-            secret_key: secret_key.to_owned(),
+            internal_key: internal_key.to_owned(),
+            url_signing_key: url_signing_key.to_owned(),
         }
     }
 
@@ -104,7 +109,7 @@ impl MediaProxyClient {
             .http_client
             .post(format!("{}/_metadata", self.endpoint))
             .header("content-type", "application/json")
-            .bearer_auth(&self.secret_key)
+            .bearer_auth(&self.internal_key)
             .timeout(METADATA_TIMEOUT)
             .json(&body)
             .send()
@@ -151,7 +156,7 @@ impl MediaProxyClient {
         fluxer_common::external_media_path::build_external_media_proxy_url(
             &self.public_endpoint,
             parsed.as_str(),
-            self.secret_key.as_bytes(),
+            self.url_signing_key.as_bytes(),
         )
     }
 }
@@ -165,7 +170,8 @@ mod tests {
         let client = reqwest::Client::new();
         let mp = MediaProxyClient::new_with_public_endpoint(
             "http://media-proxy:8080/",
-            "secret",
+            "internal",
+            "url-signing",
             Some("https://media.example.test/"),
             client,
         );
@@ -176,13 +182,22 @@ mod tests {
         assert!(proxy.starts_with("https://media.example.test/external/"));
         assert!(proxy.contains("/https/"));
 
-        let path = proxy
+        let (signature, path) = proxy
             .split_once("/external/")
             .expect("external segment")
             .1
             .split_once('/')
-            .expect("signature segment")
-            .1;
+            .expect("signature segment");
+        assert!(fluxer_common::external_media_path::verify_signature(
+            path,
+            signature,
+            b"url-signing"
+        ));
+        assert!(!fluxer_common::external_media_path::verify_signature(
+            path,
+            signature,
+            b"internal"
+        ));
         assert_eq!(
             "https://pbs.twimg.com/media/a.jpg?name=orig",
             fluxer_common::external_media_path::reconstruct_original_url(path).expect("decodes")

@@ -5,20 +5,24 @@ set -euo pipefail
 PREFIX="${1:-/usr/local}"
 BUNDLE="${FLUXER_NATIVE_BUNDLE:-0}"
 
-FFMPEG_VERSION=9.0.2
-FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+FFMPEG_VERSION=9.0.3
+FFMPEG_SHA256=ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da
 FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
 
 LIBHEIF_VERSION=1.23.7
 LIBHEIF_SHA256=f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
 LIBHEIF_URL="https://github.com/strukturag/libheif/releases/download/v${LIBHEIF_VERSION}/libheif-${LIBHEIF_VERSION}.tar.gz"
 
+LIBDE265_VERSION=1.1.3
+LIBDE265_SHA256=554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905
+LIBDE265_URL="https://github.com/strukturag/libde265/releases/download/v${LIBDE265_VERSION}/libde265-${LIBDE265_VERSION}.tar.gz"
+
 DAV1D_VERSION=1.5.3
 DAV1D_SHA256=e099f53253f6c247580c554d53a13f1040638f2066edc3c740e4c2f15174ce22
 DAV1D_URL="https://code.videolan.org/videolan/dav1d/-/archive/${DAV1D_VERSION}/dav1d-${DAV1D_VERSION}.tar.bz2"
 
-HIGHWAY_VERSION=1.3.0
-HIGHWAY_SHA256=07b3c1ba2c1096878a85a31a5b9b3757427af963b1141ca904db2f9f4afe0bc2
+HIGHWAY_VERSION=1.4.0
+HIGHWAY_SHA256=e72241ac9524bb653ae52ced768b508045d4438726a303f10181a38f764a453c
 HIGHWAY_URL="https://github.com/google/highway/archive/refs/tags/${HIGHWAY_VERSION}.tar.gz"
 
 LIBJXL_VERSION=0.11.2
@@ -28,6 +32,10 @@ LIBJXL_URL="https://github.com/libjxl/libjxl/archive/refs/tags/v${LIBJXL_VERSION
 CGIF_VERSION=0.5.4
 CGIF_SHA256=83a70a15bc2da41f081a44ebc58ee48e2e1d524a6d3fdb4a24064afa08d5ad4d
 CGIF_URL="https://github.com/dloebl/cgif/archive/refs/tags/v${CGIF_VERSION}.tar.gz"
+
+GDK_PIXBUF_VERSION=2.42.12
+GDK_PIXBUF_SHA256=b9505b3445b9a7e48ced34760c3bcb73e966df3ac94c95a148cb669ab748e3c7
+GDK_PIXBUF_URL="https://download.gnome.org/sources/gdk-pixbuf/${GDK_PIXBUF_VERSION%.*}/gdk-pixbuf-${GDK_PIXBUF_VERSION}.tar.xz"
 
 VIPS_VERSION=8.18.7
 VIPS_SHA256=5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94
@@ -44,6 +52,7 @@ LIBHEIF_FLOOR_REASON="src/native_shim/heif_pixels.c compiles a different HEIF de
 FFMPEG_BUILD_MODULES="zlib dav1d aom"
 VIPS_BUILD_MODULES="glib-2.0 expat libjpeg libpng libwebp libtiff-4 libexif librsvg-2.0 lcms2 imagequant"
 LIBHEIF_BUILD_MODULES="libde265 dav1d aom"
+GDK_PIXBUF_BUILD_MODULES="glib-2.0 libpng"
 REQUIRED_DECODERS="apng gif h264 hevc vp8 vp9 libdav1d libaom-av1 mjpeg png webp bmp aac mp3float vorbis opus flac alac pcm_s16le"
 REQUIRED_ENCODERS="gif"
 REQUIRED_DEMUXERS="apng bmp_pipe gif mov,mp4,m4a,3gp,3g2,mj2 matroska,webm avi flv mpegts mpeg asf mp3 wav flac aac aiff ogg"
@@ -186,6 +195,11 @@ build_dav1d() {
     meson_build dav1d -Denable_tools=false -Denable_examples=false -Denable_tests=false -Denable_docs=false
 }
 
+build_libde265() {
+    fetch_source "$LIBDE265_URL" "$LIBDE265_SHA256" "${WORKDIR}/libde265.tar.gz" "${WORKDIR}/libde265"
+    cmake_build libde265 -DENABLE_DECODER=OFF -DENABLE_ENCODER=OFF -DENABLE_SDL=OFF
+}
+
 build_highway() {
     fetch_source "$HIGHWAY_URL" "$HIGHWAY_SHA256" "${WORKDIR}/highway.tar.gz" "${WORKDIR}/highway"
     cmake_build highway -DHWY_ENABLE_CONTRIB=OFF -DHWY_ENABLE_EXAMPLES=OFF -DHWY_ENABLE_TESTS=OFF
@@ -212,6 +226,14 @@ build_libjxl() {
 build_cgif() {
     fetch_source "$CGIF_URL" "$CGIF_SHA256" "${WORKDIR}/cgif.tar.gz" "${WORKDIR}/cgif"
     meson_build cgif -Dexamples=false -Dtests=false
+}
+
+build_gdk_pixbuf() {
+    require_build_modules "$GDK_PIXBUF_BUILD_MODULES"
+    fetch_source "$GDK_PIXBUF_URL" "$GDK_PIXBUF_SHA256" "${WORKDIR}/gdk-pixbuf.tar.xz" "${WORKDIR}/gdk-pixbuf"
+    meson_build gdk-pixbuf \
+        -Dpng=enabled -Djpeg=disabled -Dtiff=disabled -Dgif=disabled -Dothers=disabled -Dbuiltin_loaders=png \
+        -Dgio_sniffing=false -Dintrospection=disabled -Dman=false -Dgtk_doc=false -Dtests=false -Dinstalled_tests=false
 }
 
 build_vips() {
@@ -317,6 +339,11 @@ require_listed() {
     done
 }
 
+ffmpeg_version_installed() {
+    [ -x "${PREFIX}/bin/ffmpeg" ] \
+        && grep -qF "ffmpeg version ${FFMPEG_VERSION} " <<<"$(ffmpeg_listing "${PREFIX}/bin/ffmpeg" -version)"
+}
+
 verify_ffmpeg_codecs() {
     local binary="${PREFIX}/bin/ffmpeg" listing
     [ -x "$binary" ] || die "expected an ffmpeg binary at ${binary}"
@@ -355,10 +382,17 @@ if [ "$BUNDLE" = 1 ]; then
         log "building dav1d ${DAV1D_VERSION} into ${PREFIX}"
         build_dav1d
     fi
+    if installed_here libde265 && pc --exact-version="$LIBDE265_VERSION" libde265; then
+        log "libde265 ${LIBDE265_VERSION} already installed under ${PREFIX}"
+    else
+        log "building libde265 ${LIBDE265_VERSION} into ${PREFIX}"
+        build_libde265
+        rm -f "${PREFIX}/lib/pkgconfig/libheif.pc"
+    fi
 fi
 
-if installed_here libavfilter && pc --atleast-version="$LIBAVFILTER_FLOOR" libavfilter && [ -x "${PREFIX}/bin/ffmpeg" ]; then
-    log "libavfilter $(pc --modversion libavfilter) already installed under ${PREFIX}"
+if installed_here libavfilter && ffmpeg_version_installed; then
+    log "FFmpeg ${FFMPEG_VERSION} already installed under ${PREFIX}"
 else
     log "building FFmpeg ${FFMPEG_VERSION} into ${PREFIX}"
     build_ffmpeg
@@ -390,6 +424,12 @@ if [ "$BUNDLE" = 1 ]; then
         log "building cgif ${CGIF_VERSION} into ${PREFIX}"
         build_cgif
     fi
+    if installed_here gdk-pixbuf-2.0 && pc --exact-version="$GDK_PIXBUF_VERSION" gdk-pixbuf-2.0; then
+        log "gdk-pixbuf ${GDK_PIXBUF_VERSION} already installed under ${PREFIX}"
+    else
+        log "building gdk-pixbuf ${GDK_PIXBUF_VERSION} into ${PREFIX}"
+        build_gdk_pixbuf
+    fi
     if installed_here vips && pc --exact-version="$VIPS_VERSION" vips; then
         log "libvips ${VIPS_VERSION} already installed under ${PREFIX}"
     else
@@ -404,6 +444,7 @@ register_library_path
 
 installed_here libavfilter || die "libavfilter must resolve from ${PREFIX}"
 atleast libavfilter "$LIBAVFILTER_FLOOR" "FFmpeg >= 8.0 must resolve from ${PREFIX}"
+ffmpeg_version_installed || die "FFmpeg ${FFMPEG_VERSION} must resolve from ${PREFIX}"
 installed_here libheif || die "libheif must resolve from ${PREFIX}"
 pc --exact-version="$LIBHEIF_VERSION" libheif \
     || die "libheif ${LIBHEIF_VERSION} must resolve from ${PREFIX}, got $(pc --modversion libheif): ${LIBHEIF_FLOOR_REASON}"

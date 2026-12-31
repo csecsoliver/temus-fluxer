@@ -65,7 +65,6 @@ type adoption struct {
 	composed rt.Composed
 	tool     string
 	unknown  []string
-	config   bool
 }
 
 func runAdopt(ctx context.Context, app *App, dryRun bool) error {
@@ -88,7 +87,7 @@ func runAdopt(ctx context.Context, app *App, dryRun bool) error {
 		{Verb: ui.PlanCreate, Text: "Back up Fluxer", Detail: "inside its volume, while it runs"},
 		{Verb: ui.PlanChange, Text: "Stop Fluxer with " + a.tool},
 		{Verb: ui.PlanCreate, Text: "Back up the stopped volume", Detail: backups},
-		{Verb: ui.PlanCreate, Text: fmt.Sprintf("Start Fluxer %s in rexctl's own container on the volume %s", a.inst.State.Release, a.compose.Volume)},
+		{Verb: ui.PlanCreate, Text: fmt.Sprintf("Start Fluxer %s in rexctl's own container on the volume %s", a.inst.State.Release, a.compose.Volume), Detail: ownImageDetail(a.inst)},
 		{Verb: ui.PlanRun, Text: "Check that it works", Detail: "if it doesn't, rexctl removes its container and starts Fluxer again with " + a.tool},
 		{Verb: ui.PlanChange, Text: "Move compose.yaml and fluxer.env to " + filepath.Join(dir, instance.StateDirName, adoptedDir)},
 	}
@@ -130,6 +129,9 @@ func readAdoption(ctx context.Context, app *App, dir string) (*adoption, error) 
 		}
 		a.existing = inst
 	default:
+		if problems := instance.HandRunProblems(dir); len(problems) > 0 {
+			return nil, ui.Refused(fmt.Sprintf("rexctl can't take over the Fluxer in %s. %s", dir, strings.Join(problems, " ")), "Run rexctl adopt again after the change.")
+		}
 		return nil, ui.Refused(fmt.Sprintf("There's no Fluxer from compose.yaml in %s.", dir), "Run rexctl adopt in the folder with compose.yaml and fluxer.env.")
 	}
 	c, err := rt.ReadComposeInstall(dir)
@@ -159,7 +161,7 @@ func (a *adoption) check(app *App) error {
 	}
 	tag, ok := c.ReleaseTag()
 	if !ok {
-		return ui.Refused(fmt.Sprintf("rexctl can't tell which files belong to %s, because it isn't a Fluxer release.", cmpDir(c.Image, "the image in compose.yaml")), "Set the image in compose.yaml to a release, such as "+rt.ImageRepo+":2026.1124.80040, then run this again.")
+		return ui.Refused(fmt.Sprintf("rexctl can't tell which files belong to %s, because it isn't a Fluxer release.", cmpDir(c.Image, "the image in compose.yaml")), "Tag your build with the release it is built from, such as "+c.Repo()+":2026.1124.80040, then run this again.")
 	}
 	if release.Valid(app.Version) && release.Compare(tag, app.Version) > 0 {
 		return ui.Refused(fmt.Sprintf("Fluxer in %s runs %s, which is newer than this rexctl.", a.dir, tag), "Update rexctl, then run this again.")
@@ -232,7 +234,7 @@ func (a *adoption) build() error {
 		} else {
 			values[k] = v
 		}
-		if strings.HasPrefix(k, "FLUXER_") && k != rt.EdgeModeVar && !slices.Contains(known, k) {
+		if _, _, override := settings.Override(k); strings.HasPrefix(k, "FLUXER_") && k != rt.EdgeModeVar && !slices.Contains(known, k) && !override {
 			a.unknown = append(a.unknown, k)
 		}
 	}
@@ -248,8 +250,11 @@ func (a *adoption) build() error {
 			values[settings.EdgeBind] = bind
 		}
 	}
+	if repo := c.Repo(); !engine.SameRepo(repo, rt.StockRepo) {
+		values[settings.ImageRepository] = repo
+	}
 	for _, k := range settings.Named() {
-		if v, ok := values[k.Name]; ok && k.Validate != nil {
+		if v, ok := values[k.Name]; ok && k.Validate != nil && len(k.Vars) > 0 {
 			if err := k.Validate(v); err != nil {
 				return ui.Refused(fmt.Sprintf("The setting %s in fluxer.env isn't valid. %s", k.Vars[0], sentence(err.Error())), "Change it in fluxer.env, then run this again.")
 			}
@@ -356,8 +361,6 @@ func secretKeys() []string {
 }
 
 func (a *adoption) takeOver(ctx context.Context, app *App) error {
-	_, err := os.Stat(rt.ConfigDir(a.inst))
-	a.config = err == nil
 	for _, d := range []string{instance.StateDirName, instance.BackupsDir} {
 		if err := os.MkdirAll(a.inst.Path(d), 0o700); err != nil {
 			return err
@@ -407,13 +410,15 @@ func (a *adoption) rollBack(ctx context.Context, app *App, cause error) error {
 	} else if err := os.RemoveAll(a.inst.StateDir()); err != nil {
 		u.Detail("%v", err)
 	}
-	if !a.config {
-		if err := os.RemoveAll(rt.ConfigDir(a.inst)); err != nil {
-			u.Detail("%v", err)
-		}
-	}
 	if err := a.composed.Project.Start(bg); err != nil {
 		return rt.ContainerError(errors.Join(cause, err), fmt.Sprintf("rexctl couldn't start Fluxer in its own container, and couldn't start it again with %s. Run %s up -d in %s.", a.tool, a.tool, a.dir))
 	}
 	return &ui.ExitError{Code: ui.ExitFailed, Msg: fmt.Sprintf("rexctl couldn't start Fluxer in its own container and started it again with %s. Nothing changed.", a.tool), Fix: "Run rexctl adopt --verbose to see why.", Err: cause}
+}
+
+func ownImageDetail(inst *instance.Instance) string {
+	if !rt.OwnImage(inst) {
+		return ""
+	}
+	return settings.ImageRepository + ": " + rt.ImageRepo(inst)
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import * as AuthMfa from '@app/api/auth/AuthMfa';
+import {isAuthSessionLive} from '@app/api/auth/AuthSession';
 import {verifySudoEmailCode} from '@app/api/auth/services/SudoEmailCode';
 import {
 	createSudoModeRequiredError,
@@ -17,7 +18,9 @@ import type {HonoEnv} from '@app/api/types/HonoEnv';
 import {isSsoLinkedUser} from '@app/api/user/UserHelpers';
 import {verifyPassword} from '@app/api/utils/PasswordUtils';
 import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
+import {PasskeyConfirmationRequiredError} from '@fluxer/errors/src/domains/auth/PasskeyConfirmationRequiredError';
 import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
+import {UnauthorizedError} from '@fluxer/errors/src/domains/core/UnauthorizedError';
 import type {AuthenticationResponseJSON} from '@simplewebauthn/server';
 import type {Context} from 'hono';
 
@@ -47,6 +50,7 @@ export interface SudoVerificationResult {
 
 interface SudoVerificationOptions {
 	issueSudoToken?: boolean;
+	requirePasskey?: boolean;
 }
 
 async function verifySudoMode(
@@ -59,13 +63,21 @@ async function verifySudoMode(
 		return {verified: true, method: 'sudo_token'};
 	}
 	const apiContext = ctx.get('apiContext');
+	const authSession = ctx.get('authSession');
+	if (authSession && !(await isAuthSessionLive(apiContext.services.users, authSession))) {
+		throw new UnauthorizedError();
+	}
 	const credentials = await apiContext.services.users.listWebAuthnCredentials(user.id);
 	const hasPasskeyCredentials = credentials.length > 0;
 	const hasSudoCapability = userHasSudoCapability(user, hasPasskeyCredentials);
 	const hasUsableMfa = userHasMfa(user) && hasSudoCapability;
 	const emailCodeAvailable = emailCodeSudoAvailable(user, hasPasskeyCredentials);
 	const issueSudoToken = options.issueSudoToken ?? (hasSudoCapability || emailCodeAvailable);
-	if (hasSudoCapability && ctx.get('sudoModeValid')) {
+	const passkeyRequired = options.requirePasskey === true && hasPasskeyCredentials;
+	if (passkeyRequired && body.mfa_method !== 'webauthn') {
+		throw new PasskeyConfirmationRequiredError();
+	}
+	if (hasSudoCapability && ctx.get('sudoModeValid') && !passkeyRequired) {
 		const sudoToken = ctx.get('sudoModeToken') ?? ctx.req.header(SUDO_MODE_HEADER) ?? undefined;
 		return {verified: true, method: 'sudo_token', sudoToken: issueSudoToken ? sudoToken : undefined};
 	}
@@ -100,7 +112,7 @@ async function verifySudoMode(
 	}
 	if (
 		hasNoVerifiableCredential(user, hasUsableMfa, hasPasskeyCredentials) &&
-		(!isSsoLinkedUser(user) || isRecentSsoSignIn(ctx.get('authSession')))
+		(!isSsoLinkedUser(user) || isRecentSsoSignIn(authSession))
 	) {
 		return {verified: true, method: 'password'};
 	}

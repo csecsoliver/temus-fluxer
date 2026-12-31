@@ -19,7 +19,6 @@ import {CallControls} from '@app/features/channel/components/channel_view/dm_cha
 import {CallParticipantsRow} from '@app/features/channel/components/channel_view/dm_channel_view/CallParticipantsRow';
 import {
 	CALL_AVAILABLE_DESCRIPTOR,
-	CONNECTING_DESCRIPTOR,
 	IN_CALL_DESCRIPTOR,
 	IN_CALL_ON_ANOTHER_DEVICE_DESCRIPTOR,
 	logger,
@@ -27,15 +26,18 @@ import {
 	VIEW_CALL_DESCRIPTOR,
 	VIEW_INCOMING_CALL_DESCRIPTOR,
 } from '@app/features/channel/components/channel_view/dm_channel_view/shared';
+import {LiveKitDMChannelView} from '@app/features/channel/components/channel_view/livekit_dm_channel_view/LiveKitDMChannelView';
 import {useCallHeaderState} from '@app/features/channel/components/channel_view/useCallHeaderState';
 import {useChannelSearchState} from '@app/features/channel/components/channel_view/useChannelSearchState';
 import {useVoiceCallChromePinState} from '@app/features/channel/components/channel_view/useVoiceCallChromePinState';
 import dmStyles from '@app/features/channel/components/direct_message/DMChannelView.module.css';
 import {useChannelPanelVisibility} from '@app/features/channel/hooks/useChannelPanelVisibility';
+import ChannelChatReveal from '@app/features/channel/state/ChannelChatReveal';
 import Channels from '@app/features/channel/state/Channels';
 import * as ChannelUtils from '@app/features/channel/utils/ChannelUtils';
 import {INCOMING_CALL_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {useMemberListVisible} from '@app/features/member/hooks/useMemberListVisible';
+import LocationSplit from '@app/features/navigation/state/LocationSplit';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import ReadStates from '@app/features/read_state/state/ReadStates';
 import Relationships from '@app/features/relationship/state/Relationships';
@@ -53,15 +55,19 @@ import {
 	LazyDirectCallLobbyBottomSheet,
 	LazyVoiceCallView,
 } from '@app/features/voice/components/LazyVoiceComponents';
+import {PoppedOutBar} from '@app/features/voice/components/popout/PoppedOutBar';
+import stageStyles from '@app/features/voice/components/stage/VoiceStage.module.css';
+import {VoiceStageStatusLine} from '@app/features/voice/components/stage/VoiceStageStatusLine';
 import {useVoiceCallFullscreenViewState} from '@app/features/voice/components/useVoiceCallAppFullscreen';
+import barStyles from '@app/features/voice/components/VoiceControlBar.module.css';
 import {VoiceE2EEIndicator} from '@app/features/voice/components/VoiceE2EEIndicator';
-import {useVoiceParticipantAvatarEntries} from '@app/features/voice/components/VoiceParticipantAvatarList';
+import {VOICE_CONNECTION_FAILED_DESCRIPTOR} from '@app/features/voice/components/voice_connection_status/VoiceConnectionStatusMessages';
+import type {VoiceJoinInputEvent} from '@app/features/voice/engine/VoiceJoinGuards';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import {useCompactCallExpansionState} from '@app/features/voice/hooks/useCompactCallExpansionState';
-import {
-	COMPACT_VOICE_CALL_HEIGHT_MIN,
-	getCompactVoiceCallExpansionKey as getCompactCallHeightKey,
-} from '@app/features/voice/state/CompactVoiceCallHeight';
+import {COMPACT_VOICE_CALL_HEIGHT_MIN, getCompactCallHeightKey} from '@app/features/voice/state/CompactVoiceCallHeight';
+import {isFluxerVoiceUiIn} from '@app/features/voice/state/FluxerVoiceUi';
+import PopoutWindowManager from '@app/features/voice/state/PopoutWindowManager';
 import {VOICE_CALL_DESCRIPTOR} from '@app/features/voice/utils/VoiceMessageDescriptors';
 import {useFluxerDocumentTitle} from '@app/features/window/hooks/useFluxerDocumentTitle';
 import {TierGatedActions} from '@fluxer/constants/src/AccountTierConstants';
@@ -76,7 +82,7 @@ interface DMChannelViewProps {
 	channelId: string;
 }
 
-export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
+const FluxerDMChannelView = observer(({channelId}: DMChannelViewProps) => {
 	const {i18n} = useLingui();
 	const channel = Channels.getChannel(channelId);
 	const recipientId = channel?.recipientIds?.[0];
@@ -93,10 +99,6 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 	const mediaChannelId = VoiceRuntime.channelId;
 	const mediaGuildId = VoiceRuntime.guildId;
 	const room = VoiceRuntime.room;
-	const participantAvatarEntries = useVoiceParticipantAvatarEntries({
-		guildId: channel?.guildId ?? null,
-		channelId: channel?.id ?? null,
-	});
 	const searchState = useChannelSearchState(channel);
 	const {
 		isSearchActive,
@@ -114,8 +116,8 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 	useFluxerDocumentTitle(title);
 	const callHeaderState = useCallHeaderState(channel);
 	const call = callHeaderState.call;
-	const isInCallVariant = callHeaderState.controlsVariant === 'inCall';
-	const showCompactVoiceView = isInCallVariant && callHeaderState.isDeviceInRoomForChannelCall;
+	const showCompactVoiceView = callHeaderState.isCallTargetHere;
+	const isCallRevealedHere = callHeaderState.isCallRevealedHere && room !== null;
 	const memberListDefaultHiddenForChannel = Boolean(isGroupDM && showCompactVoiceView);
 	const isMemberListVisible = useMemberListVisible({
 		channelId: currentChannelId,
@@ -125,14 +127,19 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 	const callExistsAndOngoing = callHeaderState.callExistsAndOngoing;
 	const controlsVariant = callHeaderState.controlsVariant;
 	const showCallBackground = callExistsAndOngoing && controlsVariant !== 'hidden';
+	const hasCallSheet = call !== null || callHeaderState.isCallTargetHere;
 	const compactCallUnreadCount = currentChannelId ? ReadStates.getUnreadCount(currentChannelId) : 0;
 	const isMobileExperience = isMobileExperienceEnabled();
+	const isCallPoppedOut =
+		showCompactVoiceView &&
+		!isMobileExperience &&
+		currentChannelId != null &&
+		PopoutWindowManager.isCallPopoutOpenForChannel(currentChannelId);
 	const isCompactCallResizable = !isMobileExperience;
 	const compactCallHeightMin = COMPACT_VOICE_CALL_HEIGHT_MIN;
-	const compactCallHeightKey = useMemo(() => {
-		if (!currentChannelId) return null;
-		return getCompactCallHeightKey(currentChannelId, call?.messageId ?? null);
-	}, [call?.messageId, currentChannelId]);
+	const compactCallHeightKey = currentChannelId
+		? getCompactCallHeightKey(currentChannelId, call?.messageId ?? null)
+		: null;
 	const compactCallContainerRef = useRef<HTMLDivElement>(null);
 	const {
 		compactHeight: compactCallBannerHeight,
@@ -157,26 +164,29 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 		openFullscreenView: handleOpenVoiceCallFullscreenView,
 		closeFullscreenView: handleCloseVoiceCallFullscreenView,
 	} = useVoiceCallFullscreenViewState({
-		active: Boolean(callExistsAndOngoing && callHeaderState.isDeviceInRoomForChannelCall),
+		active: showCompactVoiceView,
 		scopeKey: `dm-call:${channelId}`,
 	});
 	const {
-		isExpanded: isCompactCallExpanded,
+		isExpanded: isCompactCallExpandedStored,
 		setExpanded: setCompactCallExpanded,
 		toggleExpanded: handleToggleCompactCallExpanded,
 	} = useCompactCallExpansionState({
 		storageKey: compactCallHeightKey,
 		defaultExpanded: false,
 	});
+	const chatRevealRequested = currentChannelId != null && ChannelChatReveal.isRequested(currentChannelId);
+	const isCompactCallExpanded = isCompactCallExpandedStored && !chatRevealRequested;
 	useEffect(() => {
 		if (!showCompactVoiceView || !currentChannelId) return;
 		return ComponentBus.subscribe('COMPACT_VOICE_CALL_EXPANSION_TOGGLE', (payload?: unknown) => {
 			const {channelId: targetChannelId} = (payload ?? {}) as {channelId?: string};
 			if (targetChannelId && targetChannelId !== currentChannelId) return false;
+			if (isCallPoppedOut) return false;
 			handleToggleCompactCallExpanded();
 			return true;
 		});
-	}, [currentChannelId, handleToggleCompactCallExpanded, showCompactVoiceView]);
+	}, [currentChannelId, handleToggleCompactCallExpanded, isCallPoppedOut, showCompactVoiceView]);
 	const {
 		voiceCallChromeRef,
 		isVoiceCallChromePinned,
@@ -194,6 +204,23 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 		}
 		wasVoiceCallFullscreenViewOpenRef.current = showVoiceCallViewForFullscreen;
 	}, [setCompactCallExpanded, showVoiceCallViewForFullscreen]);
+	useEffect(() => {
+		if (!chatRevealRequested || currentChannelId == null) return;
+		ChannelChatReveal.consume(currentChannelId);
+		if (showVoiceCallViewForFullscreen) {
+			handleCloseVoiceCallFullscreenView();
+		}
+		if (isCompactCallExpandedStored) {
+			setCompactCallExpanded(false);
+		}
+	}, [
+		chatRevealRequested,
+		currentChannelId,
+		handleCloseVoiceCallFullscreenView,
+		isCompactCallExpandedStored,
+		setCompactCallExpanded,
+		showVoiceCallViewForFullscreen,
+	]);
 	const handleOpenCallSheet = useCallback(() => setIsCallSheetOpen(true), []);
 	const handleCloseCallSheet = useCallback(() => setIsCallSheetOpen(false), []);
 	useEffect(() => {
@@ -218,24 +245,32 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 			roomName: room?.name ?? null,
 		});
 	}, [channelId, showCompactVoiceView, room]);
-	const handleJoinCall = useCallback(() => {
-		if (currentChannelId) CallCommands.joinCall(currentChannelId);
-	}, [currentChannelId]);
+	const handleJoinCall = useCallback(
+		(event: VoiceJoinInputEvent) => {
+			if (!currentChannelId) return;
+			CallCommands.joinCall(currentChannelId, event.timeStamp, {answer: controlsVariant === 'incoming'});
+		},
+		[controlsVariant, currentChannelId],
+	);
 	const handleRejectIncomingCall = useCallback(() => {
 		if (currentChannelId) CallCommands.rejectCall(currentChannelId);
 	}, [currentChannelId]);
 	const handleIgnoreIncomingCall = useCallback(() => {
 		if (currentChannelId) CallCommands.ignoreCall(currentChannelId);
 	}, [currentChannelId]);
-	const shouldRenderMemberList = Boolean(isGroupDM && isMemberListVisible && !isSearchActive);
+	const shouldRenderMemberList = Boolean(
+		isGroupDM && isMemberListVisible && !isSearchActive && LocationSplit.visibleChannelId === null,
+	);
 	const callStatusLabel = useMemo(() => {
 		switch (controlsVariant) {
 			case 'incoming':
 				return i18n._(INCOMING_CALL_DESCRIPTOR);
 			case 'join':
 				return i18n._(CALL_AVAILABLE_DESCRIPTOR);
-			case 'connecting':
-				return i18n._(CONNECTING_DESCRIPTOR);
+			case 'joining':
+				return callHeaderState.isCallFailedHere
+					? i18n._(VOICE_CONNECTION_FAILED_DESCRIPTOR)
+					: i18n._(VOICE_CALL_DESCRIPTOR);
 			case 'inCall':
 				return callHeaderState.isDeviceInRoomForChannelCall
 					? i18n._(IN_CALL_DESCRIPTOR)
@@ -243,12 +278,12 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 			default:
 				return i18n._(VOICE_CALL_DESCRIPTOR);
 		}
-	}, [callHeaderState.isDeviceInRoomForChannelCall, controlsVariant, i18n.locale]);
+	}, [callHeaderState.isCallFailedHere, callHeaderState.isDeviceInRoomForChannelCall, controlsVariant, i18n.locale]);
 	const compactVoiceCallHeaderSupplement =
-		channel && showCompactVoiceView ? (
+		channel && isCallRevealedHere ? (
 			<LazyCompactVoiceCallStreamHeaderInfo
 				channel={channel}
-				enabled={showCompactVoiceView}
+				enabled={isCallRevealedHere}
 				onOpenChange={setIsVoiceCallChromePinnedByStreamInfo}
 				data-flx="channel.channel-view.dm-channel-view.compact-voice-call-header-supplement.compact-voice-call-stream-header-info"
 			/>
@@ -257,7 +292,7 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 		if (controlsVariant === 'incoming') return i18n._(VIEW_INCOMING_CALL_DESCRIPTOR);
 		return i18n._(VIEW_CALL_DESCRIPTOR);
 	}, [controlsVariant, i18n.locale]);
-	const isCompactCallChatSuppressed = showCompactVoiceView && isCompactCallExpanded;
+	const isCompactCallChatSuppressed = showCompactVoiceView && isCompactCallExpanded && !isCallPoppedOut;
 	if (!channel) {
 		return (
 			<div className={dmStyles.emptyState} data-flx="channel.channel-view.dm-channel-view.div">
@@ -292,7 +327,7 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 			</div>
 		);
 	}
-	if (showVoiceCallViewForFullscreen && callExistsAndOngoing) {
+	if (showVoiceCallViewForFullscreen && showCompactVoiceView && !isCallPoppedOut) {
 		return (
 			<div
 				className={styles.voiceChannelContainer}
@@ -331,15 +366,38 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 			data-flx="channel.channel-view.dm-channel-view.call-controls--2"
 		/>
 	);
+	const dmStageSlot = {
+		join: (
+			<div
+				className={clsx(barStyles.container, stageStyles.joinContainer)}
+				data-flx="channel.channel-view.dm-channel-view.stage-join-container"
+			>
+				<CallControls
+					mode="voiceControlBar"
+					controlsVariant="join"
+					currentChannelId={currentChannelId}
+					isDeviceInRoomForChannelCall={false}
+					onJoinCall={handleJoinCall}
+					onRejectIncomingCall={handleRejectIncomingCall}
+					onIgnoreIncomingCall={handleIgnoreIncomingCall}
+					data-flx="channel.channel-view.dm-channel-view.stage-join-controls"
+				/>
+			</div>
+		),
+	};
 	const channelGridClassName = clsx(
 		showCallBackground && styles.channelGridVoiceCallActive,
-		showCompactVoiceView && isCompactCallExpanded && styles.channelGridVoiceCallExpanded,
+		isCompactCallChatSuppressed && styles.channelGridVoiceCallExpanded,
 	);
 	let callSurface: ReactNode = null;
-	if (callExistsAndOngoing && call && channel) {
+	if (callExistsAndOngoing && channel) {
 		if (isMobileExperience) {
 			callSurface = (
-				<div className={dmStyles.callBannerMobile} data-flx="channel.channel-view.dm-channel-view.div--3">
+				<div
+					className={dmStyles.callBannerMobile}
+					data-jump-section="call"
+					data-flx="channel.channel-view.dm-channel-view.div--3"
+				>
 					<div className={dmStyles.callBannerMobileLabel} data-flx="channel.channel-view.dm-channel-view.div--4">
 						{callStatusLabel}
 					</div>
@@ -348,21 +406,31 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 							{mobileCallControls}
 						</div>
 					)}
-					<Button
-						variant="secondary"
-						onClick={handleOpenCallSheet}
-						leftIcon={
-							<PhoneIcon
-								size={remFromPx(16)}
-								weight="fill"
-								data-flx="channel.channel-view.dm-channel-view.phone-icon"
-							/>
-						}
-						data-flx="channel.channel-view.dm-channel-view.button.open-call-sheet"
-					>
-						{callSheetButtonLabel}
-					</Button>
+					{hasCallSheet && (
+						<Button
+							variant="secondary"
+							onClick={handleOpenCallSheet}
+							leftIcon={
+								<PhoneIcon
+									size={remFromPx(16)}
+									weight="fill"
+									data-flx="channel.channel-view.dm-channel-view.phone-icon"
+								/>
+							}
+							data-flx="channel.channel-view.dm-channel-view.button.open-call-sheet"
+						>
+							{callSheetButtonLabel}
+						</Button>
+					)}
 				</div>
+			);
+		} else if (isCallPoppedOut) {
+			callSurface = (
+				<PoppedOutBar
+					channelId={channel.id}
+					stage={false}
+					data-flx="channel.channel-view.dm-channel-view.popped-out-bar"
+				/>
 			);
 		} else if (showCompactVoiceView) {
 			callSurface = (
@@ -372,25 +440,28 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 					onToggleExpanded={handleToggleCompactCallExpanded}
 					unreadCount={compactCallUnreadCount}
 					avatarFallback={
-						<CallParticipantsRow
-							call={call}
-							channel={channel}
-							participantAvatarEntries={participantAvatarEntries}
-							className={dmStyles.compactCallParticipantsRow}
-							data-flx="channel.channel-view.dm-channel-view.call-participants-row"
-						/>
+						call ? (
+							<CallParticipantsRow
+								call={call}
+								channel={channel}
+								className={dmStyles.compactCallParticipantsRow}
+								data-flx="channel.channel-view.dm-channel-view.call-participants-row"
+							/>
+						) : undefined
 					}
+					stageSlot={dmStageSlot}
 					onFullscreenRequest={handleOpenVoiceCallFullscreenView}
-					reserveHeaderChrome={showCompactVoiceView}
+					reserveHeaderChrome
 					data-flx="channel.channel-view.dm-channel-view.channel-compact-call-surface"
 				/>
 			);
-		} else {
+		} else if (call) {
 			callSurface = (
 				<div
 					className={clsx(styles.compactCallWrapper, isResizingCompactCallBanner && styles.compactCallWrapperResizing)}
 					ref={compactCallContainerRef}
 					style={compactCallBannerWrapperStyle}
+					data-jump-section="call"
 					data-flx="channel.channel-view.dm-channel-view.compact-call-wrapper"
 				>
 					<div
@@ -401,7 +472,6 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 							<CallParticipantsRow
 								call={call}
 								channel={channel}
-								participantAvatarEntries={participantAvatarEntries}
 								data-flx="channel.channel-view.dm-channel-view.call-participants-row--2"
 							/>
 						</div>
@@ -449,8 +519,8 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 			ref={voiceCallChromeRef}
 			className={clsx(
 				showCallBackground && styles.voiceActiveHeaderWrapper,
-				showCompactVoiceView && styles.voiceActiveHeaderWrapperOverlay,
-				showCompactVoiceView && isCompactCallExpanded && styles.voiceActiveHeaderWrapperExpanded,
+				showCompactVoiceView && !isCallPoppedOut && styles.voiceActiveHeaderWrapperOverlay,
+				isCompactCallChatSuppressed && styles.voiceActiveHeaderWrapperExpanded,
 			)}
 			data-voice-call-header-pinned={isVoiceCallChromePinned ? 'true' : undefined}
 			data-flx="channel.channel-view.dm-channel-view.voice-active-header-wrapper"
@@ -465,6 +535,15 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 				forceVoiceCallStyle={showCallBackground}
 				memberListDefaultHiddenForChannel={memberListDefaultHiddenForChannel}
 				voiceCallHeaderSupplement={compactVoiceCallHeaderSupplement}
+				voiceCallStatusLine={
+					showCompactVoiceView ? (
+						<VoiceStageStatusLine
+							guildId={null}
+							channelId={channel.id}
+							data-flx="channel.channel-view.dm-channel-view.voice-stage-status-line"
+						/>
+					) : null
+				}
 				onVoiceCallChromePinChange={setIsVoiceCallChromePinnedByHeader}
 				data-flx="channel.channel-view.dm-channel-view.channel-header"
 			/>
@@ -539,7 +618,7 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 				chatAreaInert={isCompactCallChatSuppressed}
 				data-flx="channel.channel-view.dm-channel-view.channel-grid-voice-call"
 			/>
-			{callExistsAndOngoing && call && channel && (
+			{callExistsAndOngoing && hasCallSheet && channel && (
 				<LazyDirectCallLobbyBottomSheet
 					isOpen={isCallSheetOpen}
 					onClose={handleCloseCallSheet}
@@ -548,5 +627,16 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 				/>
 			)}
 		</>
+	);
+});
+
+export const DMChannelView = observer(function DMChannelView({channelId}: DMChannelViewProps) {
+	return isFluxerVoiceUiIn(channelId) ? (
+		<FluxerDMChannelView channelId={channelId} data-flx="channel.channel-view.dm-channel-view.fluxer-dm-channel-view" />
+	) : (
+		<LiveKitDMChannelView
+			channelId={channelId}
+			data-flx="channel.channel-view.dm-channel-view.live-kit-dm-channel-view"
+		/>
 	);
 });

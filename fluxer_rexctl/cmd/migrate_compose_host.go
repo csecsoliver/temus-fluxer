@@ -19,6 +19,7 @@ import (
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/instance"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/migrate"
 	rt "github.com/fluxerapp/fluxer/fluxer_rexctl/internal/runtime"
+	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/secrets"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/settings"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/stack"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/ui"
@@ -44,6 +45,7 @@ type composeHost struct {
 
 func (h *composeHost) Runtime() migrate.Runtime                             { return migrate.Compose }
 func (h *composeHost) Dir() string                                          { return h.inst.Dir }
+func (h *composeHost) HandRun() bool                                        { return h.inst.State.HandRun != nil }
 func (h *composeHost) Settings() map[string]string                          { return maps.Clone(h.inst.State.Settings) }
 func (h *composeHost) AppProxyURL() string                                  { return composeAppProxyURL }
 func (h *composeHost) ObjectsRoot() string                                  { return stack.ObjectsRoot }
@@ -52,9 +54,23 @@ func (h *composeHost) RetireValkey(context.Context, string) (string, error) { re
 func (h *composeHost) ReviveValkey(context.Context, string) error           { return nil }
 
 func (h *composeHost) Backup(ctx context.Context) (string, error) {
-	info, err := backup.Create(ctx, h.inst, h.p, backup.CreateOptions{Reason: "migrate"})
+	return h.backup(ctx, backup.ScopeFull)
+}
+
+func (h *composeHost) BackupWithoutUploads(ctx context.Context) (string, error) {
+	return h.backup(ctx, backup.ScopeWithoutUploads)
+}
+
+func (h *composeHost) backup(ctx context.Context, scope string) (string, error) {
+	info, err := backup.Create(ctx, h.inst, h.p, backup.CreateOptions{Reason: "migrate", Scope: scope})
 	if err != nil {
 		return "", err
+	}
+	if info.WithoutUploads() {
+		if _, err := backup.Verify(info.Path); err != nil {
+			os.Remove(info.Path)
+			return "", err
+		}
 	}
 	return info.Path, nil
 }
@@ -72,7 +88,13 @@ func (h *composeHost) Stop(ctx context.Context, services []string) error {
 }
 
 func (h *composeHost) Halt(ctx context.Context) error {
-	if err := h.e.Named(h.inst.Project(), h.inst.Dir).Stop(ctx); err != nil {
+	var err error
+	if h.inst.Shared() != nil {
+		err = h.p.Stop(ctx, h.p.Services()...)
+	} else {
+		err = h.e.Named(h.inst.Project(), h.inst.Dir).Stop(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	h.inst.State.Stopped = true
@@ -192,8 +214,25 @@ func (h *composeHost) CheckObjects(ctx context.Context) error {
 			}
 		}
 	}
-	_, err = h.importerImage(ctx)
-	return err
+	if _, err := h.importerImage(ctx); err != nil {
+		return err
+	}
+	return h.checkImport(ctx)
+}
+
+func (h *composeHost) checkImport(ctx context.Context) error {
+	if h.dataFolder(stack.ObjectsVolume) != "" {
+		return nil
+	}
+	had, err := h.dataVolume(ctx, stack.ObjectsVolume)
+	if err != nil || had != "" {
+		return err
+	}
+	err = h.PrepareObjects(ctx)
+	if err == nil {
+		err = migrate.CheckImport(ctx, h.Importer(), h.ObjectsRoot(), migrateOutput(h.app))
+	}
+	return errors.Join(err, h.DropData(context.WithoutCancel(ctx), stack.ObjectsVolume))
 }
 
 func (h *composeHost) importerImage(ctx context.Context) (string, error) {
@@ -201,16 +240,16 @@ func (h *composeHost) importerImage(ctx context.Context) (string, error) {
 		return h.image, nil
 	}
 	version := stack.EmbeddedRelease()
-	ref := rt.ImageRef(version)
+	ref := rt.ImageRef(nil, version)
 	_, had, err := h.e.LocalImage(ctx, ref)
 	if err != nil {
 		return "", rt.ContainerError(err, "Couldn't check for Fluxer "+version+" on this machine. rexctl didn't change anything.")
 	}
 	if had {
-		err = rt.FetchImage(ctx, h.e, version, nil)
+		err = rt.FetchImage(ctx, h.e, nil, version, nil)
 	} else {
 		err = h.app.UI.Step(ctx, "Downloading Fluxer "+version+" for the move off SeaweedFS", func(ctx context.Context, s *ui.Step) error {
-			if err := rt.FetchImage(ctx, h.e, version, h.app.progress(s, "Downloading")); err != nil {
+			if err := rt.FetchImage(ctx, h.e, nil, version, h.app.progress(s, "Downloading")); err != nil {
 				return err
 			}
 			s.Done("Downloaded Fluxer %s.", version)
@@ -358,7 +397,17 @@ func (c composeImporter) Run(ctx context.Context, j migrate.Job) error {
 		if err != nil {
 			return err
 		}
-		imp.Image, imp.Root = image, rt.ImageRoot
+		imp.Image, imp.Root, imp.Env = image, rt.ImageRoot, c.h.secretEnv()
 	}
 	return imp.Run(ctx, j)
+}
+
+func (h *composeHost) secretEnv() []string {
+	var out []string
+	for _, s := range secrets.Required {
+		if v := h.inst.State.Secrets[s.Key]; !secrets.IsUnset(v) {
+			out = append(out, s.Key+"="+v)
+		}
+	}
+	return out
 }

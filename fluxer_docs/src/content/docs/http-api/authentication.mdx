@@ -12,7 +12,7 @@ These routes create accounts, sign people in and manage their [sessions](/authen
 
 Most routes here need no `Authorization` header, because the request has its own ticket, code or credential. The routes that need a user session token, except [log out](#log-out), reject a bot token and an OAuth2 bearer token with 403 `ACCESS_DENIED`.
 
-An instance reports how people sign in as `account_identity` in its [instance features](/http-api/instance/#instance-features-object). On a `username` instance, these routes send no email and return 400 `EMAIL_UNAVAILABLE_ON_INSTANCE`.
+An instance reports how people sign in as `account_identity` in its [instance features](/http-api/instance/#instance-features-object). On a `username` instance, these routes send no email and return 400 `EMAIL_UNAVAILABLE_ON_INSTANCE`:
 
 - [Verify an email address](#verify-an-email-address)
 - [Resend email verification](#resend-email-verification)
@@ -103,7 +103,7 @@ Registration returns this object when an admin has to approve the account first.
 
 ## Network block response
 
-A request from a blocked network returns 403 `GLOBAL_IP_BANNED` or `GLOBAL_IP_TEMPORARILY_BANNED`, and the [error response](/http-api/#error-response) has these extra fields.
+A request from a blocked network returns 403 `GLOBAL_IP_BANNED` or `GLOBAL_IP_TEMPORARILY_BANNED`, or `GLOBAL_NETWORK_NOT_ALLOWED` when the address is on an automated network list, and the [error response](/http-api/#error-response) has these extra fields.
 
 | Field | Description |
 | --- | --- |
@@ -115,7 +115,7 @@ A request from a blocked network returns 403 `GLOBAL_IP_BANNED` or `GLOBAL_IP_TE
 | `reason` | The rule behind the block as `title` and `url`, or `null` |
 | `product_name` | The instance name used in `message` |
 
-A blocked network can still load `GET /.well-known/fluxer`, which the app uses to show the block message. Password, passkey, MFA and SSO sign-in still respond from a blocked network, and a suspended or closed account sees its [enforcement notice](#enforcement-notice-object). Every other result is the same network block error.
+A blocked network can still load `GET /.well-known/fluxer`, which the app uses to show the block message. Password, passkey, MFA and SSO sign-in still respond from a blocked network, and a suspended or closed account sees its [enforcement notice](#enforcement-notice-object). An account the instance [exempted](/admin-api/blocklists/#ip-block-exemptions) can sign up, sign in and connect from an address on an automated network list. Every other result is the same network block error.
 
 ## Enforcement notice object
 
@@ -400,6 +400,7 @@ Starts single sign-on and returns an [SSO start](#sso-start-object) object. Send
 | --- | --- | --- |
 | redirect_to?<sup>1</sup> | ?string | The path to open after sign-in |
 | redirect_uri?<sup>2</sup> | ?string | The callback URI for the result |
+| registration_url_code? | ?string | A registration URL code from an admin, used if the sign-in creates an account (1-128 characters) |
 
 <sup>1</sup> Kept only when it is a path on this instance that starts with a single `/`, is at most 2,048 characters and has no backslash or control character
 
@@ -442,6 +443,7 @@ Turn on SSO only for a provider that controls the email addresses it asserts.
 | 200 | [SSO completion response](#sso-completion-response-object) | The account was signed in, or its second factor is needed |
 | 400 | [error response](/http-api/#error-response) | `INVALID_OR_EXPIRED_SSO_STATE`, `SSO_EMAIL_NOT_VERIFIED` or another provider or linking code |
 | 400 | [error response](/http-api/#error-response) | `INVALID_OR_EXPIRED_SSO_STATE` also when `client_binding` is missing or does not match the state |
+| 400 | [error response](/http-api/#error-response) | `REGISTRATION_URL_INVALID` when a new account would use the state's registration URL code and it is no longer valid |
 | 403 | [error response](/http-api/#error-response) | `SSO_REQUIRED` when the account is unknown and new accounts are off |
 | 403 | [error response](/http-api/#error-response) | `REGISTRATION_PENDING_APPROVAL`, `REGISTRATION_REJECTED` or a suspension code |
 | 503 | [error response](/http-api/#error-response) | `SSO_PROVIDER_UNAVAILABLE` when the provider didn't respond or its token or keys URL returned a 5xx |
@@ -527,7 +529,7 @@ If you lose the response, try to sign in before you retry, because registration 
 
 <sup>3</sup> A known breached password returns the field code `PASSWORD_IS_TOO_COMMON`
 
-<sup>4</sup> Used when the instance [collects date of birth](/http-api/instance/#public-registration-fields-object). An age under the minimum for the region (13 by default) returns the field code `MUST_BE_MINIMUM_AGE`. Without it, the account joins its invite's community after it [sets one](/http-api/users/current-user/#set-date-of-birth)
+<sup>4</sup> Used when the instance [collects date of birth](/http-api/instance/#public-registration-fields-object). A date less than 5 years ago, including today and later, returns the field code `IMPLAUSIBLE_DATE_OF_BIRTH`. An age under the minimum for the region (13 by default), or under the instance's [minimum age](/admin-api/instance/#accounts-configuration-object) when that is higher, returns the field code `MUST_BE_MINIMUM_AGE`. Without it, the account joins its invite's community after it [sets one](/http-api/users/current-user/#set-date-of-birth)
 
 <sup>5</sup> Must be true on an instance with terms or a privacy policy, or you get the field code `MUST_AGREE_TO_TOS_AND_PRIVACY_POLICY`
 
@@ -1044,6 +1046,8 @@ The rate limit is 40 requests per 10 seconds, on the `auth:sessions` bucket.
 
 Signs out the sessions whose `id_hash` values you send and returns 204. It needs [sudo mode](/http-api/users/mfa/#sudo-mode), from the `X-Fluxer-Sudo-Mode-JWT` header or a password or MFA proof in the body. Leave out the `id_hash` of the current session to stay signed in.
 
+When the account has admin ACLs and no session other than the current one is left, this also [revokes admin access](#revoke-admin-access).
+
 ### JSON body
 
 | Field | Type | Description |
@@ -1065,6 +1069,20 @@ Signs out the sessions whose `id_hash` values you send and returns 204. It needs
 | 403 | [error response](/http-api/#error-response) | `SUDO_MODE_REQUIRED` when proof is missing |
 
 The rate limit is 20 requests per 10 seconds, on the `auth:sessions:logout` bucket.
+
+## Revoke admin access
+
+<RouteHeader method="POST" path="/v1/auth/admin-access/revoke" />
+
+Signs the account out of the admin panel, deletes the admin API keys it created except keys the instance runs as service keys, and returns 204. The account keeps its admin ACLs and can sign in to the admin panel again.
+
+### Response
+
+| Status | Body | Condition |
+| --- | --- | --- |
+| 204 | empty | Admin access was revoked |
+
+The rate limit is 5 requests per minute, on the `auth:admin_access:revoke` bucket.
 
 <a id="authorize-an-ip-address"></a>
 

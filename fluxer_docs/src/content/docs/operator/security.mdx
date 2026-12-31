@@ -12,9 +12,9 @@ Fluxer is free software under the [GNU AGPL 3.0 or later licence](https://github
 
 ## How Fluxer runs
 
-- The container image runs as user ID and group ID 65532, never as root, and `tini` starts `fluxerd` as the first process.
-- The Helm chart runs as user ID 65532 with every capability dropped, no privilege escalation and a read-only root file system. It uses the `RuntimeDefault` seccomp profile and no service account token.
-- Under systemd, Fluxer runs as the `fluxer` system account with `NoNewPrivileges`, `ProtectSystem=strict` and write access only to `/var/lib/fluxer`. It gets only the capability to listen on ports below 1024. In a container without mount namespaces, such as an unprivileged LXC container, rexctl turns off `ProtectSystem` and `PrivateTmp` with a drop-in, and `rexctl doctor` warns about it.
+- The container image runs as user ID and group ID 65532 by default, and `tini` starts `fluxerd` as the first process. Any other user ID works with `user:` in compose. When the container starts as root, `fluxerd` gives the data folder to the user that owns the data in it and switches to that user before anything else starts, so PostgreSQL and the other parts never run as root. The voice-only container that rexctl runs on a voice server is the one exception and runs as root. With another user on a new volume, the top of the volume stays writable for every user in the container, and Fluxer's own files in it stay private to its user.
+- The Helm chart runs as user ID 65532 by default, set by `runAsUser`, with every capability dropped, no privilege escalation and a read-only root file system. It uses the `RuntimeDefault` seccomp profile and no service account token.
+- Under systemd, Fluxer runs as the `fluxer` system account with `NoNewPrivileges`, `ProtectSystem=strict` and write access only to `/var/lib/fluxer`. It gets only the capability to listen on ports below 1024. In a container that doesn't allow mount namespaces, rexctl turns off `ProtectSystem` and `PrivateTmp` with a drop-in, and `rexctl doctor` warns about it.
 
 ## Who can connect to what
 
@@ -26,7 +26,7 @@ Fluxer is free software under the [GNU AGPL 3.0 or later licence](https://github
 
 PostgreSQL, the message queue, search, the voice server and, on older installs, Valkey each need a password Fluxer made on its first start.
 
-The API, the gateway, the media proxy and the admin panel take plain HTTP from any connection to `127.0.0.1`. The API trusts the visitor address such a connection sends.
+The API, the gateway, the media proxy and the admin panel take plain HTTP from any connection to `127.0.0.1`. The API trusts the visitor address such a connection sends. Who can connect to them depends on where Fluxer runs:
 
 - Only Fluxer can connect to them in a container.
 - In a Kubernetes pod, every container in the pod can connect, sidecars included. Keep sidecars you don't trust out of the pod, for example with `podAnnotations` set to `sidecar.istio.io/inject: "false"`.
@@ -54,13 +54,15 @@ An instance can't require two-factor authentication for every account. A communi
 
 Deleted accounts can be recovered for 14 days before Fluxer removes them, set by `FLUXER_DELETION_GRACE_PERIOD_HOURS`. [`FLUXER_REPORT_RETENTION_DAYS`](/operator/settings/#fluxer_report_retention_days) keeps resolved reports for 365 days by default. As the one running the instance, you decide what happens to the data of the people on it, and you are responsible for it under laws such as the GDPR. None of it is sent to Fluxer Platform AB, the company that runs fluxer.com. If you turn on the [push relay](/operator/how-it-works/#the-push-relay), your instance's notifications for the official mobile apps go through it, encrypted so that only your instance and the device they're for can read them. Fluxer, Apple and Google can still see that a notification was sent, when, and the device it's for, and Fluxer also sees which instance sent it.
 
+The address an account last used is kept for 90 days after its last activity and then cleared, set by [`FLUXER_LAST_ACTIVE_IP_RETENTION_DAYS`](/operator/settings/#fluxer_last_active_ip_retention_days). Set [`FLUXER_SESSION_IP_RETENTION_DAYS`](/operator/settings/#fluxer_session_ip_retention_days) to clear the address and country stored with each signed-in session once it has gone unused for that many days. Give an account the `LEGAL_HOLD` flag to keep both while a legal hold is in place.
+
 ## Releases
 
-Fluxer releases have a date and time as their version, such as `2026.1114.195738`. Each release on [GitHub](https://github.com/fluxerapp/fluxer/releases) has the container image, the compose file and settings file, the Helm chart, and the release tarballs for systemd and rexctl.
+Fluxer releases have a date and time as their version, such as `2026.1114.195738`. Each release on [GitHub](https://github.com/fluxerapp/fluxer/releases) has the container image, the compose file and settings file, the Helm chart, and the release tarballs for systemd and rexctl. This is how they are built, signed and tagged:
 
 - The image `ghcr.io/fluxerapp/fluxer` has amd64 and arm64 under one tag, with a software bill of materials (SBOM) and SLSA build provenance attached.
 - The image and the Helm chart are signed with Sigstore cosign, without a long-lived key. `checksums.txt` lists the release tarballs for systemd and the rexctl downloads and is signed the same way. The tarballs and the rexctl downloads also have GitHub build provenance that `gh attestation verify` can check on your machine.
-- `:latest` moves to each new release. A version tag never moves, and a digest pins one exact image. The release's `compose.yaml`, the Helm chart and these docs use a version tag, so nothing upgrades until you change it.
+- `:latest` moves only when a release comes out, and moves back if a release is withdrawn. The images for each service, such as `ghcr.io/fluxerapp/fluxer-stage-relay`, have `:latest` and `:v1` tags that move at the same time, to the builds the release contains. Builds made between releases only get a version tag. A version tag never moves, and a digest pins one exact image. The release's `compose.yaml`, the Helm chart and these docs use a version tag, so nothing upgrades until you change it.
 
 Check an image's signature with cosign.
 
@@ -107,7 +109,7 @@ To hear about every new release, follow the [releases on GitHub](https://github.
 
 ## What differs from fluxer.com
 
-A self-hosted instance runs the same code as fluxer.com, with a few differences.
+A self-hosted instance runs the same code as fluxer.com, with a few differences:
 
 - Every feature is on. Every account has what premium gives on fluxer.com, unless you set the [premium mode](/admin-api/instance/#premium-modes) to `mirror` and sell premium with Stripe.
 - You decide who can create an account. A new instance lets in only people you invite.

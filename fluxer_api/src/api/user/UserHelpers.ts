@@ -44,6 +44,11 @@ export function isDeletionComplete(user: Pick<User, 'flags' | 'pendingDeletionAt
 const FIELDS_CLEARED_ON_DELETION = [
 	'email',
 	'email_bounced',
+	'email_bounced_reason',
+	'email_bounced_at',
+	'email_bounced_provider',
+	'email_bounced_details',
+	'email_delivered_after_bounce_at',
 	'password_hash',
 	'password_last_changed_at',
 	'totp_secret',
@@ -106,6 +111,10 @@ export function personalFieldsToClear(row: UserRow): Partial<UserRow> {
 		patch[field] = null;
 	}
 	return patch;
+}
+
+export function isUnderLegalHold(user: Pick<User, 'flags'>): boolean {
+	return (user.flags & UserFlags.LEGAL_HOLD) !== 0n;
 }
 
 export function isTemporarilyBanned(user: Pick<User, 'flags' | 'tempBannedUntil'>, now = Date.now()): boolean {

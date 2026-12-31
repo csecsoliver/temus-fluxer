@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -76,7 +77,8 @@ func withFix(err error, fix string) error {
 }
 
 func removeVoiceServerProject(ctx context.Context, e *engine.Engine, srv *instance.VoiceServer) error {
-	return rt.EngineError("", e.Named(srv.Project, "").DownWithin(context.WithoutCancel(ctx), true, deploy.VoiceStopTimeout))
+	drainErr := deploy.DrainVoiceNow(ctx, e, srv)
+	return rt.EngineError("", errors.Join(deploy.DownVoiceServer(ctx, e, srv, true), drainErr))
 }
 
 func instanceLiveKitImage(inst *instance.Instance) string {
@@ -90,7 +92,11 @@ func instanceLiveKitImage(inst *instance.Instance) string {
 }
 
 func voicePortStrings(srv *instance.VoiceServer) []host.Port {
-	return []host.Port{{Number: srv.TCPPort, Proto: "tcp"}, {Number: srv.UDPPort, Proto: "udp"}}
+	var out []host.Port
+	for _, p := range srv.MediaPorts() {
+		out = append(out, host.Port{Number: p.Number, Proto: p.Proto})
+	}
+	return out
 }
 
 func portStrings(ports []host.Port) []string {
@@ -264,6 +270,19 @@ func moveVoiceEndpoints(ctx context.Context, app *App, inst *instance.Instance) 
 	}
 	if err != nil {
 		app.UI.Warn(fmt.Sprintf("Couldn't move every voice server to %s (%v).", origin, adminapi.Explain(err)), "Run rexctl doctor --fix to try again.")
+	}
+	refreshMovedVoiceServers(ctx, app, inst, moved)
+}
+
+func refreshMovedVoiceServers(ctx context.Context, app *App, inst *instance.Instance, moved []string) {
+	var restart []string
+	for _, id := range moved {
+		if srv := inst.State.VoiceServer(id); srv != nil && srv.FluxerVoice() {
+			restart = append(restart, id)
+		}
+	}
+	if len(restart) > 0 {
+		refreshStaleVoiceServers(ctx, app, inst, restart)
 	}
 }
 
@@ -451,13 +470,20 @@ func registerBundledVoiceServer(ctx context.Context, app *App, inst *instance.In
 	if err != nil {
 		return adminapi.Explain(err)
 	}
+	var same []string
 	for _, r := range regions {
 		for _, s := range r.Servers {
 			if s.ServerId != id {
+				if sameVoiceEndpoint(s.Endpoint, srv.Endpoint) {
+					same = append(same, s.ServerId)
+				}
 				continue
 			}
 			if !resync {
 				return nil
+			}
+			if s.Backend == adminapi.VoiceServerAdminResponseBackendFluxerVoice {
+				return ui.Failed(fmt.Sprintf("%s in the region %s is a Fluxer voice server, not the bundled LiveKit server, so rexctl left it unchanged.", id, r.Id), fmt.Sprintf("To resync it, run rexctl voice resync %s on the machine that runs it.", id))
 			}
 			if _, err := api.UpdateVoiceServer(ctx, r.Id, id, adminapi.UpdateVoiceServerRequestBody{ApiKey: &srv.Key, ApiSecret: &srv.Secret, Endpoint: &srv.Endpoint}); err != nil {
 				return adminapi.Explain(err)
@@ -466,12 +492,28 @@ func registerBundledVoiceServer(ctx context.Context, app *App, inst *instance.In
 			return nil
 		}
 	}
+	if len(same) > 0 {
+		app.UI.Info("Your instance already has the bundled voice server as %s, so rexctl didn't add %s.", ui.JoinAnd(same), id)
+		return nil
+	}
 	body := adminapi.CreateVoiceServerRequestBody{ServerId: id, Endpoint: srv.Endpoint, ApiKey: srv.Key, ApiSecret: srv.Secret}
 	if _, err := api.CreateVoiceServer(ctx, region, body); err != nil {
 		return adminapi.Explain(err)
 	}
 	app.UI.OK("Added the bundled voice server %s to the region %s.", id, region)
 	return nil
+}
+
+func sameVoiceEndpoint(a, b string) bool {
+	return normalVoiceEndpoint(a) == normalVoiceEndpoint(b)
+}
+
+func normalVoiceEndpoint(endpoint string) string {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || u.Host == "" {
+		return endpoint
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.Path, "/")
 }
 
 func saveVoiceState(inst *instance.Instance) error {

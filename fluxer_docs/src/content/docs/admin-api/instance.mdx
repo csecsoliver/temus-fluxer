@@ -36,14 +36,15 @@ The full runtime configuration. A setting that was never saved uses the default 
 | billing | [instance billing](#instance-billing-object) object | Premium billing settings |
 | distribution_pricing | [distribution pricing](#distribution-pricing-object) object | Channel prices for app builds sold through a store |
 | auth | [auth configuration](#auth-configuration-object) object | Email-first sign-in and instant accounts |
-| accounts | [accounts configuration](#accounts-configuration-object) object | Date of birth step, account tiers and cleanup |
+| accounts | [accounts configuration](#accounts-configuration-object) object | Date of birth step, minimum age, account tiers and cleanup |
 | guild_visits | [guild visits configuration](#guild-visits-configuration-object) object | Rollout of visiting communities before joining |
+| self_assignable_roles | [self-assignable roles configuration](#self-assignable-roles-configuration-object) object | Rollout of setting up self-assignable roles |
 | notice | ?[instance notice](/http-api/instance/#instance-notice-object) object | Notice shown to everyone, or null |
 | warnings | array[string] | Problems that didn't stop the last save. Empty except in the response to [update instance configuration](#update-instance-configuration) |
 
 ## Account identity configuration object
 
-How people sign in. It is read-only here, and the setup wizard sets it through [set the setup sign-in method](/http-api/instance/#set-the-setup-sign-in-method). It can't change once the first account exists.
+How people sign in. The setup wizard sets the sign-in method through [set the setup sign-in method](/http-api/instance/#set-the-setup-sign-in-method), and it can't change once the first account exists. The tag style changes through [change the tag style](#change-the-tag-style).
 
 ### Structure
 
@@ -53,6 +54,19 @@ How people sign in. It is read-only here, and the setup wizard sets it through [
 | locked | boolean | Whether the mode is fixed, with the reason in `lock_reason` |
 | tag_style | string | One of the [tag styles](/http-api/instance/#tag-styles) |
 | lock_reason | ?string | One of the [account identity lock reasons](/http-api/instance/#account-identity-lock-reasons), or null |
+| tag_style_migration | ?[tag style change](#tag-style-change-object) object | The tag style change that has not finished, or null |
+
+## Tag style change object
+
+A tag style change that hasn't finished. While it exists, people can't change their username.
+
+### Structure
+
+| Field | Type | Description |
+| --- | --- | --- |
+| job_id | ?snowflake | The `migrateTagStyle` [job](/admin-api/jobs/) that moves accounts, or null before it is queued |
+| to | string | The [tag style](/http-api/instance/#tag-styles) accounts move to |
+| started_at | ISO8601 timestamp | When the change started |
 
 ## SSO configuration object
 
@@ -80,6 +94,8 @@ Settings for the instance's OpenID Connect provider.
 | redirect_uri<sup>1</sup> | ?string | Redirect URI to register with the provider |
 | groups_claim | ?string | The claim that lists a person's groups, or null for `groups` (up to 128 characters) |
 | group_role_mappings<sup>2</sup> | array[[SSO group role mapping](#sso-group-role-mapping-object) object] | Groups whose members get a role in the single community (up to 100 entries) |
+| session_lifetime_mode | string | `inactivity` ends single sign-on sessions after `session_lifetime_days` without use, `fixed` ends them that many days after sign-in, `never` keeps them until someone signs out |
+| session_lifetime_days | integer | Days before a single sign-on session ends (1 to 3650) |
 
 <sup>1</sup> The web app URL followed by `/auth/sso/callback`, which mobile sign-in also uses. You can't change it
 
@@ -147,6 +163,10 @@ The rollout that lets small calls connect people directly, without the voice ser
 
 Selection decides who can start a peer-to-peer call, and anyone can join one while `enabled` is true. Setting `enabled` to false makes new calls use the voice servers, and a running peer-to-peer call keeps going until it ends.
 
+:::note[Fluxer voice server]
+The `fluxer_voice` settings and the `FLUXER_VOICE` [guild feature](/http-api/guilds/#guild-features) need a Fluxer voice server, which self-hosting doesn't support yet. They do nothing until `fluxer_voice.enabled` is true.
+:::
+
 ## Captcha configuration object
 
 The ALTCHA proof-of-work check on [gated operations](/topics/captcha/).
@@ -192,24 +212,27 @@ What accounts have to do before they can interact with other people, and which a
 | Field | Type | Description |
 | --- | --- | --- |
 | date_of_birth<sup>1</sup> | string | `off`, `ask`, `require_new_accounts` or `require_all` |
-| interaction_tier<sup>2</sup> | string | `legacy` or `enforced` |
-| verification_basis<sup>3</sup> | string | `auto`, `confirmed_email` or `local_credential` (default `auto`) |
-| guild_join_gate<sup>4</sup> | string | `off`, `visits_capable` or `always` (default `always`) |
-| unclaimed_account_cleanup<sup>5</sup> | [unclaimed account cleanup](#unclaimed-account-cleanup-object) object | Deleting accounts nobody can sign in to again |
+| minimum_age<sup>2</sup> | integer | Lowest age to have an account in any region (13-99, default 13) |
+| interaction_tier<sup>3</sup> | string | `legacy` or `enforced` |
+| verification_basis<sup>4</sup> | string | `auto`, `confirmed_email` or `local_credential` (default `auto`) |
+| guild_join_gate<sup>5</sup> | string | `off`, `visits_capable` or `always` (default `always`) |
+| unclaimed_account_cleanup<sup>6</sup> | [unclaimed account cleanup](#unclaimed-account-cleanup-object) object | Deleting accounts nobody can sign in to again |
 | dob_missing_cleanup | [date of birth cleanup](#date-of-birth-cleanup-object) object | Deleting accounts created without a date of birth, while `date_of_birth` isn't `off` |
-| inactivity_deletion<sup>6</sup> | [inactivity deletion](#inactivity-deletion-object) object | Deleting accounts nobody has used for a long time |
+| inactivity_deletion<sup>7</sup> | [inactivity deletion](#inactivity-deletion-object) object | Deleting accounts nobody has used for a long time |
 
-<sup>1</sup> `ask` asks accounts without one and refuses nothing. `require_new_accounts` refuses most operations to new accounts until they [set one](/http-api/users/current-user/#set-date-of-birth), and `require_all` does the same for every account without one
+<sup>1</sup> `ask` asks accounts without one, lets them [skip it](/http-api/users/current-user/#skip-date-of-birth) and refuses nothing. An account that skips is treated as an adult. `require_new_accounts` refuses most operations to new accounts until they [set one](/http-api/users/current-user/#set-date-of-birth), and `require_all` does the same for every account without one
 
-<sup>2</sup> How the [account tiers](/http-api/users/#account-tiers) apply. `enforced` lets an account that hasn't finished setting up do only things that don't involve other people
+<sup>2</sup> Regions with a higher minimum, such as 16 in some countries, keep theirs. It applies at sign-up and when an account [sets its date of birth](/http-api/users/current-user/#set-date-of-birth) later, so it needs `date_of_birth` other than `off`. Dates of birth already saved aren't checked again
 
-<sup>3</sup> `confirmed_email` needs a confirmed email and `local_credential` needs a password or a passkey. `auto` uses `confirmed_email` while the instance sends email, and a `username` instance always uses `local_credential`
+<sup>3</sup> How the [account tiers](/http-api/users/#account-tiers) apply. `enforced` lets an account that hasn't finished setting up do only things that don't involve other people
 
-<sup>4</sup> Whether joining a community needs a verified account. It applies to people assigned [guild visits](#guild-visits-configuration-object) while `interaction_tier` is `enforced`, and `visits_capable` checks only clients that send `X-Fluxer-Capabilities: guild_visits`
+<sup>4</sup> `confirmed_email` needs a confirmed email and `local_credential` needs a password or a passkey. `auto` uses `confirmed_email` while the instance sends email, and a `username` instance always uses `local_credential`
 
-<sup>5</sup> Bot, system and single sign-on accounts are never deleted this way. `on_last_session_end` set to `after_grace` also schedules the deletion when the account signs out of its last session. Each deletion is scheduled 24 hours ahead, and signing in cancels it
+<sup>5</sup> Whether joining a community needs a verified account. It applies to people assigned [guild visits](#guild-visits-configuration-object) while `interaction_tier` is `enforced`, and `visits_capable` checks only clients that send `X-Fluxer-Capabilities: guild_visits`
 
-<sup>6</sup> Fluxer emails a warning first and deletes the account `warning_lead_days` later unless it is used. This never deletes an account that didn't get the warning, such as one with no email address
+<sup>6</sup> Bot, system and single sign-on accounts are never deleted this way. `on_last_session_end` set to `after_grace` also schedules the deletion when the account signs out of its last session. Each deletion is scheduled 24 hours ahead, and signing in cancels it
+
+<sup>7</sup> Fluxer emails a warning first and deletes the account `warning_lead_days` later unless it is used. This never deletes an account that didn't get the warning, such as one with no email address
 
 #### Unclaimed account cleanup object
 
@@ -254,6 +277,21 @@ The rollout of [visiting](/http-api/guilds/#visiting-guilds) a community before 
 | included_user_ids | array[snowflake] | People always assigned (up to 1000 entries) |
 | excluded_user_ids | array[snowflake] | People never assigned, which wins over every other rule (up to 1000 entries) |
 
+## Self-assignable roles configuration object
+
+The rollout of [self-assignable roles](/http-api/guilds/#self-assignable-role-section-object). While `enabled` is false nobody can turn on `SELF_ASSIGNABLE_ROLES_ENABLED` or change the sections, not even in guilds with the `SELF_ASSIGNABLE_ROLES` [feature](/http-api/guilds/#guild-features). While it's true, an assigned person with `MANAGE_GUILD` and `MANAGE_ROLES` can turn on `SELF_ASSIGNABLE_ROLES_ENABLED` and change the sections in any guild, and so can everyone with those permissions in a guild with `SELF_ASSIGNABLE_ROLES`. [Get experiment assignments](/http-api/experiments/#get-experiment-assignments) reports the assignment as `self_assignable_roles`. Members can pick roles in every guild that has `SELF_ASSIGNABLE_ROLES_ENABLED`, assigned or not and even while `enabled` is false, and anyone who can manage the guild can turn it off. A bot is assigned only when it is in `included_user_ids`, or when `user_basis_points` is 10000 and `excluded_user_ids` is empty. Turning the rollout down deletes nothing.
+
+### Structure
+
+| Field | Type | Description |
+| --- | --- | --- |
+| enabled | boolean | Whether anyone can set up self-assignable roles, including in guilds with `SELF_ASSIGNABLE_ROLES` (default false) |
+| user_basis_points | integer | Share of people assigned, in basis points (0-10000, default 0) |
+| user_salt | string | Salt of the assignment hash (1-64 printable ASCII characters, default `self-assignable-roles-v1`) |
+| included_user_ids | array[snowflake] | People always assigned (up to 1000 entries) |
+| included_guild_ids | array[snowflake] | Guilds whose members are always assigned, unless they are excluded (up to 1000 entries) |
+| excluded_user_ids | array[snowflake] | People never assigned, which wins over every other rule (up to 1000 entries) |
+
 ## Experiment delivery configuration object
 
 How often clients poll [get experiment assignments](/http-api/experiments/#get-experiment-assignments). It applies to every experiment.
@@ -275,7 +313,8 @@ The registration policy and every issued registration URL. [List pending registr
 | --- | --- | --- |
 | mode | string | [Registration mode](#registration-modes) |
 | admin_registration_urls_enabled | boolean | Whether issued registration URLs work |
-| allowed_email_domains | array[string] | Email domains that new accounts and email changes must use, or empty for any. While set, an email mode instance turns down public sign-ups without an email. Registration URLs aren't checked |
+| pending_approval_message | ?string | Plain text on one line, up to 500 characters, that people see while their new account waits for approval, or null for the default text |
+| allowed_email_domains | array[string] | Email domains that new accounts and email changes must use, or empty for any (up to 1000 entries). While set, an email mode instance turns down public sign-ups without an email. Registration URLs aren't checked |
 | urls | array[[registration URL](#registration-url-object) object] | Every issued registration URL, newest first, including revoked and used-up ones |
 
 ## Registration modes
@@ -489,6 +528,8 @@ Stripe billing for premium. Each `effective_` field gives the value in use.
 | effective_tax_id_collection | boolean | Whether checkout collects a buyer tax ID |
 | effective_terms_consent_required | boolean | Whether checkout requires terms consent |
 | effective_billing_emails | boolean | Whether this instance sends billing emails |
+| gift_max_quantity | ?integer | Saved limit on gifts per gift checkout (1-99), or null for 1 |
+| effective_gift_max_quantity | integer | The most gifts one gift checkout can buy |
 | default_currency | ?string | Currency when no country mapping applies, or null |
 | prices | ?map[string, [billing price set](#billing-price-set-object) object] | Saved price sets by currency, or null to use the environment |
 | country_currencies | ?object | Saved map of two-letter country codes to currencies, or null |
@@ -498,15 +539,15 @@ Stripe billing for premium. Each `effective_` field gives the value in use.
 | catalog_mode | string | `operator` while `prices` is saved, otherwise `env` |
 | webhook_url | string | The URL to register as the Stripe webhook endpoint |
 
-<sup>1</sup> A slot is `monthly`, `yearly`, `gift_1_month` or `gift_1_year` and a currency, such as `monthly_GBP`. Subscriptions on a listed price keep renewing
+<sup>1</sup> A slot is `monthly`, `yearly`, `gift_1_month`, `gift_6_month` or `gift_1_year` and a currency, such as `monthly_GBP`. Subscriptions on a listed price keep renewing
 
 <sup>2</sup> True when billing is on, a Stripe secret key is set, the premium mode is `mirror` and at least one currency has a monthly and a yearly price
 
-<sup>3</sup> With billing emails on, the instance emails receipts, refund notices, credit notes, failed or unconfirmed payment notices, renewal reminders, expiring card notices and cancellation confirmations for premium and donations. It also emails gift notices for premium and refund notices for Operator Pass purchases. [Turn off the matching Stripe emails](#billing-emails) so buyers don't get two of each
+<sup>3</sup> With billing emails on, the instance emails receipts, refund notices, credit notes, failed or unconfirmed payment notices, renewal reminders, expiring card notices, cancellation confirmations and gift notices for premium. [Turn off the matching Stripe emails](#billing-emails) so buyers don't get two of each
 
 ### Billing emails
 
-When `billing_emails` is on, turn off the matching Stripe customer emails below, or buyers get two of each.
+When `billing_emails` is on, turn off the matching Stripe customer emails below, or buyers get two of each:
 
 - **Successful payments** and **Refunds**, under Settings > Business > Customer emails > Payments in Stripe
 - **Send emails when card payments fail** and **Send a Stripe-hosted link for customers to confirm their payments when required**, with **Send reminders if payment confirmation isn't completed**, under Revenue recovery > Emails in Stripe
@@ -517,14 +558,14 @@ Gifts redeemed on a paying subscription are Stripe trials, and the instance send
 
 ### Webhook events
 
-The webhook endpoint at `webhook_url` must receive these events for the emails.
+The webhook endpoint at `webhook_url` must receive these events for the emails:
 
 - `invoice.paid`, `invoice.payment_succeeded`, `invoice.payment_failed` and `invoice.payment_action_required`
 - `refund.created`, `refund.updated` and `charge.refunded`
 - `credit_note.created`
 - `customer.subscription.updated` and `customer.subscription.deleted`
 
-Billing itself also needs these events.
+Billing itself also needs these events:
 
 - `checkout.session.*`
 - `customer.subscription.*`
@@ -543,6 +584,7 @@ The Stripe price IDs for one currency.
 | monthly | ?string | Price ID of the monthly plan |
 | yearly | ?string | Price ID of the yearly plan |
 | gift_1_month | ?string | Price ID of the one-month gift |
+| gift_6_month | ?string | Price ID of the six-month gift, or null to hide that length |
 | gift_1_year | ?string | Price ID of the one-year gift |
 
 ## Distribution pricing object
@@ -757,7 +799,7 @@ Merges the body into the saved configuration and returns the [instance configura
 | voice_p2p? | object | Any [peer-to-peer voice](#peer-to-peer-voice-configuration-object) fields |
 | captcha? | object | Any [captcha configuration](#captcha-configuration-object) fields |
 | experiment_delivery? | object | Any [experiment delivery](#experiment-delivery-configuration-object) fields |
-| registration? | object | `mode`, `admin_registration_urls_enabled` and `allowed_email_domains` |
+| registration? | object | `mode`, `admin_registration_urls_enabled`, `pending_approval_message` and `allowed_email_domains` |
 | app_public? | object | `branding`, `setup`, `legal` and `registration` objects, each merged field by field |
 | integrations? | object | `gif`, `youtube`, `email` and `bluesky` objects, `bluesky.keys` and `connection_providers` |
 | media? | object | `attachment_decay` overrides, null to restore a default, and `proxy_attachments_through_api` |
@@ -767,6 +809,7 @@ Merges the body into the saved configuration and returns the [instance configura
 | auth? | object | `identifier_first` and any `instant_accounts` fields from the [auth configuration](#auth-configuration-object) |
 | accounts? | object | Any [accounts configuration](#accounts-configuration-object) fields |
 | guild_visits? | object | Any [guild visits configuration](#guild-visits-configuration-object) fields |
+| self_assignable_roles? | object | Any [self-assignable roles configuration](#self-assignable-roles-configuration-object) fields |
 | notice? | object | `message`, `url`, `starts_at` and `ends_at` of the [instance notice](/http-api/instance/#instance-notice-object) |
 
 ### Single sign-on rules
@@ -779,7 +822,7 @@ Merges the body into the saved configuration and returns the [instance configura
 
 #### Changing the issuer
 
-A save that changes the provider ID while accounts are linked to the old one moves those links itself in two cases.
+A save that changes the provider ID while accounts are linked to the old one moves those links itself in two cases:
 
 - Only a trailing `/` changed.
 - It adds an `issuer` whose authorisation endpoint is the one already in use.
@@ -898,6 +941,38 @@ Uploads an image to a branding slot and returns the [instance configuration](#in
 | --- | --- | --- |
 | 200 | [instance configuration](#instance-configuration-object) object | The slot was written or cleared |
 | 400 | [error response](/admin-api/#error-response) | `IMAGE_SIZE_EXCEEDS_LIMIT`, `IMAGE_DIMENSIONS_OUT_OF_RANGE`, `INVALID_IMAGE_FORMAT` or `FAILED_TO_UPLOAD_IMAGE` for a bad image |
+
+The rate limit is 100 requests per minute, on the `admin:user:modify` bucket.
+
+## Change the tag style
+
+<RouteHeader method="POST" path="/v1/admin/instance/tag-style" auditReason />
+
+Queues a `migrateTagStyle` [job](/admin-api/jobs/) that previews or applies a new tag style on a self-hosted instance. You need `instance:config:update` and `user:update:username`.
+
+### JSON body
+
+| Field | Type | Description |
+| --- | --- | --- |
+| tag_style | string | The [tag style](/http-api/instance/#tag-styles) to move to |
+| dry_run | boolean | Whether to only count the accounts that would change |
+| preview_job_id? | snowflake | A finished preview for the same tag style, used for the job's progress total |
+
+When `dry_run` is false, the tag style changes at once and the job moves every account that isn't a bot. With `none`, the account that already has a name without a tag keeps it, or else the oldest account that uses the name, and the others get their old tag added to the name, like `alex0042`, and a system DM. Nobody keeps a name that a bot or a deleted account holds without a tag. Nobody keeps a reserved name, such as the product name, even when no one else uses it. Deleted accounts that aren't purged yet also get a name without a tag, with no DM, so a restored account doesn't share a name. With `random`, every account that isn't a bot gets a random tag, including deleted accounts that aren't purged yet, and no name changes. On an instance with username sign-in, the bare name keeps signing in the person who held it before tags were turned on. Older app versions keep showing names without a tag on such an instance until they are updated. Bots keep their tags. A dry run changes nothing and stores the counts and up to 20 examples as the job result.
+
+### Response body
+
+| Field | Type | Description |
+| --- | --- | --- |
+| job_id | snowflake | The ID of the queued job |
+
+### Response
+
+| Status | Body | Condition |
+| --- | --- | --- |
+| 200 | response body | The job was queued |
+| 400 | [error response](/admin-api/#error-response) | The instance isn't self-hosted, or the tag style is already this value and no change is unfinished |
+| 409 | [error response](/admin-api/#error-response) | `CONFLICT` while another tag style change is running |
 
 The rate limit is 100 requests per minute, on the `admin:user:modify` bucket.
 

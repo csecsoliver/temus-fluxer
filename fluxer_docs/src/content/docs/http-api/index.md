@@ -52,8 +52,9 @@ Use the HTTP API to read and change resources.
 | [Thread members](/http-api/thread-members/) | Joining and leaving threads, notification settings |
 | [Forums](/http-api/forums/) | Forum and media channels, tags, posts |
 | [Calls](/http-api/calls/) | Call eligibility, regions, ringing, termination |
-| [Peer-to-peer voice](/http-api/peer-to-peer-voice/) | Connection outcome reports for peer-to-peer calls |
 | [Streams](/http-api/streams/) | Stream keys, regions, previews |
+| [Stage instances](/http-api/stage-instances/) | Starting, changing and ending live stages |
+| [Guild voice states](/http-api/guild-voice-states/) | Voice state lookup, raised hands and speakers in stages |
 | [Entrance sounds](/http-api/entrance-sounds/) | The entrance sound collection and playback |
 | [Messages](/http-api/messages/) | Messages, attachments, embeds, history, pins, reactions, typing |
 | [Guilds](/http-api/guilds/) | Guild objects and lifecycle |
@@ -104,7 +105,7 @@ To upload files before sending, use [attachment uploads](/topics/uploads/). The 
 
 ## Input normalisation
 
-Before validation, Fluxer changes these values.
+Before validation, Fluxer changes these values:
 
 - Empty strings and empty nested objects become `null`.
 - An empty body counts as `{}`.
@@ -158,7 +159,7 @@ Only the instance's web app and marketing origins are allowed. A request from on
 
 ### Headers
 
-Browser scripts can see only the `X-Fluxer-Version` and `ETag` response headers. Cross-origin requests can send these headers.
+Browser scripts can see only the `X-Fluxer-Version` and `ETag` response headers. Cross-origin requests can send these headers:
 
 - The headers in [Standard request headers](#standard-request-headers)
 - `X-Requested-With`

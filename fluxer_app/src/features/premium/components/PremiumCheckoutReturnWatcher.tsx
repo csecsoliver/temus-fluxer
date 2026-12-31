@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
-import {offerAuthenticatorCalmly} from '@app/features/auth/components/modals/AuthenticatorOfferModal';
 import Accounts from '@app/features/auth/state/Accounts';
-import {deliverPurchasedChatGift, hasPendingChatGiftSend} from '@app/features/gift/state/ChatGiftSend';
+import {detectPurchasedChatGift, hasPendingChatGiftSend} from '@app/features/gift/state/ChatGiftSend';
 import * as OperatorPassModalCommands from '@app/features/premium/commands/OperatorPassModalCommands';
 import * as PlutoniumPageCommands from '@app/features/premium/commands/PlutoniumPageCommands';
 import * as PremiumCommands from '@app/features/premium/commands/PremiumCommands';
@@ -67,14 +66,13 @@ const ActivePremiumCheckoutReturnWatcher = observer(function ActivePremiumChecko
 		const intent = consumeCompletedPremiumCheckoutReturnIntent();
 		if (!intent) return;
 		PlutoniumPageCommands.openPlutoniumPage();
-		void offerAuthenticatorCalmly();
 	}, [isPremium, currentUserId, showPremiumFeatures]);
 	useEffect(() => {
 		if (!isFocused || !isVisible || !hasPendingChatGiftSend()) return;
 		let attempts = 0;
 		const timer = setInterval(() => {
 			attempts += 1;
-			void deliverPurchasedChatGift().then((done) => {
+			void detectPurchasedChatGift().then((done) => {
 				if (done || attempts >= CHAT_GIFT_POLL_ATTEMPTS || !hasPendingChatGiftSend()) clearInterval(timer);
 			});
 		}, CHAT_GIFT_POLL_INTERVAL_MS);

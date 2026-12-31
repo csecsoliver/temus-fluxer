@@ -85,6 +85,7 @@ export async function enableMfaTotp(
 		},
 		user.toRow(),
 	);
+	await users.deleteAllAuthorizedIps(user);
 	const newBackupCodes = AuthUtility.generateBackupCodes();
 	const mfaBackupCodes = await users.createMfaBackupCodes(userId, newBackupCodes);
 	await dispatchUserUpdate(ctx.services.gateway, updatedUser);

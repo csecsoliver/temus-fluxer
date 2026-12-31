@@ -2,6 +2,7 @@
 
 import * as Modal from '@app/features/app/components/dialogs/Modal';
 import {Endpoints} from '@app/features/app/constants/Endpoints';
+import {readPasskeyMigrationRpId} from '@app/features/app/domain_migration/DomainMigrationBrowser';
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {SudoSsoReauth} from '@app/features/auth/components/modals/SudoSsoReauth';
 import styles from '@app/features/auth/components/modals/SudoVerificationModal.module.css';
@@ -39,7 +40,6 @@ import * as AccountTierCommands from '@app/features/user/commands/AccountTierCom
 import Users from '@app/features/user/state/Users';
 import WebAuthnCredentials from '@app/features/user/state/WebAuthnCredentials';
 import * as FormUtils from '@app/lib/forms';
-import {PASSKEY_MIGRATION_RP_ID} from '@fluxer/constants/src/PasskeyConstants';
 import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
 import {msg} from '@lingui/core/macro';
 import {Trans, useLingui} from '@lingui/react/macro';
@@ -126,8 +126,8 @@ const isMacAppIdentifierError = (error: unknown): boolean => {
 };
 const holdsPasskeyFor = (matches: (rpId: string) => boolean): boolean =>
 	WebAuthnCredentials.credentials.some((credential) => matches(credential.rp_id));
-const holdsMigratedPasskey = (): boolean => holdsPasskeyFor((rpId) => rpId === PASSKEY_MIGRATION_RP_ID);
-const holdsLegacyPasskey = (): boolean => holdsPasskeyFor((rpId) => rpId !== PASSKEY_MIGRATION_RP_ID);
+const holdsMigratedPasskey = (): boolean => holdsPasskeyFor((rpId) => rpId === readPasskeyMigrationRpId());
+const holdsLegacyPasskey = (): boolean => holdsPasskeyFor((rpId) => rpId !== readPasskeyMigrationRpId());
 const SudoVerificationModal: React.FC = observer(() => {
 	const {i18n} = useLingui();
 	const {availableMethods, isVerifying, verificationFailed, rawError, lastUsedMfaMethod} = SudoPrompt;
@@ -149,6 +149,7 @@ const SudoVerificationModal: React.FC = observer(() => {
 	const showPassword = availableMethods.password;
 	const showEmailCode = availableMethods.emailCode && !showCode;
 	const showSsoReauth = availableMethods.ssoReauth;
+	const passkeyIsSecondary = showCode || showPassword || showEmailCode;
 	const noMethodsAvailable = !showPasskey && !showCode && !showPassword && !showEmailCode && !showSsoReauth;
 	const [emailTicket, setEmailTicket] = useState<string | null>(null);
 	const [emailCode, setEmailCode] = useState('');
@@ -170,10 +171,11 @@ const SudoVerificationModal: React.FC = observer(() => {
 	};
 	const autoSentEmailCodeRef = useRef(false);
 	useEffect(() => {
-		if (autoSentEmailCodeRef.current || !showEmailCode || showPassword || showPasskey) return;
+		if (autoSentEmailCodeRef.current || !showEmailCode || showPassword) return;
+		if (showPasskey && lastUsedMfaMethod === 'webauthn') return;
 		autoSentEmailCodeRef.current = true;
 		void sendEmailCode();
-	}, [showEmailCode, showPassword, showPasskey]);
+	}, [showEmailCode, showPassword, showPasskey, lastUsedMfaMethod]);
 	const submitEmailCode = (code: string) => {
 		if (emailTicket === null || !isCompleteEmailCode(code) || isVerifying) return;
 		SudoPrompt.submit({
@@ -282,10 +284,10 @@ const SudoVerificationModal: React.FC = observer(() => {
 	useEffect(() => {
 		if (autoTriggeredRef.current || legacyLinkRef.current !== null) return;
 		if (!showPasskey || showPassword || showCode) return;
-		if (lastUsedMfaMethod && lastUsedMfaMethod !== 'webauthn') return;
+		if (lastUsedMfaMethod !== 'webauthn' && (showEmailCode || showSsoReauth)) return;
 		autoTriggeredRef.current = true;
 		void handleWebAuthn();
-	}, [showPasskey, showPassword, showCode]);
+	}, [showPasskey, showPassword, showCode, showEmailCode, showSsoReauth, lastUsedMfaMethod]);
 	const handleClose = () => {
 		SudoPrompt.reject(new DOMException('User cancelled verification', 'AbortError'));
 	};
@@ -333,7 +335,7 @@ const SudoVerificationModal: React.FC = observer(() => {
 						}}
 						className={clsx(
 							buttonStyles.button,
-							buttonStyles[showCode || showPassword ? 'secondary' : 'primary'],
+							buttonStyles[passkeyIsSecondary ? 'secondary' : 'primary'],
 							buttonStyles.fitContainer,
 						)}
 						data-flx="auth.sudo-verification-modal.link.web-authn"
@@ -350,7 +352,7 @@ const SudoVerificationModal: React.FC = observer(() => {
 					submitting={webAuthnError === null}
 					disabled={isVerifying}
 					fitContainer
-					variant={showCode || showPassword ? 'secondary' : 'primary'}
+					variant={passkeyIsSecondary ? 'secondary' : 'primary'}
 					data-flx="auth.sudo-verification-modal.button.web-authn-starting"
 				>
 					<Trans>Continue with passkey</Trans>
@@ -376,8 +378,8 @@ const SudoVerificationModal: React.FC = observer(() => {
 					onClick={handleWebAuthn}
 					disabled={isVerifying}
 					fitContainer
-					autoFocus={!showCode && !showPassword}
-					variant={showCode || showPassword ? 'secondary' : 'primary'}
+					autoFocus={!passkeyIsSecondary}
+					variant={passkeyIsSecondary ? 'secondary' : 'primary'}
 					data-flx="auth.sudo-verification-modal.button.web-authn"
 				>
 					<Trans>Continue with passkey</Trans>

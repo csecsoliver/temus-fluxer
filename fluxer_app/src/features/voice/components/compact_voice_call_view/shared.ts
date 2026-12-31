@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {Channel} from '@app/features/channel/models/Channel';
-import {appZoomLayoutPx} from '@app/features/ui/utils/AppZoomUtils';
 import {msg} from '@lingui/core/macro';
 import type React from 'react';
 export const VOICE_CALL_DESCRIPTOR = msg({
 	message: 'Voice call. {statusText}.',
 	comment:
 		'Aria label for the compact / floating voice call tile. {statusText} is one of the connection status strings.',
+});
+export const STAGE_CALL_DESCRIPTOR = msg({
+	message: 'Stage. {statusText}.',
+	comment: 'Aria label for the compact stage view. {statusText} is one of the connection status strings.',
 });
 export const RESIZE_CALL_VIEW_DESCRIPTOR = msg({
 	message: 'Resize call view',
@@ -18,6 +21,10 @@ export interface CompactVoiceCallHeightToggle {
 	isExpanded: boolean;
 	onToggle: () => void;
 	unreadCount?: number;
+}
+
+export interface CompactVoiceCallStageSlot {
+	join: React.ReactNode;
 }
 
 type CompactVoiceCallMediaMode = 'live' | 'placeholder';
@@ -37,6 +44,7 @@ export interface CompactVoiceCallViewProps {
 	heightToggle?: CompactVoiceCallHeightToggle;
 	avatarFallbackFullBleed?: boolean;
 	mediaMode?: CompactVoiceCallMediaMode;
+	stageSlot?: CompactVoiceCallStageSlot;
 }
 
 export interface ResizeListeners {
@@ -73,14 +81,13 @@ export interface CompactVoiceCallContainerStyle extends React.CSSProperties {
 
 export const COMPACT_HEIGHT_DRAG_THRESHOLD_SQ = 9;
 export const COMPACT_HEIGHT_STEP = 16;
-export const VOICE_HUD_IDLE_TIMEOUT_MS = 2500;
 const COMPACT_METRICS_CHANGE_EPSILON = 0.5;
 
 export function toLayoutPx(value: number): number {
 	if (!Number.isFinite(value)) {
 		return 0;
 	}
-	return Math.max(0, appZoomLayoutPx(value));
+	return Math.max(0, value);
 }
 
 export function hasCompactCallMetricsChanged(

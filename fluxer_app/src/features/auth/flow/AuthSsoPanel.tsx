@@ -5,23 +5,35 @@ import RuntimeConfig, {type InstanceSsoConfig} from '@app/features/app/state/Run
 import {SIGN_IN_WITH_BROWSER_DESCRIPTOR} from '@app/features/auth/AuthMessageDescriptors';
 import * as AuthenticationCommands from '@app/features/auth/commands/AuthenticationCommands';
 import styles from '@app/features/auth/components/pages/LoginPage.module.css';
+import {AuthFormStatus} from '@app/features/auth/flow/AuthFormStatus';
+import {AuthActions, AuthStep} from '@app/features/auth/flow/AuthStep';
 import {AuthLoginBrowserStep} from '@app/features/auth/flow/auth_login_core/AuthLoginBrowserStep';
+import {readRegistrationUrlCode} from '@app/features/auth/flow/RegisterFormFields';
 import {markSsoAutoStartSpent} from '@app/features/auth/flow/SsoAutoStart';
 import {type StepTitleChangeHandler, useReportStepTitle} from '@app/features/auth/flow/useReportStepTitle';
 import {getAuthErrorMessage} from '@app/features/auth/hooks/useAuthForm';
 import {type LoginSuccessPayload, startSsoLogin} from '@app/features/auth/state/AuthFlow';
 import {isolateBidi} from '@app/features/i18n/utils/BidiIsolate';
+import {useLocation} from '@app/features/platform/components/router/RouterReact';
 import {Button} from '@app/features/ui/button/Button';
+import {useTextOverflow} from '@app/features/ui/hooks/useTextOverflow';
+import {Tooltip} from '@app/features/ui/tooltip/Tooltip';
 import {isDesktop, navigateToExternalURL} from '@app/features/ui/utils/NativeUtils';
 import type {I18n, MessageDescriptor} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
-import {type ReactNode, useCallback, useState} from 'react';
+import {useCallback, useRef, useState} from 'react';
 
 const ORGANIZATION_SSO_PROVIDER_DESCRIPTOR = msg({
-	message: "Sign in with your organization's single sign-on provider.",
-	comment: 'Description shown when sign-in is restricted to the configured SSO provider.',
+	message: 'Your organization manages sign-in on this server.',
+	comment:
+		'Text under the heading of the single sign-on step, shown when sign-in goes through the configured SSO provider.',
+});
+const SIGN_IN_WITH_PROVIDER_DESCRIPTOR = msg({
+	message: 'Sign in with {providerName}',
+	comment:
+		"Heading of the single sign-on step. providerName is the name of the organisation's sign-in provider, shown as typed by the admin, never translated.",
 });
 const CONTINUE_WITH_SSO_DESCRIPTOR = msg({
 	message: 'Continue with SSO',
@@ -42,7 +54,7 @@ const SSO_PROVIDER_UNAVAILABLE_DESCRIPTOR = msg({
 		'Explanation shown in place of the single sign-on description when the instance requires single sign-on but cannot connect to its sign-in provider right now.',
 });
 const SSO_NOT_CONFIGURED_DESCRIPTOR = msg({
-	message: 'This instance has not finished setting up single sign-on. Ask an administrator to enable it.',
+	message: 'This server has not finished setting up single sign-on. Ask an administrator to turn it on.',
 	comment: 'Explanation shown in place of the single sign-on description when the instance offers no SSO provider.',
 });
 
@@ -64,10 +76,14 @@ function resolveSsoButtonLabel(ssoConfig: InstanceSsoConfig | null, i18n: I18n):
 export function SsoButtonLabel({ssoConfig, 'data-flx': dataFlx}: SsoButtonLabelProps) {
 	const {i18n} = useLingui();
 	const label = resolveSsoButtonLabel(ssoConfig, i18n);
+	const labelRef = useRef<HTMLElement>(null);
+	const isLabelOverflowing = useTextOverflow(labelRef, {content: label, checkVertical: true});
 	return (
-		<bdi className={styles.ssoButtonLabel} title={label ?? undefined} data-flx={dataFlx}>
-			{label ?? i18n._(CONTINUE_WITH_SSO_DESCRIPTOR)}
-		</bdi>
+		<Tooltip text={isLabelOverflowing && label ? label : ''} data-flx={`${dataFlx}.tooltip`}>
+			<bdi ref={labelRef} className={styles.ssoButtonLabel} data-flx={dataFlx}>
+				{label ?? i18n._(CONTINUE_WITH_SSO_DESCRIPTOR)}
+			</bdi>
+		</Tooltip>
 	);
 }
 
@@ -86,7 +102,6 @@ export function resolveAuthPanelSso(runtimeSnapshot: RuntimeConfigSnapshot): Ins
 
 interface AuthSsoPanelProps {
 	redirectPath?: string;
-	extraTopContent?: ReactNode;
 	runtimeSnapshot?: RuntimeConfigSnapshot;
 	showTitle?: boolean;
 	dataFlx?: string;
@@ -97,7 +112,6 @@ interface AuthSsoPanelProps {
 
 export const AuthSsoPanel = observer(function AuthSsoPanel({
 	redirectPath,
-	extraTopContent,
 	runtimeSnapshot,
 	showTitle: showTitleProp = true,
 	dataFlx = 'auth.flow.auth-sso-panel',
@@ -106,10 +120,14 @@ export const AuthSsoPanel = observer(function AuthSsoPanel({
 	onStepTitleChange = null,
 }: AuthSsoPanelProps) {
 	const {i18n} = useLingui();
+	const location = useLocation();
 	const panelSnapshot = runtimeSnapshot ?? RuntimeConfig.getSnapshot();
 	const ssoConfig = resolveAuthPanelSso(panelSnapshot);
 	const isAvailable = isInstanceSsoAvailable(ssoConfig);
-	const ssoDisplayName = ssoConfig?.display_name ?? i18n._(SINGLE_SIGN_ON_TITLE_DESCRIPTOR);
+	const ssoDisplayName =
+		ssoConfig?.display_name == null
+			? i18n._(SINGLE_SIGN_ON_TITLE_DESCRIPTOR)
+			: i18n._(SIGN_IN_WITH_PROVIDER_DESCRIPTOR, {providerName: isolateBidi(ssoConfig.display_name)});
 	const [error, setError] = useState<string | null>(null);
 	const [isStartingSso, setIsStartingSso] = useState(false);
 	const [showBrowserHandoff, setShowBrowserHandoff] = useState(false);
@@ -132,6 +150,7 @@ export const AuthSsoPanel = observer(function AuthSsoPanel({
 			markSsoAutoStartSpent();
 			const {authorizationUrl} = await startSsoLogin({
 				redirectTo: redirectPath,
+				registrationUrlCode: readRegistrationUrlCode(new URLSearchParams(location.search)),
 				runtimeSnapshot: panelSnapshot,
 			});
 			await navigateToExternalURL(authorizationUrl);
@@ -140,7 +159,7 @@ export const AuthSsoPanel = observer(function AuthSsoPanel({
 		} finally {
 			setIsStartingSso(false);
 		}
-	}, [isAvailable, onStart, redirectPath, panelSnapshot, i18n]);
+	}, [isAvailable, onStart, redirectPath, location.search, panelSnapshot, i18n]);
 	const handleBackFromBrowserHandoff = useCallback(() => {
 		setShowBrowserHandoff(false);
 	}, []);
@@ -157,7 +176,6 @@ export const AuthSsoPanel = observer(function AuthSsoPanel({
 	if (showBrowserHandoff) {
 		return (
 			<AuthLoginBrowserStep
-				extraTopContent={extraTopContent}
 				showTitle={showTitle}
 				title={i18n._(SIGN_IN_WITH_BROWSER_DESCRIPTOR)}
 				runtimeSnapshot={panelSnapshot}
@@ -170,32 +188,28 @@ export const AuthSsoPanel = observer(function AuthSsoPanel({
 		);
 	}
 	return (
-		<div className={styles.ssoPane} data-flx={dataFlx}>
-			{extraTopContent}
-			{showTitle ? (
-				<h1 className={styles.title} data-flx={`${dataFlx}.title`}>
-					{ssoDisplayName}
-				</h1>
-			) : null}
-			<p className={styles.ssoSubtitle} data-flx={`${dataFlx}.subtitle`}>
-				{i18n._(resolveSsoSubtitle(ssoConfig))}
-			</p>
-			<Button
-				fitContainer
-				onClick={handleStartSso}
-				submitting={isStartingSso}
-				type="button"
-				disabled={!isAvailable || isStartingSso}
-				data-flx={`${dataFlx}.button.start-sso`}
-			>
-				<SsoButtonLabel ssoConfig={ssoConfig} data-flx={`${dataFlx}.sso-button-label`} />
-			</Button>
-			{error && (
-				<div className={styles.loginNotice} role="alert" data-flx={`${dataFlx}.login-notice`}>
-					{error}
-				</div>
-			)}
-		</div>
+		<AuthStep
+			title={ssoDisplayName}
+			showTitle={showTitle}
+			subtitle={i18n._(resolveSsoSubtitle(ssoConfig))}
+			data-flx={dataFlx}
+		>
+			<AuthFormStatus message={error} data-flx={`${dataFlx}.login-notice`} />
+			<AuthActions
+				primary={
+					<Button
+						onClick={handleStartSso}
+						submitting={isStartingSso}
+						type="button"
+						disabled={!isAvailable || isStartingSso}
+						data-flx={`${dataFlx}.button.start-sso`}
+					>
+						<SsoButtonLabel ssoConfig={ssoConfig} data-flx={`${dataFlx}.sso-button-label`} />
+					</Button>
+				}
+				data-flx={`${dataFlx}.actions`}
+			/>
+		</AuthStep>
 	);
 });
 

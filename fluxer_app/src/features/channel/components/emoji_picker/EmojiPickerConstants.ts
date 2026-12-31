@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {convertToCodePoints} from '@app/features/expressions/utils/EmojiCodepointUtils';
-import {getRemScaleForDocument, remFromPx} from '@app/features/theme/layout/RemFromPx';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import sprite1f3fb2x from '@app/media/images/emoji-sprites/spritesheet-1f3fb@2x.png';
 import sprite1f3fb1x from '@app/media/images/emoji-sprites/spritesheet-1f3fb.png';
 import sprite1f3fc2x from '@app/media/images/emoji-sprites/spritesheet-1f3fc@2x.png';
@@ -25,11 +25,18 @@ export const EMOJI_SECTION_GAP = 12;
 const EMOJI_GRID_MIN_CELL_WIDTH = EMOJI_ROW_HEIGHT;
 export const EMOJI_GRID_TRACK_WIDTH = EMOJI_GRID_MIN_CELL_WIDTH;
 export const EMOJI_GRID_SCROLLER_PADDING_WIDTH = 8;
+export const EMOJI_PICKER_GRID_ID = 'emoji-picker-grid';
+const EMOJI_GRID_SUBPIXEL_TOLERANCE_PX = 2;
 
-export function getEmojiGridColumns(containerWidth: number): number {
+export function getEmojiPickerCellId(row: number, column: number): string {
+	return `${EMOJI_PICKER_GRID_ID}-${row}-${column}`;
+}
+
+export function getEmojiGridColumns(containerWidth: number, remScale: number): number {
 	if (containerWidth <= 0) return EMOJIS_PER_ROW;
-	const remScale = getRemScaleForDocument(typeof document === 'undefined' ? null : document);
-	const columns = Math.floor(containerWidth / (EMOJI_GRID_MIN_CELL_WIDTH * remScale));
+	const columns = Math.floor(
+		(containerWidth + EMOJI_GRID_SUBPIXEL_TOLERANCE_PX) / (EMOJI_GRID_MIN_CELL_WIDTH * remScale),
+	);
 	return Math.max(EMOJIS_PER_ROW_MIN, columns);
 }
 
@@ -43,10 +50,6 @@ export const getEmojiSpriteSheetLayout = (index: number, perRow: number, rows: n
 		backgroundSize: `${remFromPx(perRow * EMOJI_SPRITE_SIZE)} ${remFromPx(rows * EMOJI_SPRITE_SIZE)}`,
 	};
 };
-
-interface SpriteSheetOptions {
-	retina?: boolean;
-}
 
 interface SpriteSheetVariant {
 	standard: string;
@@ -68,32 +71,33 @@ const getSpriteSheetKey = (skinTone?: string): string => {
 	const codepoint = convertToCodePoints(skinTone);
 	return SPRITE_SHEET_RESOURCES[codepoint] ? codepoint : 'default';
 };
-const getSpriteSheetPath = (skinTone?: string, options?: SpriteSheetOptions): string => {
-	const key = getSpriteSheetKey(skinTone);
-	const sheet = SPRITE_SHEET_RESOURCES[key];
-	return options?.retina ? sheet.retina : sheet.standard;
+export const getSpriteSheetUrl = (skinTone: string, devicePixelRatio: number): string => {
+	const sheet = SPRITE_SHEET_RESOURCES[getSpriteSheetKey(skinTone)];
+	return devicePixelRatio > 1 ? sheet.retina : sheet.standard;
 };
 
-let supportsImageSetCache: boolean | null = null;
+const densityListeners = new WeakMap<Window, Set<() => void>>();
 
-const supportsImageSet = (): boolean => {
-	if (supportsImageSetCache !== null) {
-		return supportsImageSetCache;
-	}
-	if (!window.CSS?.supports) {
-		return false;
-	}
-	supportsImageSetCache = window.CSS.supports(
-		'background-image',
-		"image-set(url('data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEA') 1x)",
+function watchDensity(view: Window, listeners: Set<() => void>): void {
+	view.matchMedia(`(resolution: ${view.devicePixelRatio}dppx)`).addEventListener(
+		'change',
+		() => {
+			watchDensity(view, listeners);
+			for (const listener of [...listeners]) listener();
+		},
+		{once: true},
 	);
-	return supportsImageSetCache;
-};
-export const getSpriteSheetBackground = (skinTone?: string): string => {
-	const basePath = getSpriteSheetPath(skinTone);
-	if (supportsImageSet()) {
-		const retinaPath = getSpriteSheetPath(skinTone, {retina: true});
-		return `image-set(url(${basePath}) 1x, url(${retinaPath}) 2x)`;
+}
+
+export function subscribeDevicePixelRatio(view: Window, listener: () => void): () => void {
+	let listeners = densityListeners.get(view);
+	if (listeners === undefined) {
+		listeners = new Set();
+		densityListeners.set(view, listeners);
+		watchDensity(view, listeners);
 	}
-	return `url(${basePath})`;
-};
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}

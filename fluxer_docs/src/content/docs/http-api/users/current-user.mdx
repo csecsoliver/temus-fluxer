@@ -96,7 +96,7 @@ Changes the account and returns the updated [user](/http-api/users/#user-object)
 | premium_enabled_override?<sup>9</sup> | boolean | Whether a staff override grants premium entitlements |
 | has_dismissed_premium_onboarding?<sup>10</sup> | boolean | Whether the premium onboarding flow was dismissed |
 | has_unread_gift_inventory?<sup>11</sup> | boolean | Whether the gift inventory has unread items |
-| mention_flags? | integer | [Reply mention preference](/http-api/users/#reply-mention-preferences), one of `0`, `1` or `2` |
+| mention_flags? | integer | Full [reply mention preference](/http-api/users/#reply-mention-preferences) value, one of `0`, `1`, `2`, `5` or `6` |
 | email_token? | string | Email token (1-256 characters) from [verify new email](/http-api/users/email-and-password/#verify-new-email) |
 | mfa_method? | string | Sudo mode method, one of `totp`, `webauthn` or `email_code` |
 | mfa_code? | string | Authenticator or backup code (1-32 characters) |
@@ -206,9 +206,9 @@ Sets the date of birth of an account that has none and returns a [date of birth 
 | --- | --- | --- |
 | date_of_birth<sup>1</sup> | string | The date of birth as `YYYY-MM-DD` |
 
-<sup>1</sup> A date that doesn't exist, is today or later, or is more than 120 years ago returns the field code `INVALID_DATE_OF_BIRTH_FORMAT`
+<sup>1</sup> A date that doesn't exist or is more than 120 years ago returns the field code `INVALID_DATE_OF_BIRTH_FORMAT`. A date less than 5 years ago, including today and later, returns the field code `IMPLAUSIBLE_DATE_OF_BIRTH` and leaves the account as it was
 
-The minimum age follows the region of the client IP address, as in [register an account](/http-api/authentication/#register-an-account). A person below it gets 403 `ACCOUNT_BELOW_MINIMUM_AGE`, and the account is closed and deleted after 72 hours.
+The minimum age follows the region of the client IP address and the instance's minimum age, as in [register an account](/http-api/authentication/#register-an-account). A person below it gets 403 `ACCOUNT_BELOW_MINIMUM_AGE`, and the account is closed and deleted after 72 hours.
 
 ### Response
 
@@ -221,6 +221,25 @@ The minimum age follows the region of the client IP address, as in [register an 
 | 409 | [error response](/http-api/#error-response) | The account already has a date of birth |
 
 Fluxer sends [User Update](/gateway/events/#user-update), and [User Settings Update](/gateway/events/#user-settings-update) when settings still on their defaults change to match the age.
+
+The rate limit is 5 requests per hour, on the `user:date_of_birth` bucket.
+
+## Skip date of birth
+
+<RouteHeader method="POST" path="/v1/users/@me/date-of-birth/skip" />
+
+Skips the date of birth for an account that has none, when the instance asks for a date of birth but lets people skip it, and returns a [date of birth result](#date-of-birth-result-object) object. The account is not asked again and is treated as an adult until it sets a date of birth.
+
+### Response
+
+| Status | Body | Condition |
+| --- | --- | --- |
+| 200 | [date of birth result](#date-of-birth-result-object) object | The date of birth was skipped |
+| 403 | [error response](/http-api/#error-response) | `DATE_OF_BIRTH_REQUIRED` when the instance requires a date of birth |
+| 404 | [error response](/http-api/#error-response) | The instance doesn't [collect date of birth](/http-api/instance/#public-registration-fields-object) |
+| 409 | [error response](/http-api/#error-response) | The account already has a date of birth |
+
+Fluxer sends [User Update](/gateway/events/#user-update), and [User Settings Update](/gateway/events/#user-settings-update) when settings still on their defaults change to the adult defaults.
 
 The rate limit is 5 requests per hour, on the `user:date_of_birth` bucket.
 
@@ -249,6 +268,7 @@ On an instance that sends email, the address waits for [confirm the email addres
 | --- | --- | --- |
 | 200 | [claim result](#claim-result-object) object | The account was claimed or the address waits for its code |
 | 400 | [error response](/http-api/#error-response) | The input is invalid, or `ACCOUNT_ALREADY_CLAIMED` |
+| 409 | [error response](/http-api/#error-response) | `CONFLICT` when the email address or password changed during the request |
 
 Fluxer sends [User Update](/gateway/events/#user-update), and emails the code when `next_step` is `confirm_email`.
 

@@ -16,6 +16,7 @@ import type {
 	VoiceParticipantMenuSurface,
 } from '@app/features/ui/action_menu/items/VoiceParticipantMenuTypes';
 import {VoiceParticipantOwnStreamMenuTail} from '@app/features/ui/action_menu/items/VoiceParticipantStreamMenuBuilder';
+import {VoiceParticipantVerificationAction} from '@app/features/ui/action_menu/items/VoiceParticipantVerificationAction';
 import {MenuGroup} from '@app/features/ui/action_menu/MenuGroup';
 import {isDesktop} from '@app/features/ui/utils/NativeUtils';
 import type {User} from '@app/features/user/models/User';
@@ -23,6 +24,7 @@ import {ActiveScreenShareMenu} from '@app/features/voice/components/ActiveScreen
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
 import {resolveDisplayShareEnvironment} from '@app/features/voice/utils/ScreenShareEnvironment';
+import type {StageRole} from '@app/features/voice/utils/StageUtils';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
@@ -58,6 +60,7 @@ interface VoiceParticipantContextMenuProps {
 	deviceConnectionCount?: number;
 	isDeviceGroupExpanded?: boolean;
 	onToggleDeviceGroup?: () => void;
+	stageTarget?: {channelId: string; role: StageRole};
 }
 
 export const VoiceParticipantContextMenu: React.FC<VoiceParticipantContextMenuProps> = observer(
@@ -76,6 +79,7 @@ export const VoiceParticipantContextMenu: React.FC<VoiceParticipantContextMenuPr
 		deviceConnectionCount = 0,
 		isDeviceGroupExpanded = false,
 		onToggleDeviceGroup,
+		stageTarget,
 	}) => {
 		const {i18n} = useLingui();
 		const {
@@ -87,6 +91,7 @@ export const VoiceParticipantContextMenu: React.FC<VoiceParticipantContextMenuPr
 			userVoiceStates,
 			hasMultipleConnections,
 			hasVoiceChannels,
+			isStageTarget,
 		} = useVoiceParticipantMenuData({
 			user,
 			guildId,
@@ -101,6 +106,7 @@ export const VoiceParticipantContextMenu: React.FC<VoiceParticipantContextMenuPr
 			deviceConnectionCount,
 			isDeviceGroupExpanded,
 			onToggleDeviceGroup,
+			stageTarget,
 		});
 		const connectionIds = useMemo(() => userVoiceStates.map((u) => u.connectionId), [userVoiceStates]);
 		const guild = guildId ? Guilds.getGuild(guildId) : null;
@@ -180,7 +186,16 @@ export const VoiceParticipantContextMenu: React.FC<VoiceParticipantContextMenuPr
 						data-flx="ui.action-menu.voice-participant-context-menu.edit-community-profile-menu-item"
 					/>
 				)}
-				{!isCurrentUser && !user.bot && (
+				{!isCurrentUser && (
+					<VoiceParticipantVerificationAction
+						userId={user.id}
+						connectionId={connectionId}
+						displayName={participantName}
+						onClose={onClose}
+						data-flx="ui.action-menu.voice-participant-context-menu.voice-participant-verification-action"
+					/>
+				)}
+				{!isCurrentUser && !user.bot && !isStageTarget && (
 					<InviteToCommunityMenuItem
 						user={user}
 						onClose={onClose}

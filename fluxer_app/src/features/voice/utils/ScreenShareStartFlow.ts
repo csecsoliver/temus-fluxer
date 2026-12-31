@@ -1,13 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {handleMediaPermissionBlocked} from '@app/features/permissions/system/commands/MacPermissionsModalCommands';
+import {ScreenRecordingPermissionDeniedError} from '@app/features/permissions/system/utils/ScreenRecordingPermissionDeniedError';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {isInsecureBrowserContext} from '@app/features/platform/utils/SecureContext';
-import {getElectronAPI, supportsDesktopScreenShareAudioCapture} from '@app/features/ui/utils/NativeUtils';
+import {
+	getElectronAPI,
+	isGamescopeDesktopSession,
+	supportsDesktopScreenShareAudioCapture,
+} from '@app/features/ui/utils/NativeUtils';
+import type {ScreenShareCaptureOptions, VideoCodec} from '@app/features/voice/call/CallModel';
+import {isFluxerVoiceCaptureActive} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceCapture';
+import {activeFluxerVoiceNativeScreenShare} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceRoomRegistry';
+import {watchFluxerVoiceScreenCaptureNotices} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceScreenCaptureNotice';
 import MediaEngine from '@app/features/voice/engine/MediaEngineFacade';
 import ScreenShareCodecNegotiation from '@app/features/voice/engine/ScreenShareCodecNegotiation';
-import {resolveConfiguredScreenShareTarget} from '@app/features/voice/engine/voice_screen_share_manager/shared';
-import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
+import {
+	type DisplayScreenShareCaptureContext,
+	getPreferredScreenShareCodec,
+	probeConfiguredFluxerVoiceScreenRate,
+	resolveConfiguredScreenShareTarget,
+} from '@app/features/voice/engine/voice_screen_share_manager/shared';
+import ActiveScreenShareSource, {type ScreenShareIngress} from '@app/features/voice/state/ActiveScreenShareSource';
 import {clearDesktopSourceIntent, setDesktopSourceIntent} from '@app/features/voice/state/DesktopSourceIntent';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
@@ -24,11 +38,19 @@ import {
 	disarmPendingNativeAudio,
 	getLastNativeAudioArmFailure,
 	getNativeAudioAvailabilityCached,
+	NativeShareAudioSlot,
+	type NativeShareAudioTarget,
+	takeDroppedNativeAudioCapture,
 } from '@app/features/voice/utils/NativeAudioCaptureBridge';
 import {
-	type ScreenShareAudioCaptureDebugInfo,
-	ScreenShareAudioCaptureError,
-} from '@app/features/voice/utils/ScreenShareAudioCaptureError';
+	isX11PickerShare,
+	type NativeDisplaySession,
+	resolveNativeScreenSourceId,
+	selectNativeRoomDisplayIngress,
+} from '@app/features/voice/utils/NativeDisplayIngress';
+import type {ScreenShareAudioCaptureDebugInfo} from '@app/features/voice/utils/ScreenShareAudioCaptureDebugInfo';
+import {ScreenShareAudioCaptureError} from '@app/features/voice/utils/ScreenShareAudioCaptureError';
+import {showScreenShareAudioUnavailableToast} from '@app/features/voice/utils/ScreenShareAudioNotice';
 import {findPairedDeviceShareAudioInput} from '@app/features/voice/utils/ScreenShareAudioSummary';
 import {
 	type DisplayShareEnvironment,
@@ -50,13 +72,20 @@ import {executeScreenShareOperation, handleScreenShareError} from '@app/features
 import {
 	type AppShareAudioRoute,
 	resolveWindowShareAudioScope,
-	routesManualAudioSources,
 	type StreamSettingsShareContext,
 	selectAppShareAudioRoute,
+	selectDeviceShareLinuxSourceMode,
 	type WindowShareAudioScope,
 } from '@app/features/voice/utils/StreamSettingsUpdatePolicy';
+import {getFluxerVoiceMediaCaps} from '@app/features/voice/utils/VideoQualityEntitlement';
 import type {NativeAudioStartOptions, VirtmicNode} from '@app/types/electron.d';
-import type {ScreenShareCaptureOptions, VideoCodec} from 'livekit-client';
+import {capLinuxAudioRulePatterns} from '@fluxer/desktop_ipc/src/LinuxAudioRulePatternCap';
+import {
+	type NativeScreenShare,
+	type NativeScreenShareFactory,
+	NativeScreenShareStartError,
+	NativeScreenStartErrorKind,
+} from '@fluxer/voice_client/room';
 
 const logger = new Logger('ScreenShareStartFlow');
 
@@ -92,7 +121,7 @@ function withNativeAudioExcludes(exclude: Array<VirtmicNode>, options: LinuxAudi
 	return next;
 }
 
-function buildLinuxNativeAudioRule(
+function buildLiveKitLinuxNativeAudioRule(
 	sourceMode: 'system' | 'specific',
 	userIncludeSources: Array<VirtmicNode>,
 	userExcludeSources: Array<VirtmicNode>,
@@ -121,17 +150,63 @@ function buildLinuxNativeAudioRule(
 	};
 }
 
-export async function reconfigureActiveLinuxScreenShareAudioLink(): Promise<boolean> {
+function buildLinuxNativeAudioRule(
+	sourceMode: 'system' | 'specific',
+	userIncludeSources: Array<VirtmicNode>,
+	userExcludeSources: Array<VirtmicNode>,
+): LinuxNativeAudioRule {
+	if (!isFluxerVoiceCaptureActive()) {
+		return buildLiveKitLinuxNativeAudioRule(sourceMode, userIncludeSources, userExcludeSources);
+	}
+	const linkOptions = getLinkOptions();
+	const nativeIncludeSources = capLinuxAudioRulePatterns(toNativeLinuxAudioPatterns(userIncludeSources));
+	if (sourceMode === 'specific' && nativeIncludeSources.length > 0) {
+		const includesDeviceTarget = nativeIncludeSources.some(
+			(source) => LINUX_AUDIO_TARGET_OBJECTS_PATTERN_KEY in source,
+		);
+		return {
+			include: nativeIncludeSources,
+			exclude: [],
+			ignoreInputMedia: linkOptions.ignoreInputMedia,
+			ignoreVirtual: linkOptions.ignoreVirtual,
+			ignoreDevices: includesDeviceTarget ? false : linkOptions.ignoreDevices,
+		};
+	}
+	const systemOptions = getSystemOptions();
+	return {
+		include: [],
+		exclude: capLinuxAudioRulePatterns(toNativeLinuxAudioPatterns(userExcludeSources)),
+		ignoreInputMedia: systemOptions.ignoreInputMedia,
+		ignoreVirtual: systemOptions.ignoreVirtual,
+		ignoreDevices: systemOptions.ignoreDevices,
+		onlySpeakers: systemOptions.onlySpeakers,
+		onlyDefaultSpeakers: systemOptions.onlyDefaultSpeakers,
+	};
+}
+
+export async function reconfigureActiveLinuxScreenShareAudioLink(
+	deviceShareSourceMode?: 'system' | 'specific',
+): Promise<boolean> {
 	const electronApi = getElectronAPI();
 	const virtmicApi = electronApi?.virtmic;
 	if (electronApi?.platform !== 'linux') {
 		return false;
 	}
-	const sourceMode = VoiceSettings.getEffectiveScreenShareAudioSourceMode();
-	const userIncludeSources = VoiceSettings.getEffectiveScreenShareAudioIncludeSources().map((entry) => ({...entry}));
-	const userExcludeSources = VoiceSettings.getEffectiveScreenShareAudioExcludeSources().map((entry) => ({...entry}));
+	const isDeviceShare = deviceShareSourceMode !== undefined;
+	const sourceMode = deviceShareSourceMode ?? VoiceSettings.getEffectiveScreenShareAudioSourceMode();
+	const userIncludeSources = (
+		isDeviceShare
+			? VoiceSettings.getScreenShareDeviceAudioIncludeSources()
+			: VoiceSettings.getEffectiveScreenShareAudioIncludeSources()
+	).map((entry) => ({...entry}));
+	const userExcludeSources = (
+		isDeviceShare
+			? VoiceSettings.getScreenShareDeviceAudioExcludeSources()
+			: VoiceSettings.getEffectiveScreenShareAudioExcludeSources()
+	).map((entry) => ({...entry}));
 	if (sourceMode === 'none') {
 		disarmNativeAudio();
+		await MediaEngine.releaseNativeScreenShareAudio();
 		await virtmicApi?.stop();
 		return true;
 	}
@@ -144,20 +219,16 @@ export async function reconfigureActiveLinuxScreenShareAudioLink(): Promise<bool
 	return false;
 }
 
-async function getManualAudioSourceSelectionInput(shareContext: StreamSettingsShareContext) {
+async function selectConfiguredDeviceShareLinuxSourceMode(): Promise<'system' | 'specific' | null> {
 	const platform = getElectronAPI()?.platform;
-	return {
+	const selectedSources = filterRoutableLinuxAudioSources(VoiceSettings.getScreenShareDeviceAudioIncludeSources());
+	return selectDeviceShareLinuxSourceMode({
 		platform,
-		shareContext,
+		shareContext: 'device',
 		nativeAudioAvailability: platform === 'linux' ? await getNativeAudioAvailabilityCached() : null,
-		audioSourceMode: VoiceSettings.getScreenShareAudioSourceMode(),
-		selectedSourceCount: countRoutableAudioSources(),
-		usesDeviceMicrophone: VoiceSettings.getScreenShareDeviceAudioUsesMicrophone(),
-	};
-}
-
-async function shouldRouteManualAudioSourcesForShare(shareContext: StreamSettingsShareContext): Promise<boolean> {
-	return routesManualAudioSources(await getManualAudioSourceSelectionInput(shareContext));
+		selectedSourceCount: selectedSources.length,
+		deviceAudioSource: VoiceSettings.getScreenShareDeviceAudioSource(),
+	});
 }
 
 function appShareAudioRouteToSourceMode(route: AppShareAudioRoute | null): 'none' | 'system' | 'specific' | null {
@@ -242,6 +313,7 @@ export async function stopActiveLinuxScreenShareAudioLink(): Promise<boolean> {
 		return false;
 	}
 	disarmNativeAudio();
+	await MediaEngine.releaseNativeScreenShareAudio();
 	await virtmicApi?.stop();
 	return true;
 }
@@ -299,17 +371,40 @@ function buildAudioCaptureFailureDebug(
 	};
 }
 
-function degradeAudioToVideoOnly(
-	captureOptions: ScreenShareCaptureOptions,
-	debugInfo: ScreenShareAudioCaptureDebugInfo,
-): void {
+function reportShareAudioUnavailable(
+	failure: Parameters<typeof buildAudioCaptureFailureDebug>[0],
+): ScreenShareAudioCaptureDebugInfo {
+	const debugInfo = buildAudioCaptureFailureDebug(failure);
 	logger.warn('Screen share audio capture unavailable; proceeding with video only', debugInfo);
-	removeAudioFromCaptureOptions(captureOptions);
+	return debugInfo;
 }
 
 function failRequestedAudioCapture(debugInfo: ScreenShareAudioCaptureDebugInfo): never {
 	logger.warn('Screen share audio capture was requested but could not start', debugInfo);
 	throw new ScreenShareAudioCaptureError(debugInfo);
+}
+
+function degradeAudioToVideoOnly(
+	captureOptions: ScreenShareCaptureOptions,
+	failure: Parameters<typeof buildAudioCaptureFailureDebug>[0],
+	logAbort?: (debugInfo: ScreenShareAudioCaptureDebugInfo) => void,
+): ScreenShareAudioCaptureDebugInfo {
+	if (!isFluxerVoiceCaptureActive()) {
+		const debugInfo = buildAudioCaptureFailureDebug(failure);
+		logAbort?.(debugInfo);
+		failRequestedAudioCapture(debugInfo);
+	}
+	removeAudioFromCaptureOptions(captureOptions);
+	return reportShareAudioUnavailable(failure);
+}
+
+function liveKitDisplayCaptureContext(
+	sourceId: string | null,
+	displayShareEnvironment: DisplayShareEnvironment,
+	requireAudio: boolean,
+): DisplayScreenShareCaptureContext | undefined {
+	if (isFluxerVoiceCaptureActive()) return undefined;
+	return {sourceId, displayShareEnvironment, requireAudio};
 }
 
 function cleanupNativeAudioAfterCaptureDidNotStart(mode: 'start' | 'switch'): void {
@@ -340,6 +435,8 @@ export function buildConfiguredScreenShareOptions(input: ScreenShareOptionsBuild
 		sourceDimensions: input.sourceDimensions ?? undefined,
 		preferredDisplaySurface: input.preferredDisplaySurface,
 		useBrowserAudioPicker: input.useBrowserAudioPicker,
+		cursor: isFluxerVoiceCaptureActive() ? VoiceSettings.screenShareCursor : 'auto',
+		excludeSystemAudio: isFluxerVoiceCaptureActive(),
 	});
 	publishOptions.videoCodec = input.videoCodec;
 	return {captureOptions, publishOptions};
@@ -377,9 +474,10 @@ function resolveConfiguredScreenShareAudio(request: ConfiguredScreenShareRequest
 
 async function getConfiguredScreenShareOptions(
 	request: ConfiguredScreenShareRequest,
-): Promise<BuiltScreenShareOptions & {includeAudio: boolean}> {
+): Promise<BuiltScreenShareOptions & {includeAudio: boolean; target: ScreenShareTarget}> {
 	const includeAudio = resolveConfiguredScreenShareAudio(request);
 	const sourceDimensions = request.sourceDimensions ?? null;
+	await probeConfiguredFluxerVoiceScreenRate(request.shareContext, sourceDimensions);
 	const target = resolveConfiguredScreenShareTarget(request.shareContext, sourceDimensions);
 	ActiveScreenShareSource.setTarget(target);
 	await ScreenShareCodecNegotiation.refreshSelection();
@@ -387,13 +485,11 @@ async function getConfiguredScreenShareOptions(
 		target,
 		sourceDimensions,
 		includeAudio,
-		videoCodec:
-			request.videoCodec ??
-			ScreenShareCodecNegotiation.selectScreenShareCodec(VoiceSettings.getPreferredScreenShareCodec()),
+		videoCodec: request.videoCodec ?? getPreferredScreenShareCodec(),
 		preferredDisplaySurface: request.preferredDisplaySurface,
 		useBrowserAudioPicker: request.displayShareEnvironment === 'web',
 	});
-	return {captureOptions, publishOptions, includeAudio};
+	return {captureOptions, publishOptions, includeAudio, target};
 }
 
 export interface ConfiguredDisplayScreenShareOptions {
@@ -404,6 +500,229 @@ export interface ConfiguredDisplayScreenShareOptions {
 	preferredDisplaySurface?: 'window' | 'monitor';
 	isOwnWindow?: boolean;
 	includeAudio?: boolean;
+	sourceName?: string | null;
+}
+
+function nativeScreenStartFailure(share: NativeScreenShare, platform: string): Error | null {
+	const error = share.startError;
+	if (error === null) return null;
+	switch (error.kind) {
+		case 'cancelled':
+		case 'stopped':
+		case 'superseded':
+			return null;
+		case 'portalUnavailable':
+			return new ScreenSharePortalUnavailableError('noBackend', error.message);
+		case 'permissionDenied':
+			if (platform === 'darwin') return new ScreenRecordingPermissionDeniedError();
+			if (platform === 'linux') return new ScreenSharePortalUnavailableError('error', error.message);
+			return error;
+		default:
+			return error;
+	}
+}
+
+function nativeShareAudioTarget(
+	platform: string,
+	sourceId: string | null | undefined,
+	options: ConfiguredDisplayScreenShareOptions | undefined,
+): NativeShareAudioTarget | null {
+	if (options?.isOwnWindow === true && sourceId?.startsWith('window:')) {
+		logger.warn('Fluxer-owned window audio is excluded from screen share capture; continuing video-only', {
+			sourceId,
+			platform,
+		});
+		return null;
+	}
+	if (platform === 'linux') {
+		const sourceMode = VoiceSettings.getEffectiveScreenShareAudioSourceMode();
+		if (sourceMode === 'none') return null;
+		return {
+			kind: 'linux',
+			linuxRule: buildLinuxNativeAudioRule(
+				sourceMode,
+				VoiceSettings.getEffectiveScreenShareAudioIncludeSources().map((entry) => ({...entry})),
+				VoiceSettings.getEffectiveScreenShareAudioExcludeSources().map((entry) => ({...entry})),
+			),
+		};
+	}
+	if (sourceId?.startsWith('window:')) return {kind: 'window', sourceId, windowsAudio: windowsDesktopAudioSelection()};
+	return {kind: 'system', windowsAudio: windowsDesktopAudioSelection()};
+}
+
+function windowsDesktopAudioSelection(): {all: boolean; devices: Array<string>} {
+	return {all: VoiceSettings.getWindowsDesktopAudioAll(), devices: VoiceSettings.getWindowsDesktopAudioDevices()};
+}
+
+async function startRequestedNativeShareAudio(
+	target: NativeShareAudioTarget,
+	platform: string,
+	sourceId: string | null | undefined,
+): Promise<{audio: NativeShareAudioSlot | null; degraded: ScreenShareAudioCaptureDebugInfo | null}> {
+	const audio = new NativeShareAudioSlot();
+	if (await audio.retarget(target)) return {audio, degraded: null};
+	audio.stop();
+	return {
+		audio: null,
+		degraded: reportShareAudioUnavailable({
+			sourceId,
+			platform,
+			sourceMode: target.kind === 'window' ? 'specific' : 'system',
+			reason: getLastNativeAudioArmFailure()?.reason ?? 'native-share-audio-unavailable',
+		}),
+	};
+}
+
+function createNativeShare(
+	nativeScreenShare: NativeScreenShareFactory,
+	sourceId: string,
+	target: ScreenShareTarget,
+	videoCodec: VideoCodec | null,
+	audio: NativeShareAudioSlot | null,
+): NativeScreenShare {
+	let share: NativeScreenShare;
+	try {
+		share = nativeScreenShare.create(
+			{
+				sourceId,
+				fps: target.frameRate,
+				maxBitrate: target.maxBitrate,
+				maxWidth: target.width,
+				maxHeight: target.height,
+				codecs: nativeScreenShare.orderCodecs(videoCodec),
+				cursor: VoiceSettings.screenShareCursor,
+			},
+			getFluxerVoiceMediaCaps(),
+		);
+	} catch (error) {
+		audio?.stop();
+		throw error;
+	}
+	if (audio === null) return share;
+	try {
+		share.attachAudio(audio);
+	} catch (error) {
+		share.track.stop();
+		throw error;
+	}
+	return share;
+}
+
+async function runNativeDisplayScreenShare(
+	nativeScreenShare: NativeScreenShareFactory,
+	session: NativeDisplaySession,
+	sourceId: string | null | undefined,
+	options: ConfiguredDisplayScreenShareOptions | undefined,
+	mode: 'start' | 'switch',
+): Promise<boolean> {
+	const {platform} = session;
+	const nativeSourceId = resolveNativeScreenSourceId(
+		nativeScreenShare.portalSourceId,
+		session,
+		sourceId,
+		options?.preferredDisplaySurface,
+	);
+	if (nativeSourceId === null) {
+		logger.warn('No desktop source selected for the native display share');
+		return false;
+	}
+	if (mode === 'switch' && !didScreenShareStart()) {
+		logger.warn('No active native screen share to switch');
+		return false;
+	}
+	const {publishOptions, target, includeAudio} = await getConfiguredScreenShareOptions({
+		shareContext: 'display',
+		displayShareEnvironment: await getDisplayShareEnvironment(),
+		sourceDimensions: options?.sourceDimensions,
+		sourceId,
+		preferredDisplaySurface: options?.preferredDisplaySurface,
+		includeAudio: options?.includeAudio,
+	});
+	const audioTarget = includeAudio ? nativeShareAudioTarget(platform, sourceId, options) : null;
+	const previousAudio = mode === 'switch' ? MediaEngine.getActiveNativeScreenShareAudio() : null;
+	let audio: NativeShareAudioSlot | null = null;
+	let audioDegraded: ScreenShareAudioCaptureDebugInfo | null = null;
+	if (audioTarget !== null && mode === 'start') {
+		({audio, degraded: audioDegraded} = await startRequestedNativeShareAudio(audioTarget, platform, sourceId));
+	} else if (audioTarget !== null) {
+		audio = new NativeShareAudioSlot();
+	}
+	const share = createNativeShare(nativeScreenShare, nativeSourceId, target, publishOptions.videoCodec ?? null, audio);
+	const windowShare = sourceId?.startsWith('window:') === true || options?.preferredDisplaySurface === 'window';
+	const contentSource = windowShare ? 'app' : 'display';
+	let captured = false;
+	let failure: unknown = null;
+	try {
+		if (mode === 'switch') {
+			captured = await MediaEngine.replaceActiveNativeScreenShare(share, contentSource, publishOptions);
+		} else {
+			await MediaEngine.startNativeScreenShare(share, contentSource, publishOptions);
+			captured = didScreenShareStart();
+		}
+	} catch (error) {
+		failure = error;
+	} finally {
+		if (!captured) share.track.stop();
+	}
+	if (!captured) {
+		const startFailure = nativeScreenStartFailure(share, platform);
+		if (startFailure !== null) throw startFailure;
+		if (failure !== null && failure !== share.startError) throw failure;
+		return false;
+	}
+	watchFluxerVoiceScreenCaptureNotices(share);
+	if (mode === 'switch') {
+		previousAudio?.stop();
+		await previousAudio?.whenReleased();
+	}
+	if (mode === 'switch' && audio !== null && audioTarget !== null && !(await audio.retarget(audioTarget))) {
+		audioDegraded = reportShareAudioUnavailable({
+			sourceId,
+			reason: getLastNativeAudioArmFailure()?.reason ?? 'native-share-audio-unavailable',
+		});
+		share.audioTrack?.stop();
+	}
+	if (audioDegraded !== null) showScreenShareAudioUnavailableToast(audioDegraded.reason);
+	if (platform === 'linux' || sourceId == null) {
+		ActiveScreenShareSource.setPublishedSource('wayland', null, {portalSurface: options?.preferredDisplaySurface});
+		ActiveScreenShareSource.setSourceDimensions(null);
+	} else {
+		ActiveScreenShareSource.setPublishedSource(contentSource, sourceId, {
+			isOwnWindow: options?.isOwnWindow === true && windowShare,
+			sourceName: options?.sourceName,
+		});
+		ActiveScreenShareSource.setSourceDimensions(options?.sourceDimensions ?? null);
+	}
+	ActiveScreenShareSource.setWindowAudioScope('window');
+	return true;
+}
+
+type RendererTakeover = 'x11-portal-missing' | 'windows-capture-failed';
+
+function rendererIngressTakesOver(
+	error: unknown,
+	platform: string,
+	displayShareEnvironment: DisplayShareEnvironment,
+	sourceId: string | null | undefined,
+	mode: 'start' | 'switch',
+): RendererTakeover | null {
+	if (mode !== 'start') return null;
+	if (
+		isX11PickerShare(platform, displayShareEnvironment, sourceId) &&
+		isScreenSharePortalUnavailableError(error) &&
+		error.reason === 'noBackend'
+	) {
+		return 'x11-portal-missing';
+	}
+	if (
+		platform === 'win32' &&
+		sourceId != null &&
+		error instanceof NativeScreenShareStartError &&
+		error.kind === NativeScreenStartErrorKind.FAILED
+	) {
+		return 'windows-capture-failed';
+	}
+	return null;
 }
 
 async function runConfiguredDisplayScreenShare(
@@ -412,7 +731,48 @@ async function runConfiguredDisplayScreenShare(
 	mode: 'start' | 'switch' = 'start',
 ): Promise<boolean> {
 	const electronApi = getElectronAPI();
+	const nativeScreenShare = activeFluxerVoiceNativeScreenShare();
 	const displayShareEnvironment = await getDisplayShareEnvironment();
+	const session: NativeDisplaySession | null =
+		electronApi && nativeScreenShare !== null
+			? {
+					platform: electronApi.platform,
+					displayShareEnvironment,
+					gamescopeSession: await isGamescopeDesktopSession(),
+					screenCastPortalMissing: ActiveScreenShareSource.isScreenCastPortalMissing(),
+					activeIngress: ActiveScreenShareSource.getIngress(),
+				}
+			: null;
+	if (
+		electronApi &&
+		nativeScreenShare !== null &&
+		session !== null &&
+		selectNativeRoomDisplayIngress(session, sourceId, mode) === 'native'
+	) {
+		ActiveScreenShareSource.setIngress('native');
+		try {
+			return await runNativeDisplayScreenShare(nativeScreenShare, session, sourceId, options, mode);
+		} catch (error) {
+			const takeover = rendererIngressTakesOver(error, electronApi.platform, displayShareEnvironment, sourceId, mode);
+			if (takeover === null) {
+				throw error;
+			}
+			const reason = error instanceof Error ? error.message : String(error);
+			if (takeover === 'x11-portal-missing') {
+				ActiveScreenShareSource.markScreenCastPortalMissing();
+				logger.warn('The ScreenCast portal has no backend on this X11 session, sharing through the Chromium capturer', {
+					sourceId,
+					reason,
+				});
+			} else {
+				logger.warn('Windows Graphics Capture failed to start, sharing through the Chromium capturer', {
+					sourceId,
+					reason,
+				});
+			}
+		}
+	}
+	ActiveScreenShareSource.setIngress('renderer');
 	const useWaylandPortal = displayShareEnvironment === 'desktop-wayland';
 	const restartWaylandPortalForSwitch = useWaylandPortal && mode === 'switch';
 	if (electronApi) {
@@ -447,6 +807,7 @@ async function runConfiguredDisplayScreenShare(
 	});
 	if (electronApi) {
 		let nativeAudioArmed = false;
+		let audioDegraded: ScreenShareAudioCaptureDebugInfo | null = null;
 		const isOwnWindowShare = options?.isOwnWindow === true && sourceId?.startsWith('window:');
 		if (isOwnWindowShare && requestedAudio) {
 			logger.warn('Fluxer-owned window audio is excluded from screen share capture; continuing video-only', {
@@ -484,12 +845,10 @@ async function runConfiguredDisplayScreenShare(
 				});
 			}
 			if (!nativeAudioArmed) {
-				failRequestedAudioCapture(
-					buildAudioCaptureFailureDebug({
-						sourceId,
-						reason: getLastNativeAudioArmFailure()?.reason ?? 'linux-window-audio-route-unavailable',
-					}),
-				);
+				audioDegraded = degradeAudioToVideoOnly(captureOptions, {
+					sourceId,
+					reason: getLastNativeAudioArmFailure()?.reason ?? 'linux-window-audio-route-unavailable',
+				});
 			}
 		} else if (requestedNativeDesktopAudio) {
 			try {
@@ -509,14 +868,17 @@ async function runConfiguredDisplayScreenShare(
 				});
 			}
 			if (!nativeAudioArmed) {
-				const debugInfo = buildAudioCaptureFailureDebug({
-					sourceId,
-					sourceMode: 'system',
-					platform: electronApi.platform,
-					reason: getLastNativeAudioArmFailure()?.reason ?? 'system-audio-route-unavailable',
-				});
-				logger.warn('Desktop audio unavailable; aborting screen share because audio was requested', debugInfo);
-				failRequestedAudioCapture(debugInfo);
+				audioDegraded = degradeAudioToVideoOnly(
+					captureOptions,
+					{
+						sourceId,
+						sourceMode: 'system',
+						platform: electronApi.platform,
+						reason: getLastNativeAudioArmFailure()?.reason ?? 'system-audio-route-unavailable',
+					},
+					(debugInfo) =>
+						logger.warn('Desktop audio unavailable; aborting screen share because audio was requested', debugInfo),
+				);
 			}
 		} else if (linuxAudioSourceMode === 'none') {
 			removeAudioFromCaptureOptions(captureOptions);
@@ -545,13 +907,11 @@ async function runConfiguredDisplayScreenShare(
 				});
 			}
 			if (!nativeAudioArmed) {
-				failRequestedAudioCapture(
-					buildAudioCaptureFailureDebug({
-						sourceId,
-						sourceMode,
-						reason: getLastNativeAudioArmFailure()?.reason ?? 'linux-system-audio-route-unavailable',
-					}),
-				);
+				audioDegraded = degradeAudioToVideoOnly(captureOptions, {
+					sourceId,
+					sourceMode,
+					reason: getLastNativeAudioArmFailure()?.reason ?? 'linux-system-audio-route-unavailable',
+				});
 			}
 		}
 		if (
@@ -569,16 +929,19 @@ async function runConfiguredDisplayScreenShare(
 				});
 			}
 			if (!nativeAudioArmed) {
-				const debugInfo = buildAudioCaptureFailureDebug({
-					sourceId,
-					reason: getLastNativeAudioArmFailure()?.reason ?? 'native-window-audio-route-unavailable',
-				});
-				logger.warn('Per-window audio unavailable; aborting screen share because audio was requested', {
-					sourceId,
-					platform: electronApi.platform,
-					reason: debugInfo.reason,
-				});
-				failRequestedAudioCapture(debugInfo);
+				audioDegraded = degradeAudioToVideoOnly(
+					captureOptions,
+					{
+						sourceId,
+						reason: getLastNativeAudioArmFailure()?.reason ?? 'native-window-audio-route-unavailable',
+					},
+					(debugInfo) =>
+						logger.warn('Per-window audio unavailable; aborting screen share because audio was requested', {
+							sourceId,
+							platform: electronApi.platform,
+							reason: debugInfo.reason,
+						}),
+				);
 			}
 		}
 		if (
@@ -590,13 +953,11 @@ async function runConfiguredDisplayScreenShare(
 			electronApi.platform !== 'win32' &&
 			electronApi.platform !== 'linux'
 		) {
-			failRequestedAudioCapture(
-				buildAudioCaptureFailureDebug({
-					sourceId,
-					platform: electronApi.platform,
-					reason: getLastNativeAudioArmFailure()?.reason ?? 'window-audio-route-unavailable',
-				}),
-			);
+			audioDegraded = degradeAudioToVideoOnly(captureOptions, {
+				sourceId,
+				platform: electronApi.platform,
+				reason: getLastNativeAudioArmFailure()?.reason ?? 'window-audio-route-unavailable',
+			});
 		}
 		if (requestedAudio && (nativeAudioArmed || electronApi.platform === 'linux')) {
 			removeAudioFromCaptureOptions(captureOptions);
@@ -610,11 +971,11 @@ async function runConfiguredDisplayScreenShare(
 			}
 			let operationSucceeded = false;
 			if (mode === 'switch' && !restartWaylandPortalForSwitch) {
-				operationSucceeded = await MediaEngine.replaceActiveDisplayScreenShare(captureOptions, publishOptions, {
-					sourceId: sourceId ?? null,
-					displayShareEnvironment,
-					requireAudio: requestedAudio && nativeAudioArmed,
-				});
+				operationSucceeded = await MediaEngine.replaceActiveDisplayScreenShare(
+					captureOptions,
+					publishOptions,
+					liveKitDisplayCaptureContext(sourceId ?? null, displayShareEnvironment, requestedAudio && nativeAudioArmed),
+				);
 			} else {
 				await MediaEngine.setScreenShareEnabled(
 					true,
@@ -624,12 +985,17 @@ async function runConfiguredDisplayScreenShare(
 				operationSucceeded = didScreenShareStart();
 			}
 			const captured = mode === 'switch' ? operationSucceeded : didScreenShareStart();
+			const droppedNativeAudio = nativeAudioArmed ? takeDroppedNativeAudioCapture() : null;
 			if (nativeAudioArmed && !captured) {
 				cleanupNativeAudioAfterCaptureDidNotStart(mode);
+			}
+			if (captured && droppedNativeAudio !== null) {
+				audioDegraded = reportShareAudioUnavailable({sourceId, ...droppedNativeAudio});
 			}
 			if (captured && !useWaylandPortal && sourceId) {
 				ActiveScreenShareSource.setPublishedSource(sourceId.startsWith('window:') ? 'app' : 'display', sourceId, {
 					isOwnWindow: isOwnWindowShare,
+					sourceName: options?.sourceName,
 				});
 				ActiveScreenShareSource.setSourceDimensions(options?.sourceDimensions ?? null);
 				ActiveScreenShareSource.setWindowAudioScope(appShareAudioScope ?? 'window');
@@ -647,6 +1013,7 @@ async function runConfiguredDisplayScreenShare(
 			if (
 				captured &&
 				requestedAudio &&
+				audioDegraded === null &&
 				electronApi.platform === 'linux' &&
 				linuxAudioSourceMode !== null &&
 				linuxAudioSourceMode !== 'none'
@@ -656,17 +1023,26 @@ async function runConfiguredDisplayScreenShare(
 					return false;
 				});
 				if (!audioRelinked) {
-					const debugInfo = buildAudioCaptureFailureDebug({
+					const failure = {
 						sourceMode: linuxAudioSourceMode,
 						platform: electronApi.platform,
 						reason: getLastNativeAudioArmFailure()?.reason ?? 'linux-system-audio-route-unavailable',
-					});
-					logger.warn('Linux screen-share capture succeeded, but audio link did not complete', {
-						...debugInfo,
-						mode,
-					});
-					degradeAudioToVideoOnly(captureOptions, debugInfo);
+					};
+					if (isFluxerVoiceCaptureActive()) {
+						audioDegraded = reportShareAudioUnavailable(failure);
+						logger.warn('Linux screen-share capture succeeded, but audio link did not complete', {mode});
+					} else {
+						logger.warn('Linux screen-share capture succeeded, but audio link did not complete', {
+							...buildAudioCaptureFailureDebug(failure),
+							mode,
+						});
+						audioDegraded = reportShareAudioUnavailable(failure);
+						removeAudioFromCaptureOptions(captureOptions);
+					}
 				}
+			}
+			if (captured && audioDegraded !== null && isFluxerVoiceCaptureActive()) {
+				showScreenShareAudioUnavailableToast(audioDegraded.reason);
 			}
 			return captured;
 		} catch (error) {
@@ -674,6 +1050,7 @@ async function runConfiguredDisplayScreenShare(
 				throw error;
 			}
 			const capturedAfterError = didScreenShareStart();
+			if (nativeAudioArmed) takeDroppedNativeAudioCapture();
 			if (nativeAudioArmed && !capturedAfterError) {
 				cleanupNativeAudioAfterCaptureDidNotStart(mode);
 			}
@@ -693,11 +1070,11 @@ async function runConfiguredDisplayScreenShare(
 	}
 	let operationSucceeded = false;
 	if (mode === 'switch') {
-		operationSucceeded = await MediaEngine.replaceActiveDisplayScreenShare(captureOptions, publishOptions, {
-			sourceId: null,
-			displayShareEnvironment,
-			requireAudio: false,
-		});
+		operationSucceeded = await MediaEngine.replaceActiveDisplayScreenShare(
+			captureOptions,
+			publishOptions,
+			liveKitDisplayCaptureContext(null, displayShareEnvironment, false),
+		);
 	} else {
 		await MediaEngine.setScreenShareEnabled(true, captureOptions, publishOptions);
 		operationSucceeded = didScreenShareStart();
@@ -751,9 +1128,13 @@ async function drainConfiguredScreenShareMutations(
 	configuredScreenShareMutationActive = false;
 }
 
-function restoreCommittedScreenShareTarget(committed: ScreenShareTarget | null): void {
+function restoreCommittedScreenShareTarget(
+	committed: ScreenShareTarget | null,
+	committedIngress: ScreenShareIngress | null,
+): void {
 	if (didScreenShareStart()) {
 		ActiveScreenShareSource.setTarget(committed);
+		ActiveScreenShareSource.setIngress(committedIngress);
 		return;
 	}
 	ActiveScreenShareSource.clear();
@@ -761,14 +1142,15 @@ function restoreCommittedScreenShareTarget(committed: ScreenShareTarget | null):
 
 async function runConfiguredScreenShareMutation(execute: () => Promise<boolean>): Promise<boolean> {
 	const committed = ActiveScreenShareSource.getTarget();
+	const committedIngress = ActiveScreenShareSource.getIngress();
 	try {
 		const operationSucceeded = await execute();
 		if (!operationSucceeded) {
-			restoreCommittedScreenShareTarget(committed);
+			restoreCommittedScreenShareTarget(committed, committedIngress);
 		}
 		return operationSucceeded;
 	} catch (error) {
-		restoreCommittedScreenShareTarget(committed);
+		restoreCommittedScreenShareTarget(committed, committedIngress);
 		throw error;
 	}
 }
@@ -836,6 +1218,7 @@ export async function restartActiveScreenShareCapture(): Promise<boolean> {
 				sourceDimensions: ActiveScreenShareSource.getSourceDimensions() ?? undefined,
 				preferredDisplaySurface: publishedSource === 'app' ? 'window' : 'monitor',
 				isOwnWindow: ActiveScreenShareSource.isOwnWindow(),
+				sourceName: ActiveScreenShareSource.getSourceName(),
 			},
 			'switch',
 		);
@@ -846,25 +1229,28 @@ export async function restartActiveScreenShareCapture(): Promise<boolean> {
 	}
 }
 
-async function linkManualAudioSourcesForDeviceShare(mode: 'start' | 'switch'): Promise<void> {
-	const linked = await reconfigureActiveLinuxScreenShareAudioLink().catch((error) => {
-		logger.warn('Failed to link the selected application audio to the device share', {mode, error});
+async function linkManualAudioSourcesForDeviceShare(
+	mode: 'start' | 'switch',
+	sourceMode: 'system' | 'specific',
+): Promise<void> {
+	const linked = await reconfigureActiveLinuxScreenShareAudioLink(sourceMode).catch((error) => {
+		logger.warn('Failed to link the selected desktop audio to the device share', {mode, sourceMode, error});
 		return false;
 	});
 	if (linked) return;
 	logger.warn(
-		'Device screen share is running without the selected application audio',
+		'Device screen share is running without the selected desktop audio',
 		buildAudioCaptureFailureDebug({
-			sourceMode: VoiceSettings.getEffectiveScreenShareAudioSourceMode(),
+			sourceMode,
 			reason: getLastNativeAudioArmFailure()?.reason ?? 'manual-audio-route-unavailable',
 		}),
 	);
 }
 
 async function resolveDeviceShareAudioDeviceId(videoDeviceId: string): Promise<string | undefined> {
-	const chosenAudioDeviceId = VoiceSettings.getScreenShareAudioDeviceId();
-	if (chosenAudioDeviceId && chosenAudioDeviceId !== 'default') return chosenAudioDeviceId;
-	if (VoiceSettings.getScreenShareDeviceAudioUsesMicrophone()) return VoiceSettings.getInputDeviceId() || undefined;
+	if (VoiceSettings.getScreenShareDeviceAudioSource() === 'microphone') {
+		return VoiceSettings.getEffectiveScreenShareAudioDeviceId();
+	}
 	if (!videoDeviceId || videoDeviceId === 'default') return undefined;
 	try {
 		const devices = await navigator.mediaDevices.enumerateDevices();
@@ -888,9 +1274,8 @@ async function resolveDeviceShareAudioDeviceId(videoDeviceId: string): Promise<s
 
 export async function reconfigureActiveDeviceShareAudio(): Promise<boolean> {
 	if (!VoiceSettings.getShareDeviceAudio()) return false;
-	if (await shouldRouteManualAudioSourcesForShare('device')) {
-		return reconfigureActiveLinuxScreenShareAudioLink();
-	}
+	const linuxSourceMode = await selectConfiguredDeviceShareLinuxSourceMode();
+	if (linuxSourceMode !== null) return reconfigureActiveLinuxScreenShareAudioLink(linuxSourceMode);
 	await stopActiveLinuxScreenShareAudioLink();
 	const audioDeviceId = await resolveDeviceShareAudioDeviceId(MediaEngine.getActiveScreenShareVideoDeviceId());
 	if (audioDeviceId === undefined) {
@@ -901,23 +1286,26 @@ export async function reconfigureActiveDeviceShareAudio(): Promise<boolean> {
 }
 
 async function getConfiguredDeviceScreenShareAudio(videoDeviceId: string): Promise<{
-	routeManualAudioSources: boolean;
+	linuxSourceMode: 'system' | 'specific' | null;
 	audioDeviceId: string | undefined;
 }> {
-	if (!VoiceSettings.getShareDeviceAudio()) return {routeManualAudioSources: false, audioDeviceId: undefined};
-	if (await shouldRouteManualAudioSourcesForShare('device')) {
-		return {routeManualAudioSources: true, audioDeviceId: undefined};
-	}
-	return {routeManualAudioSources: false, audioDeviceId: await resolveDeviceShareAudioDeviceId(videoDeviceId)};
+	if (!VoiceSettings.getShareDeviceAudio()) return {linuxSourceMode: null, audioDeviceId: undefined};
+	const linuxSourceMode = await selectConfiguredDeviceShareLinuxSourceMode();
+	if (linuxSourceMode !== null) return {linuxSourceMode, audioDeviceId: undefined};
+	return {linuxSourceMode: null, audioDeviceId: await resolveDeviceShareAudioDeviceId(videoDeviceId)};
 }
 
-export async function startConfiguredDeviceScreenShare(videoDeviceId: string): Promise<boolean> {
+export async function startConfiguredDeviceScreenShare(
+	videoDeviceId: string,
+	sourceName: string | null = null,
+): Promise<boolean> {
 	return scheduleConfiguredScreenShareMutation(async () => {
+		ActiveScreenShareSource.setIngress('renderer');
 		const {captureOptions, publishOptions} = await getConfiguredScreenShareOptions({
 			shareContext: 'device',
 			displayShareEnvironment: 'desktop-custom',
 		});
-		const {routeManualAudioSources, audioDeviceId} = await getConfiguredDeviceScreenShareAudio(videoDeviceId);
+		const {linuxSourceMode, audioDeviceId} = await getConfiguredDeviceScreenShareAudio(videoDeviceId);
 		try {
 			await MediaEngine.startDeviceScreenShare(
 				{
@@ -935,21 +1323,25 @@ export async function startConfiguredDeviceScreenShare(videoDeviceId: string): P
 		}
 		const didStart = didScreenShareStart();
 		if (didStart) {
-			ActiveScreenShareSource.setPublishedSource('device', null);
+			ActiveScreenShareSource.setPublishedSource('device', null, {sourceName});
 			ActiveScreenShareSource.setSourceDimensions(null);
 		}
-		if (didStart && routeManualAudioSources) await linkManualAudioSourcesForDeviceShare('start');
+		if (didStart && linuxSourceMode !== null) await linkManualAudioSourcesForDeviceShare('start', linuxSourceMode);
 		return didStart;
 	});
 }
 
-export async function switchConfiguredDeviceScreenShare(videoDeviceId: string): Promise<boolean> {
+export async function switchConfiguredDeviceScreenShare(
+	videoDeviceId: string,
+	sourceName: string | null = null,
+): Promise<boolean> {
 	return scheduleConfiguredScreenShareMutation(async () => {
+		ActiveScreenShareSource.setIngress('renderer');
 		const {captureOptions, publishOptions} = await getConfiguredScreenShareOptions({
 			shareContext: 'device',
 			displayShareEnvironment: 'desktop-custom',
 		});
-		const {routeManualAudioSources, audioDeviceId} = await getConfiguredDeviceScreenShareAudio(videoDeviceId);
+		const {linuxSourceMode, audioDeviceId} = await getConfiguredDeviceScreenShareAudio(videoDeviceId);
 		try {
 			const didSwitch = await MediaEngine.replaceActiveDeviceScreenShare(
 				{
@@ -960,10 +1352,10 @@ export async function switchConfiguredDeviceScreenShare(videoDeviceId: string): 
 				publishOptions,
 			);
 			if (didSwitch) {
-				ActiveScreenShareSource.setPublishedSource('device', null);
+				ActiveScreenShareSource.setPublishedSource('device', null, {sourceName});
 				ActiveScreenShareSource.setSourceDimensions(null);
 			}
-			if (didSwitch && routeManualAudioSources) await linkManualAudioSourcesForDeviceShare('switch');
+			if (didSwitch && linuxSourceMode !== null) await linkManualAudioSourcesForDeviceShare('switch', linuxSourceMode);
 			return didSwitch;
 		} catch (error) {
 			logger.error('Failed to switch device screen share source', {

@@ -18,7 +18,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option
 import gleam/result
 import gleam/set
 
@@ -60,22 +60,26 @@ fn group(
   tracked: fn(GuildId) -> Bool,
 ) -> Dict(GuildId, List(#(Entry, Scope))) {
   list.fold(list.reverse(frames), dict.new(), fn(groups, frame) {
-    case replay_buffer.scope(frame) {
-      Some(scope) ->
-        case id.guild_id(scope.guild) {
-          Ok(guild) ->
-            case tracked(guild) {
-              True ->
-                dict.upsert(groups, guild, fn(previous) {
-                  [#(frame, scope), ..option.unwrap(previous, [])]
-                })
-              False -> groups
-            }
-          Error(_) -> groups
-        }
-      None -> groups
+    case tracked_scope(frame, tracked) {
+      Ok(#(guild, scope)) ->
+        dict.upsert(groups, guild, fn(previous) {
+          [#(frame, scope), ..option.unwrap(previous, [])]
+        })
+      Error(Nil) -> groups
     }
   })
+}
+
+fn tracked_scope(
+  frame: Entry,
+  tracked: fn(GuildId) -> Bool,
+) -> Result(#(GuildId, Scope), Nil) {
+  use scope <- result.try(option.to_result(replay_buffer.scope(frame), Nil))
+  use guild <- result.try(id.guild_id(scope.guild) |> result.replace_error(Nil))
+  case tracked(guild) {
+    True -> Ok(#(guild, scope))
+    False -> Error(Nil)
+  }
 }
 
 /// The frames of one guild that a promotion could make unsafe to replay:

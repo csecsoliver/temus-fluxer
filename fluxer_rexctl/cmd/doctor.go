@@ -89,6 +89,12 @@ func runDoctor(ctx context.Context, app *App, fix, dryRun bool) error {
 		if err != nil {
 			return err
 		}
+		if !env.Instance.State.IsVoice() {
+			inst := env.Instance
+			env.RefreshVoice = func(ctx context.Context, moved []string) {
+				refreshMovedVoiceServers(ctx, app, inst, moved)
+			}
+		}
 		if r.Kind() != rt.Compose {
 			nativeDoctor(ctx, app, env, r)
 		} else {
@@ -437,8 +443,8 @@ var doctorGroups = []struct {
 	ids   []string
 }{
 	{"This machine", []string{"engine", "service-account", "fluxer-namespaces", "podman-subids", "podman-setup", "podman-api", "windows-linux-containers", "memory", "memory-overcommit", "disk", "clock", "ports", "container-network", "firewall", "low-ports"}},
-	{"Fluxer", []string{"fluxer-config", "fluxer-stopped", "postgres-version", "env-file", "stack-files", "stack-edits", "pending-change", "upgrade-unfinished", "restore-unfinished", "move-download", "boot-unit", "host-timers", "vapid", "attachment-signatures", "services", "stale-containers", "media-proxy-spool", "postgres-password", "postgres-scram", "objects-filesystem", "uploads-read-only"}},
-	{"Address and sign-in", []string{"dns", "origin", "edge-caddyfile", "health", "proxy", "certificate", "local-certificate", "old-authority", "discovery", "app-proxy-discovery", "client-ip", "sso-provider", "connection-providers", "push-relay"}},
+	{"Fluxer", []string{"fluxer-config", "fluxer-stopped", "postgres-version", "env-file", "stack-files", "stack-edits", "image", "pending-change", "upgrade-unfinished", "restore-unfinished", "move-download", "boot-unit", "host-timers", "vapid", "attachment-signatures", "services", "stale-containers", "media-proxy-spool", "postgres-password", "postgres-scram", "objects-filesystem", "uploads-read-only"}},
+	{"Address and sign-in", []string{"dns", "admin-dns", "origin", "edge-caddyfile", "health", "proxy", "certificate", "local-certificate", "old-authority", "discovery", "app-proxy-discovery", "client-ip", "sso-provider", "connection-providers", "push-relay"}},
 	{"Backups", []string{"backup-age"}},
 }
 

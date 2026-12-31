@@ -24,6 +24,7 @@ pub const MAX_ENCODED: usize = 1 << 22;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Query {
     SessionRanges(SessionKey),
+    Showing(UserId),
     ChannelCounts(Vec<ChannelId>),
     PageIds { offset: u32, limit: u32 },
     Subscriptions,
@@ -304,7 +305,7 @@ pub fn event(term: Term<'_>) -> Decoded<Event<Subscriber>> {
     }
     if tag == atoms::subscribe() {
         let p = "event.subscribe";
-        let f = tagged(term, &[tag], 7, p)?;
+        let f = tagged(term, &[tag], 8, p)?;
         return Ok(Event::Subscribe {
             session: session(at(&f, 1, p)?, "event.subscribe.session")?,
             pid: subscriber(at(&f, 2, p)?, "event.subscribe.subscriber")?,
@@ -312,6 +313,7 @@ pub fn event(term: Term<'_>) -> Decoded<Event<Subscriber>> {
             channel: channel(at(&f, 4, p)?, "event.subscribe.channel")?,
             ranges: ranges(at(&f, 5, p)?, "event.subscribe.ranges")?,
             sync: sync_ranges(at(&f, 6, p)?, "event.subscribe.sync")?,
+            ordered: boolean(at(&f, 7, p)?, "event.subscribe.ordered")?,
         });
     }
     if tag == atoms::drop_session() {
@@ -354,14 +356,6 @@ pub fn event(term: Term<'_>) -> Decoded<Event<Subscriber>> {
             "event.set_updates.updates",
         )?));
     }
-    if tag == atoms::set_diff_ops() {
-        let p = "event.set_diff_ops";
-        let f = tagged(term, &[tag], 2, p)?;
-        return Ok(Event::DiffOps(boolean(
-            at(&f, 1, p)?,
-            "event.set_diff_ops.on",
-        )?));
-    }
     if tag == atoms::set_share_syncs() {
         let p = "event.set_share_syncs";
         let f = tagged(term, &[tag], 2, p)?;
@@ -390,7 +384,7 @@ pub fn config(term: Term<'_>) -> Decoded<Config> {
         fragment_budget_bytes: int(at(&f, 4, p)?, "config.fragment_budget_bytes")?,
         payload_budget_bytes: int(at(&f, 5, p)?, "config.payload_budget_bytes")?,
         seed: int(at(&f, 6, p)?, "config.seed")?,
-        keyframe_every: small(at(&f, 7, p)?, "config.keyframe_every")?,
+        epoch: int(at(&f, 7, p)?, "config.epoch")?,
         counts_wait_flushes: small(at(&f, 8, p)?, "config.counts_wait_flushes")?,
     };
     if config.work_budget_units == 0 {
@@ -498,6 +492,11 @@ pub fn query(term: Term<'_>) -> Decoded<Query> {
             at(&f, 1, p)?,
             "query.session_ranges.session",
         )?));
+    }
+    if tag == atoms::showing() {
+        let p = "query.showing";
+        let f = tagged(term, &[tag], 2, p)?;
+        return Ok(Query::Showing(user(at(&f, 1, p)?, "query.showing.user")?));
     }
     if tag == atoms::channel_counts() {
         let p = "query.channel_counts";

@@ -4,9 +4,11 @@ import fluxer_gateway/core/id.{type ChannelId}
 import fluxer_gateway/core/raw_json.{type RawJson}
 import fluxer_gateway/core/voice_key.{type ConnectionId}
 import fluxer_gateway/util/decode as edge
+import fluxer_gateway/voice/engine.{type ClientOs}
 import fluxer_gateway/voice/entry.{type Flags, Flags}
 import fluxer_gateway/voice/geo.{type Geo}
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -28,13 +30,33 @@ pub type Update {
     geo: Geo,
     e2ee_capable: Bool,
     bot: Bool,
+    adult: Option(Bool),
     p2p: Option(Bool),
+    p2p_seq: Option(Int),
     country_code: Option(String),
+    fluxer_voice: Bool,
+    client_os: Option(ClientOs),
   )
 }
 
 pub type Signal {
   Signal(channel: ChannelId, to: String, data: RawJson)
+}
+
+pub const session_closed_field = "session_closed"
+
+pub const adult_field = "adult_content_allowed"
+
+pub fn session_closed(data: Dynamic) -> Bool {
+  let marker = {
+    use closed <- decode.optional_field(
+      session_closed_field,
+      False,
+      decode.bool,
+    )
+    decode.success(closed)
+  }
+  decode.run(data, marker) == Ok(True)
 }
 
 pub fn empty() -> Update {
@@ -53,9 +75,22 @@ pub fn empty() -> Update {
     geo: geo.unknown(),
     e2ee_capable: False,
     bot: False,
+    adult: None,
     p2p: None,
+    p2p_seq: None,
     country_code: None,
+    fluxer_voice: False,
+    client_os: None,
   )
+}
+
+const consent_seq_max = 9_007_199_254_740_991
+
+fn consent_seq(seq: Int) -> Option(Int) {
+  case seq >= 1 && seq <= consent_seq_max {
+    True -> Some(seq)
+    False -> None
+  }
 }
 
 pub fn decoder() -> Decoder(Update) {
@@ -78,12 +113,20 @@ pub fn decoder() -> Decoder(Update) {
   use geo <- decode.then(geo.decoder())
   use e2ee_capable <- flag("e2ee_capable")
   use bot <- flag("bot")
+  use adult <- decode.optional_field(adult_field, None, lenient(decode.bool))
   use p2p <- decode.optional_field("p2p", None, lenient(decode.bool))
+  use p2p_seq <- decode.optional_field("p2p_seq", None, lenient(decode.int))
   use country_code <- decode.optional_field(
     "country_code",
     None,
     lenient(decode.string),
   )
+  use fluxer_voice <- decode.optional_field(
+    "fluxer_voice",
+    None,
+    lenient(decode.bool),
+  )
+  use client_os <- decode.optional_field("client_os", None, client_os())
   decode.success(Update(
     channel:,
     connection_id:,
@@ -99,8 +142,12 @@ pub fn decoder() -> Decoder(Update) {
     geo:,
     e2ee_capable:,
     bot:,
+    adult:,
     p2p:,
+    p2p_seq: option.then(p2p_seq, consent_seq),
     country_code:,
+    fluxer_voice: option.unwrap(fluxer_voice, False),
+    client_os:,
   ))
 }
 
@@ -134,6 +181,15 @@ fn flag(key: String, next: fn(Bool) -> Decoder(a)) -> Decoder(a) {
 
 fn lenient(inner: Decoder(a)) -> Decoder(Option(a)) {
   decode.one_of(decode.map(inner, Some), [decode.success(None)])
+}
+
+fn client_os() -> Decoder(Option(ClientOs)) {
+  decode.one_of(
+    decode.map(decode.string, fn(text) {
+      engine.client_os_from_text(text) |> option.from_result
+    }),
+    [decode.success(None)],
+  )
 }
 
 fn channel() -> Decoder(Result(Option(ChannelId), Nil)) {

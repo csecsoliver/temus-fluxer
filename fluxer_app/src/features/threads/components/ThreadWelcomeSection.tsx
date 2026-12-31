@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {ChannelIcon} from '@app/features/channel/components/ChannelIcon';
 import type {Channel} from '@app/features/channel/models/Channel';
-import * as ChannelUtils from '@app/features/channel/utils/ChannelUtils';
 import {getPostForum} from '@app/features/forum/utils/ForumChannelUtils';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {openPromoteThreadModal} from '@app/features/threads/components/PromoteThreadModal';
 import styles from '@app/features/threads/components/ThreadWelcomeSection.module.css';
 import {canPromoteThreadChannel} from '@app/features/threads/utils/ThreadActionRules';
@@ -21,7 +22,11 @@ export const ThreadWelcomeSection = observer(({thread}: {thread: Channel}) => {
 	return (
 		<div className={styles.container} data-flx="threads.thread-welcome-section.container">
 			<div className={styles.icon} data-flx="threads.thread-welcome-section.icon">
-				{ChannelUtils.getIcon(forum ?? thread, {className: styles.iconGlyph})}
+				<ChannelIcon
+					channel={thread}
+					className={styles.iconGlyph}
+					data-flx="threads.thread-welcome-section.icon-glyph"
+				/>
 			</div>
 			<h1 className={styles.heading} data-flx="threads.thread-welcome-section.heading">
 				{thread.name}
@@ -39,7 +44,9 @@ export const ThreadWelcomeSection = observer(({thread}: {thread: Channel}) => {
 						small
 						fitContent
 						variant="secondary"
-						leftIcon={<ArrowSquareOutIcon size={16} data-flx="threads.thread-welcome-section.promote-icon" />}
+						leftIcon={
+							<ArrowSquareOutIcon size={remFromPx(16)} data-flx="threads.thread-welcome-section.promote-icon" />
+						}
 						onClick={() => openPromoteThreadModal(thread)}
 						data-flx="threads.thread-welcome-section.button.promote"
 					>

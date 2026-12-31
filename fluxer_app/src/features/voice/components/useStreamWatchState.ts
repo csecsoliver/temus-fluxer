@@ -4,6 +4,8 @@ import {SoundType} from '@app/features/notification/utils/SoundUtils';
 import Permission from '@app/features/permissions/state/Permission';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import * as SoundCommands from '@app/features/ui/commands/SoundCommands';
+import * as VoiceCallLayoutCommands from '@app/features/voice/commands/VoiceCallLayoutCommands';
+import {parseStreamKey} from '@app/features/voice/components/StreamKeys';
 import {useStoreVersion} from '@app/features/voice/engine/Store';
 import {selectVoiceMediaGraphViewerStreamKeys} from '@app/features/voice/engine/VoiceMediaGraph';
 import {voiceMediaGraphStore} from '@app/features/voice/engine/VoiceMediaGraphStore';
@@ -13,21 +15,38 @@ import {
 	replaceWatchedStreamKeys,
 	stopWatchingStreamKey,
 } from '@app/features/voice/engine/VoiceStreamWatchState';
+import {VoiceTrackSource} from '@app/features/voice/engine/VoiceTrackSource';
+import voiceStates from '@app/features/voice/engine/v2/VoiceEngineV2AppVoiceStateAdapter';
 import {usePendingVoiceConnection} from '@app/features/voice/hooks/usePendingVoiceConnection';
 import {useVoiceJoinEligibility} from '@app/features/voice/hooks/useVoiceJoinEligibility';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
+import {buildVoiceParticipantIdentity} from '@app/features/voice/utils/VoiceParticipantIdentity';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {useCallback, useMemo} from 'react';
 
 interface StreamWatchState {
+	isConnectedToChannel: boolean;
 	isWatching: boolean;
 	isPendingJoin: boolean;
 	canWatch: boolean;
-	startWatching: () => void;
+	watchedStreamCount: number;
+	startWatching: (inputTimeStamp?: number) => void;
 	addStream: () => void;
 	stopWatching: () => void;
 }
 
 const logger = new Logger('useStreamWatchState');
+
+function focusStreamBeforeJoin(streamKey: string): void {
+	const connectionId = parseStreamKey(streamKey)?.connectionId;
+	if (connectionId === undefined) return;
+	const owner = voiceStates.getVoiceStateByConnectionId(connectionId);
+	if (owner === null) return;
+	VoiceCallLayoutCommands.setPinnedParticipant(
+		buildVoiceParticipantIdentity(owner.user_id, connectionId),
+		VoiceTrackSource.ScreenShare,
+	);
+}
 
 export function useStreamWatchState({
 	streamKey,
@@ -84,36 +103,42 @@ export function useStreamWatchState({
 		channelId,
 		onConnected: handleStreamConnected,
 	});
-	const isWatching =
-		isConnectedToChannel &&
-		selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot()).includes(streamKey);
+	const watchedStreamKeys = isConnectedToChannel
+		? selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot())
+		: [];
+	const isWatching = watchedStreamKeys.includes(streamKey);
+	const watchedStreamCount = watchedStreamKeys.length;
 	const hasConnectPermission = !guildId || !channelId || Permission.can(Permissions.CONNECT, {guildId, channelId});
 	const canWatch = isConnectedToChannel || (canJoin && hasConnectPermission);
-	const startWatching = useCallback(() => {
-		if (!streamKey) return;
-		if (isConnectedToChannel) {
-			logger.debug('Starting stream watch in active call', {
-				streamKey,
-				channelId,
-				guildId,
-				previousKeys: selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot()),
-			});
-			replaceViewerStreamKeys([streamKey]);
-			return;
-		}
-		if (!channelId || !canJoin || !hasConnectPermission) return;
-		logger.debug('Starting stream watch with pending voice join', {streamKey, channelId, guildId});
-		startConnection({initialViewerStreamKeys: [streamKey], skipConfirm: true});
-	}, [
-		isConnectedToChannel,
-		streamKey,
-		channelId,
-		canJoin,
-		hasConnectPermission,
-		startConnection,
-		replaceViewerStreamKeys,
-		guildId,
-	]);
+	const startWatching = useCallback(
+		(inputTimeStamp?: number) => {
+			if (!streamKey) return;
+			if (isConnectedToChannel) {
+				logger.debug('Starting stream watch in active call', {
+					streamKey,
+					channelId,
+					guildId,
+					previousKeys: selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot()),
+				});
+				replaceViewerStreamKeys([streamKey]);
+				return;
+			}
+			if (!channelId || !canJoin || !hasConnectPermission) return;
+			logger.debug('Starting stream watch with pending voice join', {streamKey, channelId, guildId});
+			if (isFluxerVoiceSwitchOn()) focusStreamBeforeJoin(streamKey);
+			startConnection({initialViewerStreamKeys: [streamKey], skipConfirm: true, inputTimeStamp});
+		},
+		[
+			isConnectedToChannel,
+			streamKey,
+			channelId,
+			canJoin,
+			hasConnectPermission,
+			startConnection,
+			replaceViewerStreamKeys,
+			guildId,
+		],
+	);
 	const addStream = useCallback(() => {
 		if (!streamKey) return;
 		if (!isConnectedToChannel) {
@@ -149,5 +174,14 @@ export function useStreamWatchState({
 			SoundCommands.playSound(SoundType.ViewerLeave);
 		}
 	}, [streamKey, cancelPendingJoin, channelId, guildId]);
-	return {isWatching, isPendingJoin, canWatch, startWatching, addStream, stopWatching};
+	return {
+		isConnectedToChannel,
+		isWatching,
+		isPendingJoin,
+		canWatch,
+		watchedStreamCount,
+		startWatching,
+		addStream,
+		stopWatching,
+	};
 }

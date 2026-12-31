@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/backup"
+	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/deploy"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/engine"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/host"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/instance"
@@ -24,6 +26,7 @@ import (
 )
 
 const (
+	moveToFlag      = "move-to"
 	legacyMoveFix   = "Run rexctl migrate first."
 	cleanUpReminder = 14 * 24 * time.Hour
 )
@@ -131,13 +134,23 @@ func runLegacyUpgrade(ctx context.Context, app *App, inst *instance.Instance, f 
 	}
 	to := moveRelease(latest)
 	newer := !selfUpdated && release.Valid(app.Version) && release.Compare(latest, app.Version) > 0
-	newer = newer && (f.DryRun || f.Prefetch || app.UI.Interactive() || app.UI.Yes())
+	updateFirst := newer && !f.DryRun && (f.Prefetch || app.UI.Yes())
+	askFirst := newer && !f.DryRun && !updateFirst && app.UI.Interactive()
 	if newer && f.DryRun {
 		app.UI.Info("rexctl updates itself to %s first.", latest)
 		to = latest
 	}
-	if newer && !f.DryRun {
-		return legacySelfUpdate(ctx, app, inst, rel)
+	if askFirst {
+		to = latest
+	}
+	if updateFirst {
+		return legacySelfUpdate(ctx, app, inst, rel, "")
+	}
+	if selfUpdated && f.MoveTo != "" {
+		if !slices.ContainsFunc(moveChoices(inst), func(c moveChoice) bool { return c.to == f.MoveTo }) {
+			return ui.Refused(fmt.Sprintf("rexctl can't move this instance to %s.", f.MoveTo), "Run rexctl migrate.")
+		}
+		return runMigrate(ctx, app, &migrateFlags{To: f.MoveTo, confirmed: true})
 	}
 	if f.To != "" && f.To != to {
 		return ui.Refused(fmt.Sprintf("The move to the new layout installs Fluxer %s, the release of this rexctl.", to), "Run rexctl upgrade without --to, and run rexctl upgrade --to "+f.To+" after the move.")
@@ -153,7 +166,7 @@ func runLegacyUpgrade(ctx context.Context, app *App, inst *instance.Instance, f 
 		}
 		return nil
 	}
-	moveCard(app, inst, to)
+	moveCard(ctx, app, inst, to)
 	if release.Compare(latest, to) > 0 {
 		app.UI.Info("After the move, rexctl upgrade takes it on to Fluxer %s.", latest)
 	}
@@ -164,7 +177,10 @@ func runLegacyUpgrade(ctx context.Context, app *App, inst *instance.Instance, f 
 		for i, c := range choices {
 			items[i] = ui.PickItem{Value: c.to, Label: c.label}
 		}
-		if pick, err = app.UI.Pick("Where should Fluxer run?", items, choices[0].to); err != nil {
+		if pick, err = app.UI.Pick("Where should Fluxer run?", items, choices[0].to); errors.Is(err, ui.ErrBack) {
+			app.UI.Info("Nothing changed. Fluxer %s keeps running. Run rexctl migrate when you're ready.", cur)
+			return errUpgradeDeclined
+		} else if err != nil {
 			return err
 		}
 	}
@@ -174,12 +190,15 @@ func runLegacyUpgrade(ctx context.Context, app *App, inst *instance.Instance, f 
 	}
 	if !ok {
 		app.UI.Info("Nothing changed. Fluxer %s keeps running. Run rexctl migrate when you're ready.", cur)
-		return nil
+		return errUpgradeDeclined
+	}
+	if askFirst {
+		return legacySelfUpdate(ctx, app, inst, rel, pick)
 	}
 	return runMigrate(ctx, app, &migrateFlags{To: pick, confirmed: true})
 }
 
-func legacySelfUpdate(ctx context.Context, app *App, inst *instance.Instance, rel *release.Release) error {
+func legacySelfUpdate(ctx context.Context, app *App, inst *instance.Instance, rel *release.Release, moveTo string) error {
 	next := rel.Version
 	asset, err := rel.AssetFor(goruntime.GOOS, goruntime.GOARCH)
 	if err != nil {
@@ -195,7 +214,11 @@ func legacySelfUpdate(ctx context.Context, app *App, inst *instance.Instance, re
 	if err != nil {
 		return selfUpdateError(err, inst)
 	}
-	if err := reexec(resumeArgs(os.Args[1:], release.PhaseSelfUpdated, app.pickedDir(), false)); err != nil {
+	args := resumeArgs(os.Args[1:], "upgrade", release.PhaseSelfUpdated, app.pickedDir(), false)
+	if moveTo != "" {
+		args = append(args, "--"+moveToFlag, moveTo)
+	}
+	if err := reexec(args); err != nil {
 		return ui.Wrap(err, "Updated rexctl but couldn't start it again.", "Run rexctl upgrade again.")
 	}
 	return nil
@@ -229,7 +252,7 @@ func finishComposeUpgrade(ctx context.Context, app *App, inst *instance.Instance
 	return nil
 }
 
-func moveCard(app *App, inst *instance.Instance, to string) {
+func moveCard(ctx context.Context, app *App, inst *instance.Instance, to string) {
 	stays := "address, ports, settings, admins, users, messages, uploads"
 	changes := "new TLS certificates, PostgreSQL 16 to 17 by dump and restore"
 	database, uploads := backup.ExternalData(inst)
@@ -255,7 +278,30 @@ func moveCard(app *App, inst *instance.Instance, to string) {
 	if free, err := host.FreeDisk(inst.Dir); err == nil {
 		rows = append(rows, ui.KV{Key: "Free space", Value: ui.Bytes(int64(free))})
 	}
+	if s, ok := moveSpaceOf(ctx, app, inst); ok {
+		need := "about " + ui.Bytes(int64(s.need())) + " on the disk that gets Fluxer's data"
+		if s.backup > 0 {
+			need += ", counting the backup the move restores from"
+		}
+		rows = append(rows, ui.KV{Key: "Space needed", Value: need})
+	}
+	if line := seaweedFSLeft(inst); line != "" {
+		rows = append(rows, ui.KV{Key: "SeaweedFS", Value: line})
+	}
 	app.UI.Card(ui.Card{Title: "Move to the new layout", Rows: rows})
+}
+
+func moveSpaceOf(ctx context.Context, app *App, inst *instance.Instance) (moveSpace, bool) {
+	e, err := app.Engine(ctx, inst)
+	if err != nil {
+		return moveSpace{}, false
+	}
+	p, err := deploy.Load(ctx, inst, e)
+	if err != nil {
+		return moveSpace{}, false
+	}
+	s, err := measureMove(ctx, inst, p, engine.Stores(inst.Dir, e, "").Data)
+	return s, err == nil
 }
 
 func legacyStatusLines(app *App) {

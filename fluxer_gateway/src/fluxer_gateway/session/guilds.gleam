@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import fluxer_gateway/api/client as api
 import fluxer_gateway/config/durations
+import fluxer_gateway/core/clock
 import fluxer_gateway/core/guild.{
   type GuildRef, type JoinReply, AsMember, AsVisitor, Background, Focused,
   JoinNotEligible, JoinOverloaded, JoinRequest, JoinUnavailable, Joined, Leave,
-  NotMember, Resume, SessionOp, SessionPushHold, UpdateDmPartners, VisitRejected,
+  NotMember, Resume, SessionOp, SessionPushHold, UnknownGuild, UpdateDmPartners,
+  VisitRejected,
 } as core_guild
 import fluxer_gateway/core/guild_create.{type GuildCreate}
 import fluxer_gateway/core/id.{type GuildId}
@@ -29,6 +32,7 @@ import fluxer_gateway/session/state.{
 } as st
 import fluxer_gateway/session/subscriptions
 import fluxer_gateway/session/visits.{ConnectVisit, Ignore, MarkVisit}
+import fluxer_gateway/telemetry/metrics
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
@@ -60,6 +64,9 @@ fn join_grace_ms() -> Int {
 
 const max_retry_attempts = 25
 
+pub const join_budget_deferred_total =
+  "fluxer_gateway_session_join_budget_deferred_total"
+
 fn down_reconnect_ms() -> Int {
   durations.session().guilds_down_reconnect_ms
 }
@@ -84,6 +91,7 @@ fn admit(state: State, guild: GuildId, link: Link, attempt: Int) -> State {
   let now = st.now_ms()
   case join_budget.try_send(st.guild_key(guild), process.self(), now) {
     OverQuota(retry_after_ms) -> {
+      metrics.counter(join_budget_deferred_total, [], 1)
       let internal = state.internal
       join_budget.wait(st.guild_key(guild), process.self(), fn() {
         process.send(internal, ConnectGuild(guild, attempt))
@@ -227,22 +235,63 @@ pub fn on_reply(state: State, reply: JoinReply) -> Outcome {
                 <> " user_id="
                 <> id.user_id_to_string(state.user_id),
             )
-            case visits.is_visiting(state.visits, st.guild_key(entry.guild)) {
-              True -> remove_visited(state, entry.guild)
-              False -> {
-                let state =
-                  dispatch.emit(
-                    state,
-                    "GUILD_DELETE",
-                    ready.deleted_guild(entry.guild),
-                  )
-                readiness.check(forget_guild(state, entry.guild))
-              }
-            }
+            drop_gone(state, entry.guild)
           }
         }
       })
+    UnknownGuild(token) ->
+      with_in_flight(state, token, fn(state, entry) {
+        logging.log(
+          logging.Info,
+          "guild_connect_unknown_guild_removed: guild_id="
+            <> id.guild_id_to_string(entry.guild)
+            <> " user_id="
+            <> id.user_id_to_string(state.user_id),
+        )
+        case visits.is_visiting(state.visits, st.guild_key(entry.guild)) {
+          True -> Nil
+          False -> prune_missing_member(state, entry.guild)
+        }
+        drop_gone(state, entry.guild)
+      })
   }
+}
+
+fn drop_gone(state: State, guild: GuildId) -> Outcome {
+  case visits.is_visiting(state.visits, st.guild_key(guild)) {
+    True -> remove_visited(state, guild)
+    False -> {
+      let state =
+        dispatch.emit(state, "GUILD_DELETE", ready.deleted_guild(guild))
+      readiness.check(forget_guild(state, guild))
+    }
+  }
+}
+
+const prune_timeout_ms = 5000
+
+fn prune_missing_member(state: State, guild: GuildId) -> Nil {
+  let user = state.user_id
+  process.spawn_unlinked(fn() {
+    case
+      api.call(
+        "prune_missing_guild_member",
+        [#("guild_id", id.guild_json(guild)), #("user_id", id.user_json(user))],
+        clock.deadline_in(prune_timeout_ms),
+      )
+    {
+      Ok(_) -> Nil
+      Error(_) ->
+        logging.log(
+          logging.Warning,
+          "guild_unknown_member_prune_failed: guild_id="
+            <> id.guild_id_to_string(guild)
+            <> " user_id="
+            <> id.user_id_to_string(user),
+        )
+    }
+  })
+  Nil
 }
 
 fn with_in_flight(

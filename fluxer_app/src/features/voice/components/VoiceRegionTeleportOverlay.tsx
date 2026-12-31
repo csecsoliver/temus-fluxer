@@ -3,6 +3,7 @@
 import {ScreenShareBufferingFrame} from '@app/features/voice/components/ScreenShareBufferingFrame';
 import styles from '@app/features/voice/components/VoiceRegionTeleportOverlay.module.css';
 import VoiceRegionTeleport from '@app/features/voice/state/VoiceRegionTeleport';
+import {isStageChannelId} from '@app/features/voice/utils/StageUtils';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
@@ -21,18 +22,14 @@ export const VoiceRegionTeleportOverlay = observer(function VoiceRegionTeleportO
 	'data-flx': dataFlx = 'voice.voice-region-teleport-overlay.root',
 }: VoiceRegionTeleportOverlayProps) {
 	const {i18n} = useLingui();
-	if (!VoiceRegionTeleport.isTeleporting) {
+	if (!VoiceRegionTeleport.isTeleporting || isStageChannelId(VoiceRegionTeleport.channelId)) {
 		return null;
 	}
 	const label = i18n._(TELEPORTING_DESCRIPTOR);
 	return (
 		<div className={styles.overlay} data-flx={dataFlx}>
 			<div className={styles.tile} data-flx="voice.voice-region-teleport-overlay.tile">
-				<ScreenShareBufferingFrame
-					variant="full"
-					label={label}
-					data-flx="voice.voice-region-teleport-overlay.buffering-frame"
-				/>
+				<ScreenShareBufferingFrame label={label} data-flx="voice.voice-region-teleport-overlay.buffering-frame" />
 			</div>
 			<span className={styles.label} aria-hidden="true" data-flx="voice.voice-region-teleport-overlay.label">
 				{label}

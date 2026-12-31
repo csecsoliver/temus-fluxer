@@ -55,6 +55,8 @@ type moveBase struct {
 	data      *string
 	force     bool
 	hosts     []string
+	project   string
+	archive   string
 }
 
 func (t *moveBase) Dir() string                 { return t.dir }
@@ -95,8 +97,11 @@ func (t *moveBase) preflight(ctx context.Context, chosen map[string]string) erro
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if err := t.shareNetwork(ctx); err != nil {
+		return err
+	}
 	for _, o := range instance.Others(t.dir) {
-		if instance.RealPath(o.Dir) != instance.RealPath(t.inst.Dir) && o.Project() == t.inst.Project() && o.Moved() == nil {
+		if instance.RealPath(o.Dir) != instance.RealPath(t.inst.Dir) && o.Project() == t.projectName() && o.Moved() == nil {
 			return ui.Refused(fmt.Sprintf("The Fluxer in %s already uses the name %s.", o.Dir, o.Project()), "Remove it with rexctl uninstall --dir "+shellWord(o.Dir)+" first.")
 		}
 	}
@@ -163,6 +168,12 @@ func (t *moveBase) checkOldLayout(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	pre := &customReview{dir: t.inst.Dir, handRun: t.inst.State.HandRun != nil}
+	if err := pre.images(custom); err == nil {
+		if err := pre.refusal(); err != nil {
+			return err
+		}
+	}
 	e, err := t.app.Engine(ctx, t.inst)
 	if err == nil {
 		t.live, err = deploy.Load(ctx, t.inst, e)
@@ -198,7 +209,7 @@ func (t *moveBase) checkOldLayout(ctx context.Context) error {
 		return err
 	}
 	t.hosts = r.hosts
-	if t.mounts, err = checkedMounts(ctx, t.live); err != nil {
+	if t.mounts, err = checkedMounts(ctx, t.inst, t.live); err != nil {
 		return err
 	}
 	if storage {
@@ -364,7 +375,7 @@ func (t *moveBase) install(ctx context.Context, runtimeFlag string) error {
 	if err := t.saveUnits(ctx); err != nil {
 		return ui.Wrap(err, "Couldn't keep a copy of the services that run the old containers.", "Run "+migrateCommand+" --verbose to see why.")
 	}
-	args := []string{"install", "--runtime", runtimeFlag, "--for-migrate", "--migrate-from", t.inst.Dir, "--dir", t.dir, "--project", t.inst.Project(), "--domain", t.inst.Domain(), "--setup", "browser", "--no-start", "--yes"}
+	args := []string{"install", "--runtime", runtimeFlag, "--for-migrate", "--migrate-from", t.inst.Dir, "--dir", t.dir, "--project", t.projectName(), "--domain", t.inst.Domain(), "--setup", "browser", "--no-start", "--yes"}
 	args = append(args, installNetworkArgs(t.inst.Domain(), t.chosen)...)
 	if dir := t.chosen[settings.DataFolder]; dir != "" {
 		args = append(args, "--data-folder", dir)
@@ -493,9 +504,10 @@ func (t *moveBase) open(chosen map[string]string) (*instance.Instance, error) {
 	t.keepHosts(target)
 	target.State.BackupDir = cmpDir(t.inst.State.BackupDir, t.inst.BackupDir())
 	target.State.KeepBackups = t.inst.State.KeepBackups
+	target.State.BackupSkip = slices.Clone(t.inst.State.BackupSkip)
 	target.State.AdminImport = t.inst.State.AdminImport
 	target.State.NotifyURL = t.inst.State.NotifyURL
-	target.State.MovedFrom = &instance.MovedFrom{Dir: t.inst.Dir, At: time.Now().UTC().Truncate(time.Second), Firewall: slices.Clone(t.inst.State.Firewall), Backup: t.inst.State.MigrateBackup}
+	target.State.MovedFrom = &instance.MovedFrom{Dir: t.inst.Dir, At: time.Now().UTC().Truncate(time.Second), Firewall: slices.Clone(t.inst.State.Firewall), Backup: cmp.Or(t.archive, t.inst.State.MigrateBackup)}
 	for _, p := range t.inst.State.Firewall {
 		if !slices.Contains(target.State.Firewall, p) {
 			target.State.Firewall = append(target.State.Firewall, p)
@@ -745,6 +757,7 @@ func (t *nativeTarget) Install(ctx context.Context) error {
 }
 
 func (t *nativeTarget) Restore(ctx context.Context, archive string) error {
+	t.archive = archive
 	target, err := instance.Find(t.dir)
 	if err != nil {
 		return err
@@ -797,8 +810,11 @@ func (t *containerTarget) Preflight(ctx context.Context, chosen map[string]strin
 	if err := t.preflight(ctx, chosen); err != nil {
 		return err
 	}
+	if err := t.checkSpace(ctx); err != nil {
+		return err
+	}
 	if t.compose {
-		if err := handOverRefusal(t.inst, true); err != nil {
+		if err := handOverRefusal(t.inst); err != nil {
 			return err
 		}
 		if err := settingsFitEnvFile(merged(t.inst.State.Settings, t.chosen)); err != nil {
@@ -860,10 +876,10 @@ func (t *containerTarget) Prepare(ctx context.Context) error {
 		return rt.EngineError(t.engine, err)
 	}
 	version := stack.EmbeddedRelease()
-	_, had, err := e.LocalImage(ctx, rt.ImageRef(version))
+	_, had, err := e.LocalImage(ctx, rt.ImageRef(nil, version))
 	had = had || err != nil
 	err = t.app.UI.Step(ctx, "Downloading Fluxer "+version, func(ctx context.Context, s *ui.Step) error {
-		if err := rt.FetchImage(ctx, e, version, t.app.progress(s, "Downloading")); err != nil {
+		if err := rt.FetchImage(ctx, e, nil, version, t.app.progress(s, "Downloading")); err != nil {
 			return err
 		}
 		s.Done("Downloaded Fluxer %s.", version)
@@ -877,7 +893,7 @@ func (t *containerTarget) Prepare(ctx context.Context) error {
 	}
 	err = t.checkDatabase(ctx, e)
 	if err != nil && !had {
-		if rerr := e.RemoveImages(context.WithoutCancel(ctx), []string{rt.ImageRef(version)}); rerr != nil {
+		if rerr := e.RemoveImages(context.WithoutCancel(ctx), []string{rt.ImageRef(nil, version)}); rerr != nil {
 			t.app.UI.Detail("removing the download of Fluxer %s: %v", version, rerr)
 		}
 	}
@@ -932,6 +948,7 @@ func (t *containerTarget) opened(ctx context.Context) (*instance.Instance, rt.Ru
 }
 
 func (t *containerTarget) Restore(ctx context.Context, archive string) error {
+	t.archive = archive
 	target, r, err := t.opened(ctx)
 	if err != nil {
 		return err

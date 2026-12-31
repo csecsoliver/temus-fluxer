@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 set -euo pipefail
 
-RUST_VERSION=1.98.1
+RUST_VERSION=1.100.1
 RUSTUP_VERSION=1.29.3
-WASM_BINDGEN_VERSION=0.2.128
-NODE_VERSION=26.8.1
+WASM_BINDGEN_VERSION=0.2.130
+NODE_VERSION=26.15.1
 PNPM_VERSION=11.27.0
-OTP_VERSION=28.5.0.8
-OTP_SHA256=8a696e15bcbe5d57197b1f4c03c92d415f9fd9af70f9222a05911c8a5463cba6
+OTP_VERSION=29.1.3
+OTP_SHA256=44d8ee7f0964537ddb328fe2f6307d3338c3fdd1b2826938d490907771ba70d2
 GLEAM_VERSION=1.19.2
 OPENSSL_VERSION=3.5.9
 OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
@@ -18,7 +18,7 @@ APT_PACKAGES=(
     build-essential gcc-12 g++-12 pkg-config cmake meson ninja-build nasm yasm git curl ca-certificates xz-utils bzip2 zstd
     python3 brotli clang llvm patchelf perl libncurses-dev
     libssl-dev zlib1g-dev libbz2-dev liblzma-dev
-    libwebp-dev liblcms2-dev libyuv-dev libde265-dev libaom-dev libbrotli-dev
+    libwebp-dev liblcms2-dev libyuv-dev libaom-dev libbrotli-dev
     libglib2.0-dev libexpat1-dev libjpeg-dev libpng-dev libgif-dev libexif-dev libtiff-dev librsvg2-dev libimagequant-dev
 )
 
@@ -42,7 +42,7 @@ x86_64 | amd64)
     RUST_TRIPLE=x86_64-unknown-linux-gnu
     RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
     NODE_ARCH=x64
-    NODE_SHA256=3e301118d7df53d563b7e96c1617545f26e2f76f9724be668d6cab65c15dda5d
+    NODE_SHA256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
     GO_ARCH=amd64
     GO_SHA256=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
     GLEAM_ARCH=x86_64
@@ -52,7 +52,7 @@ aarch64 | arm64)
     RUST_TRIPLE=aarch64-unknown-linux-gnu
     RUSTUP_SHA256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
     NODE_ARCH=arm64
-    NODE_SHA256=23c1b4d19e2f12a7d06fe8aa3d6e0e4923cf77a47e13c5ccdf32fadaa33960f2
+    NODE_SHA256=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
     GO_ARCH=arm64
     GO_SHA256=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49
     GLEAM_ARCH=aarch64
@@ -159,6 +159,7 @@ install_openssl() {
         ./Configure --prefix="$PREFIX/openssl" --libdir=lib --openssldir=/usr/lib/ssl no-shared no-tests no-docs -fPIC
         make -j"$JOBS"
         make install_sw
+        install -m 0644 LICENSE.txt "$PREFIX/openssl/LICENSE.txt"
     )
 }
 
@@ -196,7 +197,7 @@ install_apt_packages "${APT_PACKAGES[@]}"
 install_rust
 install_node
 install_go
-if [ "$("$PREFIX/openssl/bin/openssl" version 2>/dev/null | cut -d' ' -f2)" != "$OPENSSL_VERSION" ]; then
+if [ "$("$PREFIX/openssl/bin/openssl" version 2>/dev/null | cut -d' ' -f2)" != "$OPENSSL_VERSION" ] || [ ! -f "$PREFIX/openssl/LICENSE.txt" ]; then
     log "building OpenSSL ${OPENSSL_VERSION} into $PREFIX/openssl"
     install_openssl
     rm -rf "$PREFIX/otp"

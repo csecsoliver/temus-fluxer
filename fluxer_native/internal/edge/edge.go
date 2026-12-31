@@ -52,12 +52,15 @@ type Config struct {
 	RootSite       string
 	RedirectTo     string
 	AdminBasePath  string
+	AdminSite      string
+	AdminEndpoint  string
 	Dir            string
 	CaddyDir       string
 	Static         string
 	LiveKit        bool
 	Container      bool
 	VoiceOnly      bool
+	FluxerVoice    bool
 	Voices         []VoiceRoute
 	Off            bool
 }
@@ -113,6 +116,8 @@ type page struct {
 	SiteDropIns  bool
 }
 
+var upstreamAddr = spec.Addr
+
 func Render(c Config, m Mode) ([]byte, error) {
 	var b bytes.Buffer
 	if c.VoiceOnly {
@@ -123,13 +128,13 @@ func Render(c Config, m Mode) ([]byte, error) {
 		Config:       c,
 		Ready:        m == Ready,
 		Maintenance:  m == Maintenance,
-		API:          spec.Addr(spec.PortAPI),
-		Gateway:      spec.Addr(spec.PortGateway),
-		Media:        spec.Addr(spec.PortMediaProxy),
-		Admin:        spec.Addr(spec.PortAdmin),
-		AppProxy:     spec.Addr(spec.PortAppProxy),
-		StaticAssets: spec.Addr(spec.PortAppProxy),
-		LiveKitAddr:  spec.Addr(spec.PortLiveKit),
+		API:          upstreamAddr(spec.PortAPI),
+		Gateway:      upstreamAddr(spec.PortGateway),
+		Media:        upstreamAddr(spec.PortMediaProxy),
+		Admin:        upstreamAddr(spec.PortAdmin),
+		AppProxy:     upstreamAddr(spec.PortAppProxy),
+		StaticAssets: upstreamAddr(spec.PortAppProxy),
+		LiveKitAddr:  upstreamAddr(spec.PortLiveKit),
 		DropIns:      matches(filepath.Join(c.CaddyDir, "*.caddy")),
 		SiteDropIns:  matches(filepath.Join(c.CaddyDir, "sites", "*.caddy")),
 	})

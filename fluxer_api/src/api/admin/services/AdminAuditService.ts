@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {ADMIN_AUDIT_READ_ACTIONS, getAdminAuditAccess} from '@app/api/admin/AdminAuditActions';
+import {getAdminAuditAccess, listAdminAuditReadActions} from '@app/api/admin/AdminAuditActions';
 import {withAdminAuditAttribution} from '@app/api/admin/AdminAuditAttribution';
 import type {AdminAuditLog, AdminRepository} from '@app/api/admin/AdminRepository';
 import type {UserID} from '@app/api/BrandedTypes';
@@ -300,6 +300,8 @@ export class AdminAuditService {
 	}
 }
 
+const IP_COUNTRY_SOURCES: ReadonlySet<string> = new Set(['last_sign_in_ip', 'session_ip']);
+
 function responseMetadata(metadata: Map<string, string>, canViewIp: boolean): Record<string, string> {
 	const result = Object.fromEntries(metadata);
 	const blockedIps = metadata.get('blocked_ips');
@@ -309,12 +311,17 @@ function responseMetadata(metadata: Map<string, string>, canViewIp: boolean): Re
 			.map((ip) => maskIpForDisplay(ip) ?? '[redacted]')
 			.join(',');
 	}
+	if (!canViewIp && IP_COUNTRY_SOURCES.has(metadata.get('country_source') ?? '')) {
+		for (const key of ['country', 'helpline_ids']) {
+			if (result[key] !== undefined) result[key] = '[redacted]';
+		}
+	}
 	return result;
 }
 
 function accessFilters(access: AdminAuditAccess | undefined): AuditLogSearchFilters {
-	if (access === 'read') return {actions: [...ADMIN_AUDIT_READ_ACTIONS]};
-	if (access === 'write') return {excludeActions: [...ADMIN_AUDIT_READ_ACTIONS]};
+	if (access === 'read') return {actions: listAdminAuditReadActions()};
+	if (access === 'write') return {excludeActions: listAdminAuditReadActions()};
 	return {};
 }
 

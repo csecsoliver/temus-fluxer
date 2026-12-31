@@ -11,6 +11,7 @@ import {
 } from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {handleMediaPermissionBlocked} from '@app/features/permissions/system/commands/MacPermissionsModalCommands';
 import type {NativePermissionResult} from '@app/features/permissions/system/utils/NativePermissions';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {Button} from '@app/features/ui/button/Button';
 import * as ContextMenuCommands from '@app/features/ui/commands/ContextMenuCommands';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
@@ -18,7 +19,6 @@ import {Switch} from '@app/features/ui/components/form/FormSwitch';
 import {Spinner} from '@app/features/ui/components/Spinner';
 import {type TabItem, Tabs} from '@app/features/ui/tabs/Tabs';
 import {getElectronAPI, supportsDesktopScreenShareAudioCapture} from '@app/features/ui/utils/NativeUtils';
-import PrivacyPreferences from '@app/features/user/state/PrivacyPreferences';
 import styles from '@app/features/voice/components/modals/ScreenSharePickerModal.module.css';
 import {
 	loadScreenShareDesktopSourceList,
@@ -71,6 +71,7 @@ import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import {selectVoiceEngineV2AppConnection} from '@app/features/voice/engine/v2/VoiceEngineV2AppSelectors';
 import {useMediaDevices} from '@app/features/voice/hooks/useMediaDevices';
 import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
+import ScreenSharePreviewSession from '@app/features/voice/state/ScreenSharePreviewSession';
 import VoiceSettings, {type ScreenshareResolution} from '@app/features/voice/state/VoiceSettings';
 import {filterRoutableLinuxAudioSources} from '@app/features/voice/utils/LinuxAudioSourceRules';
 import {getNativeAudioAvailabilityCached} from '@app/features/voice/utils/NativeAudioCaptureBridge';
@@ -309,13 +310,28 @@ const SCREEN_SHARE_PREVIEW_PRIVACY_BODY_DM_DESCRIPTOR = msg({
 });
 const SCREEN_SHARE_PREVIEW_DISABLE_BODY_DESCRIPTOR = msg({
 	message:
+		'This switch applies only to this stream. Turning it off stops preview uploads and removes the current preview image. To turn previews off for all your screen shares, use "Hide my stream preview thumbnail" in Advanced settings.',
+	comment:
+		'Explains the per-stream screen-share preview switch below it. "Hide my stream preview thumbnail" is the exact label of the setting in the Advanced settings tab and must match its translation.',
+});
+const SCREEN_SHARE_PREVIEW_NOT_E2EE_DESCRIPTOR = msg({
+	message: "Preview images aren't end-to-end encrypted.",
+	comment:
+		'Helper text under the screen-share preview switch. Preview images are uploaded outside the call encryption.',
+});
+const SCREEN_SHARE_PREVIEW_DISABLE_ALL_BODY_DESCRIPTOR = msg({
+	message:
 		'Disabling previews stops future preview uploads. Existing preview images may remain visible until the stream ends or the preview refreshes.',
 	comment:
 		'Explains what happens after disabling screen-share preview uploads. Refers to already-uploaded preview thumbnails.',
 });
-const SCREEN_SHARE_PREVIEW_TOGGLE_DESCRIPTION_DESCRIPTOR = msg({
+const SCREEN_SHARE_PREVIEW_TOGGLE_ALL_DESCRIPTION_DESCRIPTOR = msg({
 	message: 'Upload preview frames for screen shares.',
 	comment: 'Description for the screen-share preview toggle in the informational modal.',
+});
+const SCREEN_SHARE_PREVIEW_TOGGLE_DESCRIPTION_DESCRIPTOR = msg({
+	message: 'Upload preview frames for this stream.',
+	comment: 'Description for the per-stream screen-share preview toggle in the informational modal.',
 });
 
 const SCREEN_SHARE_PICKER_PRELOAD_CACHE_MS = 1500;
@@ -536,7 +552,7 @@ function ScreenSharePickerModalFrame({
 					<span className={styles.tabLabel} data-flx="voice.screen-share-picker-modal.tabs.tab-label">
 						<AppWindowIcon
 							className={styles.tabIcon}
-							weight="fill"
+							weight="bold"
 							data-flx="voice.screen-share-picker-modal.tabs.tab-icon"
 						/>
 						{i18n._(APPS_DESCRIPTOR)}
@@ -549,7 +565,7 @@ function ScreenSharePickerModalFrame({
 					<span className={styles.tabLabel} data-flx="voice.screen-share-picker-modal.tabs.tab-label--2">
 						<MonitorIcon
 							className={styles.tabIcon}
-							weight="fill"
+							weight="bold"
 							data-flx="voice.screen-share-picker-modal.tabs.tab-icon--2"
 						/>
 						{i18n._(DISPLAYS_DESCRIPTOR)}
@@ -608,9 +624,10 @@ const ScreenSharePreviewInfoModal = observer(() => {
 	const callContext = getScreenSharePreviewCallContext(
 		selectVoiceEngineV2AppConnection(voiceModel).channelId ?? VoiceRuntime.channelId,
 	);
-	const previewsEnabled = !PrivacyPreferences.getDisableStreamPreviews();
+	const previewsEnabled = !ScreenSharePreviewSession.arePreviewsDisabled();
+	const previewPerStream = ScreenSharePreviewSession.appliesPerStream();
 	const handlePreviewToggle = useCallback((enabled: boolean) => {
-		PrivacyPreferences.setDisableStreamPreviews(!enabled);
+		ScreenSharePreviewSession.setPreviewEnabled(enabled);
 	}, []);
 	return (
 		<Modal.Root
@@ -638,16 +655,33 @@ const ScreenSharePreviewInfoModal = observer(() => {
 						className={styles.previewInfoParagraph}
 						data-flx="voice.screen-share-picker-modal.preview-info-modal.disable"
 					>
-						{i18n._(SCREEN_SHARE_PREVIEW_DISABLE_BODY_DESCRIPTOR)}
+						{i18n._(
+							previewPerStream
+								? SCREEN_SHARE_PREVIEW_DISABLE_BODY_DESCRIPTOR
+								: SCREEN_SHARE_PREVIEW_DISABLE_ALL_BODY_DESCRIPTOR,
+						)}
 					</p>
 					<Switch
 						className={styles.previewInfoSwitch}
 						label={i18n._(SCREEN_SHARE_PREVIEW_INFO_TITLE_DESCRIPTOR)}
-						description={i18n._(SCREEN_SHARE_PREVIEW_TOGGLE_DESCRIPTION_DESCRIPTOR)}
+						description={i18n._(
+							previewPerStream
+								? SCREEN_SHARE_PREVIEW_TOGGLE_DESCRIPTION_DESCRIPTOR
+								: SCREEN_SHARE_PREVIEW_TOGGLE_ALL_DESCRIPTION_DESCRIPTOR,
+						)}
 						value={previewsEnabled}
+						disabled={ScreenSharePreviewSession.isUserOptedOut()}
 						onChange={handlePreviewToggle}
 						data-flx="voice.screen-share-picker-modal.preview-info-modal.switch"
 					/>
+					{previewPerStream && (
+						<p
+							className={styles.previewInfoParagraph}
+							data-flx="voice.screen-share-picker-modal.preview-info-modal.e2ee-helper"
+						>
+							{i18n._(SCREEN_SHARE_PREVIEW_NOT_E2EE_DESCRIPTOR)}
+						</p>
+					)}
 				</Modal.ContentLayout>
 			</Modal.Content>
 		</Modal.Root>
@@ -664,10 +698,10 @@ export function openScreenSharePreviewPrivacyModal(): void {
 
 const ScreenSharePreviewFooterNotice = observer(() => {
 	const {i18n} = useLingui();
-	const previewsEnabled = !PrivacyPreferences.getDisableStreamPreviews();
+	const previewsEnabled = !ScreenSharePreviewSession.arePreviewsDisabled();
 	const openInfoModal = useCallback(openScreenSharePreviewPrivacyModal, []);
 	const handleDisable = useCallback(() => {
-		PrivacyPreferences.setDisableStreamPreviews(true);
+		ScreenSharePreviewSession.setPreviewEnabled(false);
 	}, []);
 	return (
 		<div className={styles.previewNotice} data-flx="voice.screen-share-picker-modal.preview-footer-notice">
@@ -693,8 +727,8 @@ const ScreenSharePreviewFooterNotice = observer(() => {
 				className={styles.previewNoticeInfoButton}
 				icon={
 					<InfoIcon
-						size={16}
-						weight="fill"
+						size={remFromPx(16)}
+						weight="bold"
 						data-flx="voice.screen-share-picker-modal.preview-footer-notice.info-icon"
 					/>
 				}
@@ -773,6 +807,7 @@ const ScreenSharePickerModalPreloader = observer(
 			handleExplicitActiveTabChange,
 			requestDevicePreviewPermission,
 		} = useScreenSharePickerTabState(initialTab);
+		useEffect(() => ScreenSharePreviewSession.beginSetup(), []);
 		const [preload, setPreload] = useState<ScreenSharePickerPreload | null>(null);
 		const [loadError, setLoadError] = useState<string | null>(null);
 		const loadPreload = useCallback(async () => {
@@ -1186,10 +1221,11 @@ const ScreenSharePickerModalLoadedContent = observer(
 							setDeviceSelectionError(i18n._(CAMERA_PREVIEW_RELEASE_BUSY_DESCRIPTOR));
 							return;
 						}
+						const deviceName = tabCards.devices.find((card) => card.id === cardId)?.title ?? null;
 						didSelect =
 							mode === 'switch'
-								? await switchConfiguredDeviceScreenShare(cardId)
-								: await startConfiguredDeviceScreenShare(cardId);
+								? await switchConfiguredDeviceScreenShare(cardId, deviceName)
+								: await startConfiguredDeviceScreenShare(cardId, deviceName);
 					} else {
 						const selectedDisplaySourceId = usesNativeDisplayPicker ? null : cardId;
 						let preferredDisplaySurface: 'window' | 'monitor' | undefined;
@@ -1214,12 +1250,14 @@ const ScreenSharePickerModalLoadedContent = observer(
 										preferredDisplaySurface,
 										isOwnWindow,
 										includeAudio,
+										sourceName: selectedSource?.name,
 									})
 								: await startConfiguredDisplayScreenShare(selectedDisplaySourceId, {
 										sourceDimensions,
 										preferredDisplaySurface,
 										isOwnWindow,
 										includeAudio,
+										sourceName: selectedSource?.name,
 									});
 					}
 					if (didSelect) {
@@ -1394,16 +1432,18 @@ const ScreenSharePickerModalLoadedContent = observer(
 			: i18n._(SYSTEM_DEFAULT_DESCRIPTOR);
 		let audioSummary: string | null;
 		if (captureAudioEnabled) {
+			const manualSourcesGovern = manualAudioSourcesGovernShare({platform, displayShareEnvironment});
+			const deviceAudioSource = VoiceSettings.getScreenShareDeviceAudioSource();
 			audioSummary = formatScreenShareAudioSummary(i18n, {
-				sourceMode: manualAudioSourcesGovernShare({platform, displayShareEnvironment}) ? audioSourceMode : 'system',
-				includeSources: audioIncludeSources,
+				sourceMode: manualSourcesGovern ? audioSourceMode : 'system',
+				includeSources:
+					shareContext === 'device' ? VoiceSettings.getScreenShareDeviceAudioIncludeSources() : audioIncludeSources,
 				shareContext,
 				microphoneLabel,
-				chosenAudioDeviceId: VoiceSettings.getScreenShareAudioDeviceId(),
+				deviceAudioSource: manualSourcesGovern || deviceAudioSource === 'microphone' ? deviceAudioSource : 'device',
 				deviceAudioPairing: resolveDeviceShareAudioPairing([...videoDevices, ...inputDevices], selectedDeviceId ?? ''),
 				displayShareEnvironment,
 				windowAudioScope,
-				usesDeviceMicrophone: VoiceSettings.getScreenShareDeviceAudioUsesMicrophone(),
 			});
 		} else if (activeTab === 'devices') {
 			audioSummary = i18n._(DEVICE_AUDIO_MUTED_DESCRIPTOR);
@@ -1543,7 +1583,7 @@ const ScreenSharePickerModalLoadedContent = observer(
 					<Button
 						variant="secondary"
 						square
-						icon={<GearIcon size={18} weight="fill" data-flx="voice.screen-share-picker-modal.gear-icon" />}
+						icon={<GearIcon size={remFromPx(18)} weight="fill" data-flx="voice.screen-share-picker-modal.gear-icon" />}
 						aria-label={i18n._(STREAM_SETTINGS_DESCRIPTOR)}
 						onClick={handleSettingsClick}
 						data-flx="voice.screen-share-picker-modal.button.settings-click"

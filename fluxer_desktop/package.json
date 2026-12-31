@@ -30,7 +30,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "24.19.2",
-		"electron": "44.10.0",
+		"electron": "44.13.3",
 		"electron-builder": "27.0.0-alpha.8",
 		"esbuild": "catalog:",
 		"typescript": "catalog:ts7",
@@ -38,6 +38,7 @@
 	},
 	"optionalDependencies": {
 		"@fluxer/app-store": "file:./native/app-store",
+		"@fluxer/fluxer-voice": "file:../fluxer_voice/desktop",
 		"@fluxer/gateway-socket": "file:./native/gateway-socket",
 		"@fluxer/hardware-encoder": "file:./native/hardware-encoder",
 		"@fluxer/linux-audio-capture": "file:./native/linux-audio-capture",

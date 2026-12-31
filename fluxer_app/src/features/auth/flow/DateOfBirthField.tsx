@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import sharedStyles from '@app/features/auth/flow/AuthPageStyles.module.css';
 import styles from '@app/features/auth/flow/DateOfBirthField.module.css';
-import {dateOfBirthYearRange, isPlausibleDateOfBirthInput} from '@app/features/auth/flow/DateOfBirthRules';
-import {PASSWORD_MANAGER_IGNORE_ATTRIBUTES} from '@app/features/platform/utils/PasswordManagerAutocomplete';
+import {
+	isClearlyImpossibleDateOfBirthInput,
+	isPlausibleDateOfBirthInput,
+} from '@app/features/auth/flow/DateOfBirthRules';
 import {Combobox} from '@app/features/ui/components/form/FormCombobox';
-import FocusRing from '@app/features/ui/focus_ring/FocusRing';
-import {isMobileExperienceEnabled} from '@app/features/ui/utils/MobileExperience';
+import {Input} from '@app/features/ui/components/form/FormInput';
 import {getCurrentLocale, getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
 import {getDateFieldOrder, getMonthNames} from '@fluxer/date_utils/src/DateIntrospection';
 import {msg} from '@lingui/core/macro';
@@ -14,10 +16,6 @@ import {observer} from 'mobx-react-lite';
 import type React from 'react';
 import {useId, useMemo} from 'react';
 
-const DATE_OF_BIRTH_DESCRIPTOR = msg({
-	message: 'Date of birth',
-	comment: 'Short label in the authentication date of birth field. Keep the tone plain and specific.',
-});
 const MONTH_DESCRIPTOR = msg({
 	message: 'Month',
 	comment: 'Short label in the authentication date of birth field. Keep the tone plain and specific.',
@@ -31,10 +29,36 @@ const YEAR_DESCRIPTOR = msg({
 	comment: 'Short label in the authentication date of birth field. Keep the tone plain and specific.',
 });
 
+const MONTH_PLACEHOLDER_DESCRIPTOR = msg({
+	message: 'Month',
+	comment: 'Placeholder in the empty month picker of the date of birth field.',
+});
+const DAY_PLACEHOLDER_DESCRIPTOR = msg({
+	message: 'DD',
+	comment: 'Placeholder in the empty day box of the date of birth field. Shows the shape of a two-digit day.',
+});
+const YEAR_PLACEHOLDER_DESCRIPTOR = msg({
+	message: 'YYYY',
+	comment: 'Placeholder in the empty year box of the date of birth field. Shows the shape of a four-digit year.',
+});
+
 const ENTER_YOUR_REAL_DATE_OF_BIRTH_DESCRIPTOR = msg({
 	message: 'Enter your real date of birth.',
+	comment: 'Calm error under the date of birth field when the date does not exist or is more than 120 years ago.',
+});
+const CHECK_THE_YEAR_DESCRIPTOR = msg({
+	message: "That date of birth doesn't look right. Check the year.",
 	comment:
-		'Calm error under the date of birth field when the date is today, in the future, impossible, or more than 120 years ago.',
+		'Calm error under the date of birth field when the date is less than 5 years ago, today or in the future, which usually means the wrong year was picked.',
+});
+
+export const ENTER_YOUR_DATE_OF_BIRTH_DESCRIPTOR = msg({
+	message: 'Enter your date of birth.',
+	comment: 'Error under the date of birth fields when a part is missing.',
+});
+export const CHECK_YOUR_DATE_OF_BIRTH_DESCRIPTOR = msg({
+	message: 'Check your date of birth.',
+	comment: 'Error under the date of birth fields when the date does not exist or is in the future.',
 });
 
 type DateFieldType = 'month' | 'day' | 'year';
@@ -42,7 +66,8 @@ type DateFieldType = 'month' | 'day' | 'year';
 function useDateOfBirthError(year: string, month: string, day: string, error: string | undefined): string | undefined {
 	const {i18n} = useLingui();
 	if (error) return error;
-	if (!year || !month || !day || isPlausibleDateOfBirthInput(year, month, day)) return undefined;
+	if (year.length < 4 || !month || !day || isPlausibleDateOfBirthInput(year, month, day)) return undefined;
+	if (isClearlyImpossibleDateOfBirthInput(year, month, day)) return i18n._(CHECK_THE_YEAR_DESCRIPTOR);
 	return i18n._(ENTER_YOUR_REAL_DATE_OF_BIRTH_DESCRIPTOR);
 }
 
@@ -54,102 +79,11 @@ interface DateOfBirthFieldProps {
 	onDayChange: (day: string) => void;
 	onYearChange: (year: string) => void;
 	error?: string;
+	hint?: React.ReactNode;
 }
 
-interface NativeDatePickerProps {
-	selectedMonth: string;
-	selectedDay: string;
-	selectedYear: string;
-	onMonthChange: (month: string) => void;
-	onDayChange: (day: string) => void;
-	onYearChange: (year: string) => void;
-	error?: string;
-}
-
-function NativeDatePicker({
-	selectedMonth,
-	selectedDay,
-	selectedYear,
-	onMonthChange,
-	onDayChange,
-	onYearChange,
-	error,
-}: NativeDatePickerProps) {
-	const {i18n} = useLingui();
-	const inputId = useId();
-	const dateOfBirthPlaceholder = i18n._(DATE_OF_BIRTH_DESCRIPTOR);
-	const yearRange = dateOfBirthYearRange();
-	const minDate = `${yearRange.oldest}-01-01`;
-	const maxDate = `${yearRange.newest}-12-31`;
-	const dateValue = useMemo(() => {
-		if (!selectedYear || !selectedMonth || !selectedDay) {
-			return '';
-		}
-		const year = selectedYear.padStart(4, '0');
-		const month = selectedMonth.padStart(2, '0');
-		const day = selectedDay.padStart(2, '0');
-		return `${year}-${month}-${day}`;
-	}, [selectedYear, selectedMonth, selectedDay]);
-	const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-		const value = e.target.value;
-		if (!value) {
-			onYearChange('');
-			onMonthChange('');
-			onDayChange('');
-			return;
-		}
-		const [year, month, day] = value.split('-');
-		onYearChange(String(parseInt(year, 10)));
-		onMonthChange(String(parseInt(month, 10)));
-		onDayChange(String(parseInt(day, 10)));
-	};
-	return (
-		<fieldset className={styles.fieldset} data-flx="auth.flow.date-of-birth-field.native-date-picker.fieldset">
-			<div
-				className={styles.labelContainer}
-				data-flx="auth.flow.date-of-birth-field.native-date-picker.label-container"
-			>
-				<label
-					htmlFor={inputId}
-					className={styles.legend}
-					data-flx="auth.flow.date-of-birth-field.native-date-picker.legend"
-				>
-					<Trans>Date of birth</Trans>
-				</label>
-			</div>
-			<div
-				className={styles.inputsContainer}
-				data-flx="auth.flow.date-of-birth-field.native-date-picker.inputs-container"
-			>
-				<FocusRing offset={-2} data-flx="auth.flow.date-of-birth-field.native-date-picker.focus-ring">
-					<input
-						id={inputId}
-						type="date"
-						data-flx="auth.flow.date-of-birth-field.native-date-picker.native-date-input.date-change"
-						{...PASSWORD_MANAGER_IGNORE_ATTRIBUTES}
-						className={styles.nativeDateInput}
-						value={dateValue}
-						onChange={handleDateChange}
-						min={minDate}
-						max={maxDate}
-						placeholder={dateOfBirthPlaceholder}
-						aria-invalid={!!error || undefined}
-						aria-describedby={error ? `${inputId}-error` : undefined}
-					/>
-				</FocusRing>
-				{error && (
-					<span
-						id={`${inputId}-error`}
-						className={styles.errorText}
-						role="alert"
-						data-flx="auth.flow.date-of-birth-field.native-date-picker.error-text"
-					>
-						{error}
-					</span>
-				)}
-			</div>
-		</fieldset>
-	);
+function digitsOnly(value: string, maxLength: number): string {
+	return value.replace(/\D/g, '').slice(0, maxLength);
 }
 
 export const DateOfBirthField = observer(function DateOfBirthField({
@@ -160,90 +94,38 @@ export const DateOfBirthField = observer(function DateOfBirthField({
 	onDayChange,
 	onYearChange,
 	error: externalError,
+	hint,
 }: DateOfBirthFieldProps) {
 	const {i18n} = useLingui();
+	const fieldId = useId();
 	const error = useDateOfBirthError(selectedYear, selectedMonth, selectedDay, externalError);
-	const monthPlaceholder = i18n._(MONTH_DESCRIPTOR);
-	const dayPlaceholder = i18n._(DAY_DESCRIPTOR);
-	const yearPlaceholder = i18n._(YEAR_DESCRIPTOR);
+	const errorId = `${fieldId}-error`;
 	const locale = getCurrentLocale();
 	const formattingLocale = getFormattingLocale();
 	const fieldOrder = useMemo(() => getDateFieldOrder(formattingLocale), [formattingLocale]);
-	const dateOptions = useMemo(() => {
-		const yearRange = dateOfBirthYearRange();
+	const months = useMemo(() => {
 		const monthNames = getMonthNames(locale);
-		const allMonths = Array.from({length: 12}, (_, index) => {
-			return {
-				value: String(index + 1),
-				label: monthNames[index],
-			};
-		});
-		const years = [];
-		for (let year = yearRange.newest; year >= yearRange.oldest; year--) {
-			years.push({
-				value: String(year),
-				label: String(year),
-			});
-		}
-		let availableDays = Array.from({length: 31}, (_, i) => ({
-			value: String(i + 1),
-			label: String(i + 1),
-		}));
-		if (selectedYear && selectedMonth) {
-			const year = Number(selectedYear);
-			const month = Number(selectedMonth);
-			const daysInMonth = new Date(year, month, 0).getDate();
-			availableDays = availableDays.filter((day) => Number(day.value) <= daysInMonth);
-		}
-		return {
-			months: allMonths,
-			days: availableDays,
-			years,
-		};
-	}, [selectedYear, selectedMonth, locale]);
-	if (isMobileExperienceEnabled()) {
-		return (
-			<NativeDatePicker
-				selectedMonth={selectedMonth}
-				selectedDay={selectedDay}
-				selectedYear={selectedYear}
-				onMonthChange={onMonthChange}
-				onDayChange={onDayChange}
-				onYearChange={onYearChange}
-				error={error}
-				data-flx="auth.flow.date-of-birth-field.native-date-picker"
-			/>
-		);
-	}
-	const handleYearChange = (year: string) => {
-		onYearChange(year);
-		if (selectedDay && selectedYear && selectedMonth) {
-			const daysInMonth = new Date(Number(year), Number(selectedMonth), 0).getDate();
-			if (Number(selectedDay) > daysInMonth) {
-				onDayChange('');
-			}
-		}
-	};
-	const handleMonthChange = (month: string) => {
-		onMonthChange(month);
-		if (selectedDay && selectedYear && month) {
-			const daysInMonth = new Date(Number(selectedYear), Number(month), 0).getDate();
-			if (Number(selectedDay) > daysInMonth) {
-				onDayChange('');
-			}
-		}
-	};
+		return Array.from({length: 12}, (_, index) => ({value: String(index + 1), label: monthNames[index]}));
+	}, [locale]);
+	const hintId = `${fieldId}-hint`;
+	const showHint = !error && hint != null;
+	const describedBy = error ? errorId : undefined;
+	const allFilled = selectedMonth !== '' && selectedDay !== '' && selectedYear !== '';
+	const partInvalid = (part: string) => (error ? allFilled || part === '' : false);
 	const fieldComponents: Record<DateFieldType, React.ReactElement> = {
 		month: (
 			<div key="month" className={styles.monthField} data-flx="auth.flow.date-of-birth-field.month-field">
 				<Combobox
-					placeholder={monthPlaceholder}
-					options={dateOptions.months}
+					id={`${fieldId}-month`}
+					label={i18n._(MONTH_DESCRIPTOR)}
+					placeholder={i18n._(MONTH_PLACEHOLDER_DESCRIPTOR)}
+					invalid={partInvalid(selectedMonth)}
+					options={months}
 					value={selectedMonth}
-					onChange={handleMonthChange}
+					onChange={onMonthChange}
 					tabIndex={0}
 					blurInputOnSelect={false}
-					openMenuOnFocus={true}
+					openMenuOnFocus={false}
 					closeMenuOnSelect={true}
 					autoSelectExactMatch={true}
 					data-flx="auth.flow.date-of-birth-field.select.month-change"
@@ -252,54 +134,72 @@ export const DateOfBirthField = observer(function DateOfBirthField({
 		),
 		day: (
 			<div key="day" className={styles.dayField} data-flx="auth.flow.date-of-birth-field.day-field">
-				<Combobox
-					placeholder={dayPlaceholder}
-					options={dateOptions.days}
+				<Input
+					id={`${fieldId}-day`}
+					name="birth_day"
+					type="text"
+					inputMode="numeric"
+					autoComplete="off"
+					maxLength={2}
+					label={i18n._(DAY_DESCRIPTOR)}
+					placeholder={i18n._(DAY_PLACEHOLDER_DESCRIPTOR)}
 					value={selectedDay}
-					onChange={onDayChange}
-					tabIndex={0}
-					blurInputOnSelect={false}
-					openMenuOnFocus={true}
-					closeMenuOnSelect={true}
-					autoSelectExactMatch={true}
-					data-flx="auth.flow.date-of-birth-field.select.day-change"
+					onChange={(event) => onDayChange(digitsOnly(event.target.value, 2))}
+					aria-describedby={describedBy}
+					aria-invalid={partInvalid(selectedDay) ? true : undefined}
+					data-flx="auth.flow.date-of-birth-field.input.day"
 				/>
 			</div>
 		),
 		year: (
 			<div key="year" className={styles.yearField} data-flx="auth.flow.date-of-birth-field.year-field">
-				<Combobox
-					placeholder={yearPlaceholder}
-					options={dateOptions.years}
+				<Input
+					id={`${fieldId}-year`}
+					name="birth_year"
+					type="text"
+					inputMode="numeric"
+					autoComplete="off"
+					maxLength={4}
+					label={i18n._(YEAR_DESCRIPTOR)}
+					placeholder={i18n._(YEAR_PLACEHOLDER_DESCRIPTOR)}
 					value={selectedYear}
-					onChange={handleYearChange}
-					tabIndex={0}
-					blurInputOnSelect={false}
-					openMenuOnFocus={true}
-					closeMenuOnSelect={true}
-					autoSelectExactMatch={true}
-					data-flx="auth.flow.date-of-birth-field.select.year-change"
+					onChange={(event) => onYearChange(digitsOnly(event.target.value, 4))}
+					aria-describedby={describedBy}
+					aria-invalid={partInvalid(selectedYear) ? true : undefined}
+					data-flx="auth.flow.date-of-birth-field.input.year"
 				/>
 			</div>
 		),
 	};
 	const orderedFields = fieldOrder.map((fieldType) => fieldComponents[fieldType]);
 	return (
-		<fieldset className={styles.fieldset} data-flx="auth.flow.date-of-birth-field.fieldset">
-			<div className={styles.labelContainer} data-flx="auth.flow.date-of-birth-field.label-container">
-				<legend className={styles.legend} data-flx="auth.flow.date-of-birth-field.legend">
-					<Trans>Date of birth</Trans>
-				</legend>
-			</div>
+		<fieldset
+			className={styles.fieldset}
+			aria-describedby={describedBy ?? (showHint ? hintId : undefined)}
+			data-flx="auth.flow.date-of-birth-field.fieldset"
+		>
+			<legend className={styles.legend} data-flx="auth.flow.date-of-birth-field.legend">
+				<Trans>Date of birth</Trans>
+			</legend>
 			<div className={styles.inputsContainer} data-flx="auth.flow.date-of-birth-field.inputs-container">
 				<div className={styles.fieldsRow} data-flx="auth.flow.date-of-birth-field.fields-row">
 					{orderedFields}
 				</div>
 				{error && (
-					<span className={styles.errorText} role="alert" data-flx="auth.flow.date-of-birth-field.error-text">
+					<span
+						id={errorId}
+						className={styles.errorText}
+						role="alert"
+						data-flx="auth.flow.date-of-birth-field.error-text"
+					>
 						{error}
 					</span>
 				)}
+				{showHint ? (
+					<p id={hintId} className={sharedStyles.fieldHint} role="status" data-flx="auth.flow.date-of-birth-field.hint">
+						{hint}
+					</p>
+				) : null}
 			</div>
 		</fieldset>
 	);

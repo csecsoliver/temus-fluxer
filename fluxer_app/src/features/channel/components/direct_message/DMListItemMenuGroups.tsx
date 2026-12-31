@@ -18,9 +18,9 @@ import {
 	RecordDebugModal,
 	USER_RECORD_DESCRIPTOR,
 } from '@app/features/devtools/components/debug/RecordDebugModal';
-
 import {
 	ADD_NOTE_DESCRIPTOR,
+	ADD_TO_FAVORITE_CHANNELS_DESCRIPTOR,
 	CHANGE_FRIEND_NICKNAME_DESCRIPTOR,
 	CHANNEL_DEBUG_DESCRIPTOR,
 	COPY_CHANNEL_ID_DESCRIPTOR,
@@ -28,6 +28,7 @@ import {
 	DEBUG_CHANNEL_DESCRIPTOR,
 	DEBUG_USER_DESCRIPTOR,
 	MARK_AS_READ_DESCRIPTOR,
+	REMOVE_FROM_FAVORITE_CHANNELS_DESCRIPTOR,
 	START_VOICE_CALL_DESCRIPTOR,
 	UNCATEGORIZED_DESCRIPTOR,
 	USER_DEBUG_DESCRIPTOR,
@@ -75,6 +76,7 @@ import UserGuildSettings from '@app/features/user/state/UserGuildSettings';
 import UserSettings from '@app/features/user/state/UserSettings';
 import Users from '@app/features/user/state/Users';
 import {canPerform} from '@app/features/user/utils/AccountGates';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
 import {hasActiveDirectCallWithUser} from '@app/features/voice/utils/PrivateCallMenuUtils';
 import {getMutedText} from '@app/lib/overlay/OverlayContextMenu';
 import {TierGatedActions} from '@fluxer/constants/src/AccountTierConstants';
@@ -82,30 +84,6 @@ import {PublicUserFlags, RelationshipTypes} from '@fluxer/constants/src/UserCons
 import type {I18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 
-const FAVORITE_DM_DESCRIPTOR = msg({
-	message: 'Favorite DM',
-	comment: 'DM list context menu item that adds a one-on-one DM to favorites.',
-});
-const FAVORITE_GROUP_DM_DESCRIPTOR = msg({
-	message: 'Favorite group DM',
-	comment: 'DM list context menu item that adds a group DM to favorites.',
-});
-const FAVORITE_CHANNEL_DESCRIPTOR = msg({
-	message: 'Favorite channel',
-	comment: 'DM list context menu item that adds a community channel to favorites.',
-});
-const UNFAVORITE_DM_DESCRIPTOR = msg({
-	message: 'Unfavorite DM',
-	comment: 'DM list context menu item that removes a one-on-one DM from favorites.',
-});
-const UNFAVORITE_GROUP_DM_DESCRIPTOR = msg({
-	message: 'Unfavorite group DM',
-	comment: 'DM list context menu item that removes a group DM from favorites.',
-});
-const UNFAVORITE_CHANNEL_DESCRIPTOR = msg({
-	message: 'Unfavorite channel',
-	comment: 'DM list context menu item that removes a community channel from favorites.',
-});
 const UNMUTE_DM_DESCRIPTOR = msg({
 	message: 'Unmute DM',
 	comment: 'DM list context menu item that removes an existing mute on the DM channel.',
@@ -137,7 +115,6 @@ function buildFavoriteGroups(i18n: I18n, handlers: DMListItemHandlers): Array<Me
 					icon: (
 						<FavoriteIcon
 							size={20}
-							filled={true}
 							data-flx="channel.direct-message.dm-list-item-menu-groups.build-favorite-groups.favorite-icon"
 						/>
 					),
@@ -148,7 +125,6 @@ function buildFavoriteGroups(i18n: I18n, handlers: DMListItemHandlers): Array<Me
 					icon: (
 						<FavoriteIcon
 							size={20}
-							filled={true}
 							data-flx="channel.direct-message.dm-list-item-menu-groups.build-favorite-groups.favorite-icon--2"
 						/>
 					),
@@ -233,31 +209,14 @@ export function buildMobileMenuGroups({
 	if (Accessibility.showFavorites) {
 		const favoriteEntry = Favorites.getChannel(channel.id);
 		const favoritesCategories = Favorites.sortedCategories;
-		const favoriteLabel = (() => {
-			if (channel.isDM()) {
-				return i18n._(FAVORITE_DM_DESCRIPTOR);
-			}
-			if (channel.isGroupDM()) {
-				return i18n._(FAVORITE_GROUP_DM_DESCRIPTOR);
-			}
-			return i18n._(FAVORITE_CHANNEL_DESCRIPTOR);
-		})();
-		const unfavoriteLabel = (() => {
-			if (channel.isDM()) {
-				return i18n._(UNFAVORITE_DM_DESCRIPTOR);
-			}
-			if (channel.isGroupDM()) {
-				return i18n._(UNFAVORITE_GROUP_DM_DESCRIPTOR);
-			}
-			return i18n._(UNFAVORITE_CHANNEL_DESCRIPTOR);
-		})();
+		const favoriteLabel = i18n._(ADD_TO_FAVORITE_CHANNELS_DESCRIPTOR);
+		const unfavoriteLabel = i18n._(REMOVE_FROM_FAVORITE_CHANNELS_DESCRIPTOR);
 		const favoriteItems: Array<MenuItemType> = [];
 		if (favoriteEntry) {
 			favoriteItems.push({
 				icon: (
 					<FavoriteIcon
 						size={20}
-						filled={true}
 						data-flx="channel.direct-message.dm-list-item-menu-groups.build-mobile-menu-groups.favorite-icon"
 					/>
 				),
@@ -269,7 +228,6 @@ export function buildMobileMenuGroups({
 				icon: (
 					<FavoriteIcon
 						size={20}
-						filled={true}
 						data-flx="channel.direct-message.dm-list-item-menu-groups.build-mobile-menu-groups.favorite-icon--2"
 					/>
 				),
@@ -281,7 +239,6 @@ export function buildMobileMenuGroups({
 				icon: (
 					<FavoriteIcon
 						size={20}
-						filled={true}
 						data-flx="channel.direct-message.dm-list-item-menu-groups.build-mobile-menu-groups.favorite-icon--3"
 					/>
 				),
@@ -306,17 +263,19 @@ export function buildMobileMenuGroups({
 				onClick: handlers.handleViewProfile,
 			},
 		];
-		if (!hasActiveDirectCallWithUser(recipient.id)) {
-			profileItems.push({
-				icon: (
-					<VoiceCallIcon
-						size={20}
-						data-flx="channel.direct-message.dm-list-item-menu-groups.build-mobile-menu-groups.voice-call-icon"
-					/>
-				),
-				label: i18n._(START_VOICE_CALL_DESCRIPTOR),
-				onClick: handlers.handleStartVoiceCall,
-			});
+		if (!(restrictRecipientActions && isFluxerVoiceSwitchOn())) {
+			if (!hasActiveDirectCallWithUser(recipient.id)) {
+				profileItems.push({
+					icon: (
+						<VoiceCallIcon
+							size={20}
+							data-flx="channel.direct-message.dm-list-item-menu-groups.build-mobile-menu-groups.voice-call-icon"
+						/>
+					),
+					label: i18n._(START_VOICE_CALL_DESCRIPTOR),
+					onClick: handlers.handleStartVoiceCall,
+				});
+			}
 		}
 		if (!restrictRecipientActions) {
 			if (!StreamerMode.shouldHidePersonalInformation) {

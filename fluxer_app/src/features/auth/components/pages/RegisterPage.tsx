@@ -2,21 +2,23 @@
 
 import type {RuntimeConfigSnapshot} from '@app/features/app/state/InstanceSnapshotStore';
 import {usesUsernameSignIn} from '@app/features/app/utils/AccountIdentityFeatures';
-import {AuthBottomLink} from '@app/features/auth/flow/AuthBottomLink';
 import sharedStyles from '@app/features/auth/flow/AuthPageStyles.module.css';
 import {AuthRegisterFormCore} from '@app/features/auth/flow/AuthRegisterFormCore';
+import {AuthRouterLink} from '@app/features/auth/flow/AuthRouterLink';
 import {AuthRuntimeTargetGate} from '@app/features/auth/flow/AuthRuntimeTargetGate';
 import {AuthSsoPanel, isSsoLoginEnforced, resolveAuthPanelSso} from '@app/features/auth/flow/AuthSsoPanel';
+import {authStepStyles} from '@app/features/auth/flow/AuthStep';
 import {AUTH_LOGIN_METHOD_QUERY_PARAM} from '@app/features/auth/flow/auth_login_core/AuthLoginStepTypes';
 import {AuthClientPermissionStep} from '@app/features/auth/flow/client_intro/AuthClientPermissionStep';
 import {AuthClientPreferencesStep} from '@app/features/auth/flow/client_intro/AuthClientPreferencesStep';
 import {useDesktopClientIntroFlow} from '@app/features/auth/flow/client_intro/useDesktopClientIntroFlow';
-import {credentialRegisterFields} from '@app/features/auth/flow/RegisterFormFields';
+import {credentialRegisterFields, readRegistrationUrlCode} from '@app/features/auth/flow/RegisterFormFields';
 import {useAuthPresentation} from '@app/features/auth/flow/useAuthPresentation';
 import {AuthCardVariant} from '@app/features/auth/state/AuthLayoutContext';
 import {useAuthRuntimeTarget} from '@app/features/auth/state/AuthRuntimeTarget';
 import {safeRedirectTarget} from '@app/features/auth/utils/SafeRedirect';
-import {REGISTER_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
+import {isDesktopTabsAddAccountView} from '@app/features/desktop_tabs/state/DesktopTabsMode';
+import {BACK_DESCRIPTOR, REGISTER_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {setPathQueryParams} from '@app/features/messaging/utils/MessagingUrlUtils';
 import type {PermissionKind} from '@app/features/permissions/system/utils/NativePermissions';
 import {useLocation} from '@app/features/platform/components/router/RouterReact';
@@ -72,9 +74,10 @@ const RegisterPageContent = observer(function RegisterPageContent({runtimeSnapsh
 	const redirectTo = safeRedirect ?? '/';
 	const loginPath = setPathQueryParams('/login', {
 		redirect_to: safeRedirect,
+		registration_url: readRegistrationUrlCode(params),
 		[AUTH_LOGIN_METHOD_QUERY_PARAM.name]: AUTH_LOGIN_METHOD_QUERY_PARAM.value,
 	});
-	const clientIntro = useDesktopClientIntroFlow(isDesktop(), {skipWelcome: true});
+	const clientIntro = useDesktopClientIntroFlow(isDesktop() && !isDesktopTabsAddAccountView(), {skipWelcome: true});
 	const registerStep = selectRegisterPageStep(clientIntro.showPreferences, clientIntro.permission);
 	const usernameSignIn = usesUsernameSignIn(runtimeSnapshot.features);
 	if (isSsoEnforcedForSnapshot(runtimeSnapshot)) {
@@ -111,27 +114,25 @@ const RegisterPageContent = observer(function RegisterPageContent({runtimeSnapsh
 			);
 		}
 		return (
-			<>
-				<h1 className={sharedStyles.title} data-flx="auth.register-page.register-page-content.h1">
-					<Trans>Create an account</Trans>
-				</h1>
-				<div className={sharedStyles.container} data-flx="auth.register-page.register-page-content.div">
-					<AuthRegisterFormCore
-						fields={credentialRegisterFields(usernameSignIn)}
-						submitLabel={<Trans>Create account</Trans>}
-						redirectPath={redirectTo}
-						offerRecoveryKit={usernameSignIn}
-						runtimeSnapshot={runtimeSnapshot}
-						onAuthenticated={runtimeTarget.reset}
-						data-flx="auth.register-page.register-page-content.auth-register-form-core"
-					/>
-					<AuthBottomLink
-						variant="login"
+			<AuthRegisterFormCore
+				fields={credentialRegisterFields(usernameSignIn)}
+				submitLabel={<Trans>Create account</Trans>}
+				redirectPath={redirectTo}
+				offerRecoveryKit={usernameSignIn}
+				runtimeSnapshot={runtimeSnapshot}
+				onAuthenticated={runtimeTarget.reset}
+				stepped
+				firstStepSecondaryAction={
+					<AuthRouterLink
 						to={loginPath}
-						data-flx="auth.register-page.register-page-content.auth-bottom-link"
-					/>
-				</div>
-			</>
+						className={authStepStyles.textButton}
+						data-flx="auth.register-page.register-page-content.sign-in-instead"
+					>
+						{i18n._(BACK_DESCRIPTOR)}
+					</AuthRouterLink>
+				}
+				data-flx="auth.register-page.register-page-content.auth-register-form-core"
+			/>
 		);
 	};
 	return (
@@ -139,6 +140,7 @@ const RegisterPageContent = observer(function RegisterPageContent({runtimeSnapsh
 			step={registerStep}
 			steps={REGISTER_PAGE_STEPS}
 			focusOnStepChange
+			crossfade
 			ariaLabel={i18n._(REGISTER_DESCRIPTOR)}
 			data-flx="auth.register-page.register-page-content.stepped-carousel"
 		>

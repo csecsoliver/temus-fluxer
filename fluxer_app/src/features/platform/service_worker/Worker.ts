@@ -7,15 +7,12 @@ import {
 import {
 	type AppShellRuntime,
 	fetchAppShellNavigation,
+	fetchWorkerScript,
 	type PrecacheEntry,
 	precacheAssets,
 	seedAppShell,
 } from '@app/features/platform/service_worker/WorkerAppShell';
-import {
-	shouldDeleteWorkerCache,
-	WORKER_CACHE_PREFIX,
-	WORKER_NAVIGATION_CACHE_PREFIX,
-} from '@app/features/platform/service_worker/WorkerCacheCleanup';
+import {shouldDeleteWorkerCache, workerCacheNames} from '@app/features/platform/service_worker/WorkerCacheCleanup';
 import {
 	getWorkerFetchRoute,
 	getWorkerStaticRoutes,
@@ -57,9 +54,8 @@ const CRITICAL_ASSET_URLS = new Set(
 		(entry) => new URL(entry.url, self.location.origin).href,
 	),
 );
-const PRECACHE_CACHE = `${WORKER_CACHE_PREFIX}-precache-${SERVICE_WORKER_VERSION}`;
-const NAVIGATION_CACHE = `${WORKER_NAVIGATION_CACHE_PREFIX}${SERVICE_WORKER_VERSION}`;
-const EXPECTED_CACHES = new Set([PRECACHE_CACHE, NAVIGATION_CACHE]);
+const [PRECACHE_CACHE, NAVIGATION_CACHE, WORKER_SCRIPT_CACHE] = workerCacheNames(SERVICE_WORKER_VERSION);
+const EXPECTED_CACHES = new Set([PRECACHE_CACHE, NAVIGATION_CACHE, WORKER_SCRIPT_CACHE]);
 const NAVIGATION_NETWORK_TIMEOUT_MS = 650;
 const serviceWorkerCaches = self.caches;
 const isNativeDesktopUserAgent = (userAgent: string): boolean => /\bElectron\/\d+(?:\.\d+)*/.test(userAgent);
@@ -93,22 +89,28 @@ const appShellRuntime: AppShellRuntime = {
 	version: SERVICE_WORKER_VERSION,
 	precacheName: PRECACHE_CACHE,
 	navigationCacheName: NAVIGATION_CACHE,
+	workerScriptCacheName: WORKER_SCRIPT_CACHE,
 	networkTimeoutMs: NAVIGATION_NETWORK_TIMEOUT_MS,
 	onBuildMismatch: () => self.registration.update(),
 	onCacheWriteError: (error) => {
 		void log('warn', 'app shell cache put failed', {error: describeError(error)});
 	},
 };
-const cleanupOldCaches = async (): Promise<void> => {
+const deleteWorkerCachesExcept = async (keep: ReadonlySet<string>): Promise<void> => {
 	const names = await serviceWorkerCaches.keys();
 	await Promise.all(
 		names.map((name) => {
-			if (!shouldDeleteWorkerCache(name, EXPECTED_CACHES)) {
+			if (!shouldDeleteWorkerCache(name, keep)) {
 				return undefined;
 			}
 			return serviceWorkerCaches.delete(name);
 		}),
 	);
+};
+const activeWorkerCaches = (): ReadonlyArray<string> => {
+	const scriptUrl = self.registration.active?.scriptURL;
+	const version = scriptUrl ? new URL(scriptUrl).searchParams.get('v') : null;
+	return version ? workerCacheNames(version) : [];
 };
 const fetchNetworkFirst = async (request: Request): Promise<Response> => {
 	try {
@@ -141,8 +143,16 @@ self.addEventListener('install', (event: ExtendableEvent) => {
 				.addRoutes?.(getWorkerStaticRoutes(CRITICAL_ASSET_URLS, self.location.origin, PRECACHE_CACHE))
 				.catch((error: unknown) => log('warn', 'static routes were refused', error));
 			await ensureServiceWorkerReady;
-			await precacheAssets(appShellRuntime, PRECACHE_MANIFEST);
-			await seedAppShell(appShellRuntime);
+			const keep = new Set(activeWorkerCaches());
+			try {
+				await precacheAssets(appShellRuntime, PRECACHE_MANIFEST);
+				await seedAppShell(appShellRuntime).catch((error: unknown) =>
+					log('warn', 'app shell seed skipped', {error: describeError(error)}),
+				);
+				for (const name of EXPECTED_CACHES) keep.add(name);
+			} finally {
+				await deleteWorkerCachesExcept(keep);
+			}
 			await log('info', 'install');
 			self.skipWaiting();
 		})(),
@@ -154,7 +164,7 @@ self.addEventListener('activate', (event: ExtendableEvent) => {
 		(async () => {
 			await ensureServiceWorkerReady;
 			await log('info', 'activate');
-			await cleanupOldCaches();
+			await deleteWorkerCachesExcept(EXPECTED_CACHES);
 			await self.clients.claim();
 			await log('debug', 'clients claimed');
 		})(),
@@ -168,6 +178,10 @@ self.addEventListener('fetch', (event: FetchEvent) => {
 		event.respondWith(
 			serviceWorkerCaches.match(request, {cacheName: PRECACHE_CACHE}).then((cached) => cached ?? fetch(request)),
 		);
+		return;
+	}
+	if (route === 'worker-script') {
+		event.respondWith(fetchWorkerScript(appShellRuntime, request, (work) => event.waitUntil(work)));
 		return;
 	}
 	if (route === 'navigation') {

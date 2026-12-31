@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import fluxer_gateway/cluster/wire
 import fluxer_gateway/config/draining
 import fluxer_gateway/config/durations
 import fluxer_gateway/config/rollout
 import fluxer_gateway/config/settings.{type Settings}
 import fluxer_gateway/core/clock
 import fluxer_gateway/core/error.{type CloseCode}
+import fluxer_gateway/core/raw_json.{type RawJson}
 import fluxer_gateway/core/session.{
   type ClientOp, type Identify, type Outbound, type ResumeError, type SessionId,
   type SessionRef, type SocketMsg, type StartError, SocketRef,
@@ -22,7 +24,10 @@ import fluxer_gateway/gateway/limits
 import fluxer_gateway/gateway/opcode.{type Opcode}
 import fluxer_gateway/gateway/rate_limit.{type RateLimits}
 import fluxer_gateway/gateway/resume
+import fluxer_gateway/gateway/resume_log
 import fluxer_gateway/gateway/socket_metrics.{type ConnectionState, type Hold}
+import fluxer_gateway/gateway/start_limit
+import fluxer_gateway/gateway/token_owners
 import fluxer_gateway/gateway/voice_ops.{type VoiceOps}
 import fluxer_gateway/gateway/ws/link.{type Link}
 import fluxer_gateway/presence/protocol
@@ -30,6 +35,7 @@ import fluxer_gateway/session/manager
 import fluxer_gateway/telemetry/metrics
 import fluxer_gateway/telemetry/rollout_metrics
 import fluxer_gateway/util/table
+import fluxer_gateway/voice/stream/worker as stream_worker
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
@@ -38,6 +44,7 @@ import gleam/http/request.{type Request}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import glisten.{type IpAddress}
 import logging
 
@@ -179,6 +186,8 @@ pub opaque type State {
     resume_at: Option(Int),
     identify_deadline_ms: Option(Int),
     reported: ConnectionState,
+    start: Option(start_limit.Pending),
+    resume_token: Option(BitArray),
   )
 }
 
@@ -323,6 +332,8 @@ pub fn open(upgrade: Upgrade, mailbox: Mailbox, link: Link) -> State {
       clock.system_ms() + limits.heartbeat_interval_ms(),
     ),
     reported: socket_metrics.AwaitingIdentify,
+    start: None,
+    resume_token: None,
   )
   |> greet
 }
@@ -482,7 +493,8 @@ fn decoded(state: State, bytes: BitArray) -> State {
     Error(codec.DecodeFailed) ->
       close(state, error.DecodeError, "Decode failed")
     Error(codec.MissingOp) -> close(state, error.DecodeError, "Invalid payload")
-    Ok(codec.Frame(op:, body:)) -> {
+    Ok(frame) -> {
+      let codec.Frame(op:, body:) = served_frame(frame)
       socket_metrics.op_received(op)
       case
         rate_limit.check(
@@ -504,6 +516,13 @@ fn decoded(state: State, bytes: BitArray) -> State {
         }
       }
     }
+  }
+}
+
+fn served_frame(frame: codec.Frame) -> codec.Frame {
+  case rollout.fluxer_voice_enabled() {
+    True -> frame
+    False -> codec.without_streams(frame)
   }
 }
 
@@ -605,13 +624,34 @@ fn handle_open_op(state: State, body: Body) -> State {
 
 fn handle_route(state: State, attached: Attached, route: codec.Route) -> State {
   case route {
-    codec.Forward(message) -> {
-      forward(attached, message)
-      state
-    }
+    codec.Forward(message) ->
+      case session_takes(attached, message) {
+        True -> {
+          forward(attached, message)
+          state
+        }
+        False -> unserved(state, attached, message)
+      }
     codec.QueueVoice(update) -> voice_update(state, attached, update)
     codec.Reject(code:, reason:) -> close(state, code, reason)
     codec.Ignore -> state
+  }
+}
+
+fn session_takes(attached: Attached, op: ClientOp) -> Bool {
+  case process.subject_owner(attached.ref.inbox) {
+    Ok(pid) -> wire.pid_speaks(pid, wire.client_op_epoch(op))
+    Error(Nil) -> True
+  }
+}
+
+fn unserved(state: State, attached: Attached, op: ClientOp) -> State {
+  case op {
+    session.StreamRequest(op: stream, data:) -> {
+      stream_worker.unserved(attached.ref, stream, data)
+      state
+    }
+    _ -> close(state, error.UnknownOpcode, "Unknown opcode")
   }
 }
 
@@ -702,33 +742,58 @@ fn handle_identify(
           socket_metrics.identified(socket_metrics.IdentifyRejected(rejected))
           identify_rejected(state, rejected)
         }
-        Ok(ident) -> {
-          let state =
-            State(
-              ..state,
-              identify_at: option.or(
-                state.identify_at,
-                Some(clock.monotonic_ms()),
-              ),
-            )
+        Ok(ident) ->
           case
-            abuse_protection.check_token_identify_rate(
-              ident.token,
-              state.config.token_limit_per_minute,
+            start_limit.check(
+              token_owners.key(ident.token),
+              ident.shard,
+              clock.monotonic_ms(),
             )
           {
-            Error(_) -> {
-              socket_metrics.identified(socket_metrics.IdentifyThrottled)
-              socket_metrics.rate_limited(socket_metrics.IdentifyTokenLimit)
-              hold_with(state, ident, socket_metrics.HoldThrottled, True)
+            start_limit.Limited(retry_after_ms) -> {
+              metrics.counter(
+                "fluxer_gateway_session_start_limited_total",
+                [],
+                1,
+              )
+              socket_metrics.identified(socket_metrics.IdentifyRateLimited)
+              let hint = encode.identify_rate_limited(retry_after_ms)
+              close(
+                result.unwrap(send_frame(state, hint), state),
+                error.CloseRateLimited,
+                "Session starts rate limited, retry after "
+                  <> int.to_string({ retry_after_ms + 999 } / 1000)
+                  <> "s",
+              )
             }
-            Ok(Nil) -> {
-              socket_metrics.identified(socket_metrics.IdentifyAccepted)
-              start_session(state, ident)
-            }
+            start_limit.Allowed(pending) ->
+              identify_allowed(State(..state, start: Some(pending)), ident)
           }
-        }
       }
+  }
+}
+
+fn identify_allowed(state: State, ident: Identify) -> State {
+  let state =
+    State(
+      ..state,
+      identify_at: option.or(state.identify_at, Some(clock.monotonic_ms())),
+    )
+  case
+    abuse_protection.check_token_identify_rate(
+      ident.token,
+      state.config.token_limit_per_minute,
+    )
+  {
+    Error(_) -> {
+      socket_metrics.identified(socket_metrics.IdentifyThrottled)
+      socket_metrics.rate_limited(socket_metrics.IdentifyTokenLimit)
+      hold_with(state, ident, socket_metrics.HoldThrottled, True)
+    }
+    Ok(Nil) -> {
+      socket_metrics.identified(socket_metrics.IdentifyAccepted)
+      start_session(state, ident)
+    }
   }
 }
 
@@ -922,6 +987,8 @@ fn handle_resume(
               send_invalid_session(state, "bad_session_id")
             }
             Ok(id) -> {
+              let state =
+                State(..state, resume_token: Some(token_owners.key(token)))
               let #(state, timeout) = new_token(release_hold(state))
               manager.resume(
                 id,
@@ -1139,14 +1206,14 @@ fn send_outbound(state: State, frame: Outbound) -> State {
 fn send_session_frame(state: State, frame: Outbound) -> State {
   let sent = send_frame(state, encode.outbound(frame))
   case frame, sent {
-    session.DispatchFrame(event:, ..), Ok(state) -> {
+    session.DispatchFrame(event:, payload:, ..), Ok(state) -> {
       metrics.counter("fluxer_gateway_websocket_dispatches_total", [], 1)
       socket_metrics.dispatch_sent(event)
       case event {
         "READY" -> {
           garbage_collect()
           State(
-            ..state,
+            ..session_ready(state, payload),
             identify_at: elapsed(
               state.identify_at,
               socket_metrics.identify_to_ready,
@@ -1176,6 +1243,23 @@ fn send_session_frame(state: State, frame: Outbound) -> State {
     _, Ok(state) -> state
     _, Error(Nil) -> state
   }
+}
+
+fn session_ready(state: State, ready: RawJson) -> State {
+  case state.start, state.attached {
+    Some(pending), Some(Attached(ref:, ..)) -> {
+      start_limit.ready(pending, ref.user, bot(ready), clock.monotonic_ms())
+      State(..state, start: None)
+    }
+    _, _ -> state
+  }
+}
+
+fn bot(ready: RawJson) -> Bool {
+  raw_json.field(ready, "user")
+  |> result.try(raw_json.field(_, "bot"))
+  |> result.map(raw_json.to_bits)
+  == Ok(<<"true":utf8>>)
 }
 
 fn resumed_sent(pending: Pending) -> Pending {
@@ -1336,10 +1420,14 @@ fn resume_reply(state: State, reply: Result(SessionRef, ResumeError)) -> State {
             heartbeat: heartbeat.acked(clock.system_ms()),
           )
         }
-        Error(session.InvalidResumeSeq) ->
+        Error(session.InvalidResumeSeq) -> {
+          log_resume_failure(state, "invalid_seq")
           close(state, error.InvalidSeq, "Invalid sequence")
-        Error(session.SessionGone) ->
+        }
+        Error(session.SessionGone) -> {
+          log_resume_failure(state, "session_gone")
           send_invalid_session(state, "session_gone")
+        }
         Error(session.ResumeAuthFailed) ->
           close(state, error.AuthenticationFailed, "Invalid token")
         Error(session.ResumeUnavailable(..)) ->
@@ -1348,6 +1436,10 @@ fn resume_reply(state: State, reply: Result(SessionRef, ResumeError)) -> State {
     }
     _, _ -> state
   }
+}
+
+fn log_resume_failure(state: State, reason: String) -> Nil {
+  resume_log.failed(reason, option.then(state.resume_token, token_owners.owner))
 }
 
 fn down_message(state: State, down: process.Down) -> State {

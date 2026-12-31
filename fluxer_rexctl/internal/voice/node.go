@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -207,10 +208,25 @@ type Preview struct {
 	SuggestedHostname string                `json:"suggested_hostname"`
 	SoftLimit         *int                  `json:"soft_connection_limit"`
 	WebhookURL        string                `json:"webhook_url"`
+	EventsURL         string                `json:"events_url"`
 	APICodeVersion    int                   `json:"api_code_version"`
 	Release           string                `json:"release"`
 	ExpiresAt         string                `json:"expires_at"`
 	TurnServers       []settings.TurnServer `json:"turn_servers"`
+	DirectTurn        *DirectTurn           `json:"direct_turn"`
+}
+
+type DirectTurn struct {
+	URLs     []string `json:"urls"`
+	Secret   string   `json:"secret"`
+	StunURLs []string `json:"stun_urls"`
+}
+
+func (d *DirectTurn) Values() (turnURLs, stunURLs, secret string) {
+	if d == nil || len(d.URLs) == 0 && len(d.StunURLs) == 0 {
+		return "", "", ""
+	}
+	return strings.Join(d.URLs, ","), strings.Join(d.StunURLs, ","), d.Secret
 }
 
 type JoinRequest struct {
@@ -224,6 +240,7 @@ type JoinRequest struct {
 	SoftLimit  int      `json:"soft_connection_limit,omitempty"`
 	PublicIPv4 string   `json:"public_ipv4,omitempty"`
 	PublicIPv6 string   `json:"public_ipv6,omitempty"`
+	Backend    string   `json:"backend,omitempty"`
 }
 
 type Joined struct {
@@ -231,6 +248,7 @@ type Joined struct {
 	RegionID   string `json:"region_id"`
 	Endpoint   string `json:"endpoint"`
 	WebhookURL string `json:"webhook_url"`
+	EventsURL  string `json:"events_url"`
 	NodeURL    string `json:"node_url"`
 }
 
@@ -244,6 +262,7 @@ type Node struct {
 	Draining   bool                   `json:"draining"`
 	SoftLimit  *int                   `json:"soft_connection_limit"`
 	Turn       *[]settings.TurnServer `json:"turn_servers"`
+	DirectTurn *DirectTurn            `json:"direct_turn"`
 	PublicIPv4 *string                `json:"public_ipv4"`
 	PublicIPv6 *string                `json:"public_ipv6"`
 	Features   []string               `json:"features"`
@@ -317,6 +336,7 @@ func nodeToken(key, secret, method string, body []byte, now time.Time) string {
 		"sha256": digest,
 		"iat":    now.Unix(),
 		"exp":    now.Add(nodeTokenLife).Unix(),
+		"jti":    rand.Text(),
 	})
 }
 

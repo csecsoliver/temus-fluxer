@@ -8,10 +8,10 @@ import type {KVAccountDeletionQueueService} from '@app/api/infrastructure/KVAcco
 import {getCachedAccountsConfig} from '@app/api/instance/AccountsConfigCache';
 import {getKVAccountDeletionQueue} from '@app/api/middleware/ServiceSingletons';
 import type {User} from '@app/api/models/User';
-import {followOperatorPassWallStanding} from '@app/api/operator_pass/OperatorPassWallStanding';
 import {hasWayBackIn} from '@app/api/user/AccountTier';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
 import {reschedulePendingDeletion} from '@app/api/user/services/PendingDeletionCoordinator';
+import {isUnderLegalHold} from '@app/api/user/UserHelpers';
 import {AccountCleanupDefaults, LastSessionCleanupModes} from '@fluxer/constants/src/AccountConfigConstants';
 import {DeletionReasons} from '@fluxer/constants/src/Core';
 import {UserFlags} from '@fluxer/constants/src/UserConstants';
@@ -45,14 +45,13 @@ export async function scheduleSystemDeletion(
 	if (params.endSessions) {
 		await revokeAllAuthSessions({users: deps.users, gateway: deps.gateway}, user.id);
 	}
-	await followOperatorPassWallStanding(user, updated);
 	return updated;
 }
 
 export async function scheduleAbandonedOnLastLogout(ctx: ApiContext, user: User): Promise<void> {
 	const cleanup = getCachedAccountsConfig().unclaimed_account_cleanup;
 	if (cleanup.on_last_session_end !== LastSessionCleanupModes.AFTER_GRACE) return;
-	if (user.isBot || user.pendingDeletionAt !== null) return;
+	if (user.isBot || user.pendingDeletionAt !== null || isUnderLegalHold(user)) return;
 	if (await hasWayBackIn(ctx.services, user)) return;
 	if ((await ctx.services.users.listAuthSessions(user.id)).length > 0) return;
 	await scheduleSystemDeletion(

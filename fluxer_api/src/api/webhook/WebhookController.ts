@@ -62,7 +62,19 @@ import {
 	WebhookTokenResponse,
 } from '@fluxer/schema/src/domains/webhook/WebhookSchemas';
 import type {Context} from 'hono';
+import {createMiddleware} from 'hono/factory';
 import type {z} from 'zod';
+
+const WebhookTokenRequired = createMiddleware<HonoEnv, string, {out: {param: WebhookIdTokenParam}}>(
+	async (ctx, next) => {
+		const {webhook_id: webhookId, token} = ctx.req.valid('param');
+		await ctx.get('webhookService').getWebhookByToken({
+			webhookId: createWebhookID(webhookId),
+			token: createWebhookToken(token),
+		});
+		await next();
+	},
+);
 
 const GITHUB_WEBHOOK_MAX_BODY_BYTES = 25 * 1024 * 1024;
 const FORUM_POST_FIELDS = {thread_name: true, applied_tags: true} as const;
@@ -156,8 +168,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'list_guild_webhooks',
 			summary: 'List guild webhooks',
-			description:
-				'Returns a list of all webhooks configured in the specified guild. Requires the user to have appropriate permissions to view webhooks in the guild.',
+			description: 'Lists the webhooks in a guild. Requires the MANAGE_WEBHOOKS permission.',
 			responseSchema: WebhookListResponse,
 			statusCode: 200,
 			security: ['botToken', 'bearerToken', 'sessionToken'],
@@ -181,8 +192,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'list_channel_webhooks',
 			summary: 'List channel webhooks',
-			description:
-				'Returns a list of all webhooks configured in the specified channel. Requires the user to have appropriate permissions to view webhooks in the channel.',
+			description: 'Lists the webhooks in a channel. Requires the MANAGE_WEBHOOKS permission.',
 			responseSchema: WebhookListResponse,
 			statusCode: 200,
 			security: ['botToken', 'bearerToken', 'sessionToken'],
@@ -206,8 +216,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'create_webhook',
 			summary: 'Create webhook',
-			description:
-				'Creates a new webhook in the specified channel with the provided name and optional avatar. Returns the newly created webhook object including its ID and token.',
+			description: 'Creates a webhook in a channel. Requires the MANAGE_WEBHOOKS permission.',
 			responseSchema: WebhookCreateResponse,
 			statusCode: 200,
 			security: ['botToken', 'bearerToken', 'sessionToken'],
@@ -236,8 +245,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'get_webhook',
 			summary: 'Get webhook',
-			description:
-				'Retrieves detailed information about a specific webhook by its ID. Requires authentication and appropriate permissions to access the webhook.',
+			description: 'Returns a webhook by its ID.',
 			responseSchema: WebhookResponse,
 			statusCode: 200,
 			security: ['botToken', 'bearerToken', 'sessionToken'],
@@ -261,8 +269,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'update_webhook',
 			summary: 'Update webhook',
-			description:
-				'Updates the specified webhook with new settings such as name, avatar, or target channel. All fields are optional. Returns the updated webhook object.',
+			description: "Updates a webhook's name, avatar or channel.",
 			responseSchema: WebhookResponse,
 			statusCode: 200,
 			security: ['botToken', 'bearerToken', 'sessionToken'],
@@ -290,8 +297,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'delete_webhook',
 			summary: 'Delete webhook',
-			description:
-				'Permanently deletes the specified webhook. This action cannot be undone. Returns a 204 status code on successful deletion.',
+			description: 'Deletes a webhook.',
 			responseSchema: null,
 			statusCode: 204,
 			security: ['botToken', 'bearerToken', 'sessionToken'],
@@ -315,8 +321,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'get_webhook_with_token',
 			summary: 'Get webhook with token',
-			description:
-				'Retrieves detailed information about a specific webhook using its ID and token. No authentication required as the token serves as the credential. Returns the webhook object without creator user data.',
+			description: 'Returns a webhook using its token instead of user authentication.',
 			responseSchema: WebhookTokenResponse,
 			statusCode: 200,
 			tags: ['Webhooks'],
@@ -338,13 +343,13 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'update_webhook_with_token',
 			summary: 'Update webhook with token',
-			description:
-				'Updates the specified webhook using its ID and token for authentication. Allows modification of name or avatar. Returns the updated webhook object without creator user data.',
+			description: "Updates a webhook's name or avatar using its token.",
 			responseSchema: WebhookTokenResponse,
 			statusCode: 200,
 			tags: ['Webhooks'],
 		}),
 		Validator('param', WebhookIdTokenParam),
+		WebhookTokenRequired,
 		Validator('json', WebhookTokenUpdateRequest),
 		async (ctx) => {
 			const {webhook_id: webhookId, token} = ctx.req.valid('param');
@@ -363,8 +368,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'delete_webhook_with_token',
 			summary: 'Delete webhook with token',
-			description:
-				'Permanently deletes the specified webhook using its ID and token for authentication. This action cannot be undone. Returns a 204 status code on successful deletion.',
+			description: 'Deletes a webhook using its token.',
 			responseSchema: null,
 			statusCode: 204,
 			tags: ['Webhooks'],
@@ -387,8 +391,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'execute_webhook',
 			summary: 'Execute webhook',
-			description:
-				'Executes the webhook by sending a message to its configured channel. If the wait query parameter is true, returns the created message object; otherwise returns a 204 status with no content.',
+			description: "Posts a message to the webhook's channel.",
 			responseSchema: MessageResponseSchema,
 			requestSchema: WebhookMessageRequest,
 			requestFormSchema: WebhookMultipartMessageRequest,
@@ -397,6 +400,7 @@ export function WebhookController(app: HonoApp) {
 		}),
 		Validator('param', WebhookIdTokenParam),
 		Validator('query', WebhookExecuteQueryRequest),
+		WebhookTokenRequired,
 		async (ctx) => {
 			const {webhook_id: webhookId, token} = ctx.req.valid('param');
 			const {wait} = ctx.req.valid('query');
@@ -424,8 +428,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'get_webhook_message',
 			summary: 'Get webhook message',
-			description:
-				'Retrieves a message previously sent by the webhook. Only messages authored by the webhook can be retrieved.',
+			description: 'Returns a message sent by the webhook.',
 			responseSchema: MessageResponseSchema,
 			statusCode: 200,
 			tags: ['Webhooks'],
@@ -451,14 +454,14 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'edit_webhook_message',
 			summary: 'Edit webhook message',
-			description:
-				'Edits a message previously sent by the webhook. Only messages authored by the webhook can be edited. Returns the updated message object.',
+			description: 'Edits a message sent by the webhook.',
 			responseSchema: MessageResponseSchema,
 			statusCode: 200,
 			tags: ['Webhooks'],
 		}),
 		Validator('param', WebhookIdTokenMessageIdParam),
 		Validator('query', WebhookMessageQueryRequest),
+		WebhookTokenRequired,
 		Validator('json', WebhookMessageEditRequest),
 		async (ctx) => {
 			const {webhook_id: webhookId, token, message_id: messageId} = ctx.req.valid('param');
@@ -481,8 +484,7 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'delete_webhook_message',
 			summary: 'Delete webhook message',
-			description:
-				'Deletes a message previously sent by the webhook. Only messages authored by the webhook can be deleted. Returns a 204 status code on successful deletion.',
+			description: 'Deletes a message sent by the webhook.',
 			responseSchema: null,
 			statusCode: 204,
 			tags: ['Webhooks'],
@@ -509,14 +511,14 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'execute_github_webhook',
 			summary: 'Execute GitHub webhook',
-			description:
-				'Receives and processes GitHub webhook events, formatting them as messages in the configured channel. Reads event type from X-GitHub-Event header and delivery ID from X-GitHub-Delivery header.',
+			description: "Posts GitHub webhook events as messages in the webhook's channel.",
 			responseSchema: null,
 			statusCode: 204,
 			tags: ['Webhooks'],
 		}),
 		Validator('param', WebhookIdTokenParam),
 		Validator('query', WebhookMessageQueryRequest),
+		WebhookTokenRequired,
 		Validator('json', GitHubWebhook),
 		async (ctx) => {
 			const {webhook_id: webhookId, token} = ctx.req.valid('param');
@@ -539,14 +541,14 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'execute_slack_webhook',
 			summary: 'Execute Slack webhook',
-			description:
-				'Receives and processes Slack-formatted webhook payloads, converting them to messages in the configured channel. Returns "ok" as plain text with a 200 status code.',
+			description: "Posts Slack-formatted payloads as messages in the webhook's channel.",
 			responseSchema: SlackWebhookResponse,
 			statusCode: 200,
 			tags: ['Webhooks'],
 		}),
 		Validator('param', WebhookIdTokenParam),
 		Validator('query', WebhookMessageQueryRequest),
+		WebhookTokenRequired,
 		Validator('json', SlackWebhookRequest),
 		async (ctx) => {
 			const {webhook_id: webhookId, token} = ctx.req.valid('param');
@@ -568,13 +570,13 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'execute_instatus_webhook',
 			summary: 'Execute Instatus webhook',
-			description:
-				'Receives and processes Instatus status page webhook events, formatting them as messages in the configured channel.',
+			description: "Posts Instatus webhook events as messages in the webhook's channel.",
 			responseSchema: null,
 			statusCode: 204,
 			tags: ['Webhooks'],
 		}),
 		Validator('param', WebhookIdTokenParam),
+		WebhookTokenRequired,
 		Validator('json', InstatusWebhook),
 		async (ctx) => {
 			const {webhook_id: webhookId, token} = ctx.req.valid('param');
@@ -594,14 +596,14 @@ export function WebhookController(app: HonoApp) {
 		OpenAPI({
 			operationId: 'execute_libredesk_webhook',
 			summary: 'Execute Libredesk webhook',
-			description:
-				'Receives and processes Libredesk help desk webhook events, formatting them as messages in the configured channel.',
+			description: "Posts Libredesk webhook events as messages in the webhook's channel.",
 			responseSchema: null,
 			statusCode: 204,
 			tags: ['Webhooks'],
 		}),
 		Validator('param', WebhookIdTokenParam),
 		Validator('query', WebhookMessageQueryRequest),
+		WebhookTokenRequired,
 		Validator('json', LibredeskWebhook),
 		async (ctx) => {
 			const {webhook_id: webhookId, token} = ctx.req.valid('param');
@@ -622,12 +624,27 @@ export function WebhookController(app: HonoApp) {
 		});
 		return response;
 	});
+	app.post('/webhooks/fluxer-voice', async (ctx) => {
+		const response = await ctx.get('webhookRequestService').handleFluxerVoiceWebhook({
+			body: await ctx.req.text(),
+			authHeader: ctx.req.header('Authorization') ?? undefined,
+		});
+		return response;
+	});
 	app.post('/webhooks/sweego', async (ctx) => {
 		const response = await ctx.get('webhookRequestService').handleSweegoWebhook({
 			body: await ctx.req.text(),
 			webhookId: ctx.req.header('webhook-id') ?? undefined,
 			timestamp: ctx.req.header('webhook-timestamp') ?? undefined,
 			signature: ctx.req.header('webhook-signature') ?? undefined,
+		});
+		return response;
+	});
+	app.post('/webhooks/sendgrid', async (ctx) => {
+		const response = await ctx.get('webhookRequestService').handleSendGridWebhook({
+			body: await ctx.req.text(),
+			timestamp: ctx.req.header('x-twilio-email-event-webhook-timestamp') ?? undefined,
+			signature: ctx.req.header('x-twilio-email-event-webhook-signature') ?? undefined,
 		});
 		return response;
 	});

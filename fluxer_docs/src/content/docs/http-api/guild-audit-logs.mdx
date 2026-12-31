@@ -57,10 +57,10 @@ One change to the guild.
 
 ```json
 {
-  "id": "1501314428688998184",
+  "id": "1501314400000098184",
   "action_type": 24,
-  "user_id": "1489002177550843905",
-  "target_id": "1489002177550843906",
+  "user_id": "1489002100000043905",
+  "target_id": "1489002100000043906",
   "reason": "Nickname violated the rules",
   "changes": [{"key": "nick", "old_value": "spam bot", "new_value": null}]
 }
@@ -84,7 +84,7 @@ Each value is an `action_type`, and the `action_type` query filter takes the sam
 | 22 | MEMBER_BAN_ADD | Ban created or replaced. `target_id` is the user and the option is `delete_message_seconds` |
 | 23 | MEMBER_BAN_REMOVE | Ban removed. `target_id` is the user |
 | 24 | MEMBER_UPDATE | Member changed. `target_id` is the user |
-| 25 | MEMBER_ROLE_UPDATE | One role added to or removed from a member. `target_id` is the user and the option is `role_name` |
+| 25 | MEMBER_ROLE_UPDATE | One role added to or removed from a member. `target_id` is the user and the options are `role_name` and `self_assignable` |
 | 26 | MEMBER_MOVE<sup>3</sup> | Member moved to another voice channel. `target_id` is the user |
 | 27 | MEMBER_DISCONNECT<sup>3</sup> | Member disconnected from voice. `target_id` is the user |
 | 28 | BOT_ADD | Bot added. `target_id` is the user and the option is `temporary` |
@@ -104,6 +104,9 @@ Each value is an `action_type`, and the `action_type` query filter takes the sam
 | 73 | MESSAGE_BULK_DELETE | Messages deleted together. `target_id` is null and the options are `channel_id` and `count` |
 | 74 | MESSAGE_PIN | Message pinned. `target_id` is the message and the options are `channel_id` and `message_id` |
 | 75 | MESSAGE_UNPIN | Message unpinned. `target_id` is the message and the options are `channel_id` and `message_id` |
+| 83 | STAGE_INSTANCE_CREATE | Stage started. `target_id` is the stage instance and the option is `channel_id` |
+| 84 | STAGE_INSTANCE_UPDATE | Stage changed. `target_id` is the stage instance and the option is `channel_id` |
+| 85 | STAGE_INSTANCE_DELETE<sup>6</sup> | Stage ended. `target_id` is the stage instance and the option is `channel_id` |
 | 90 | STICKER_CREATE | Sticker created. `target_id` is the sticker |
 | 91 | STICKER_UPDATE | Sticker changed. `target_id` is the sticker |
 | 92 | STICKER_DELETE | Sticker deleted. `target_id` is the sticker |
@@ -111,6 +114,9 @@ Each value is an `action_type`, and the `action_type` query filter takes the sam
 | 111 | THREAD_UPDATE | Thread changed. `target_id` is the thread and the option is `type` |
 | 112 | THREAD_DELETE | Thread deleted. `target_id` is the thread and the option is `type` |
 | 113 | THREAD_PROMOTE | Thread promoted to a channel with [promote thread](/http-api/threads/#promote-thread-to-channel). `target_id` is the promoted channel, the changes are `type`, `name` and `parent_id`, and the options are `promotion_id` and `source_parent_id`, plus `source_message_id` when the thread was started from a message |
+| 130 | SOUNDBOARD_SOUND_CREATE | Soundboard sound created. `target_id` is the sound |
+| 131 | SOUNDBOARD_SOUND_UPDATE | Soundboard sound changed. `target_id` is the sound |
+| 132 | SOUNDBOARD_SOUND_DELETE | Soundboard sound deleted. `target_id` is the sound |
 
 <sup>1</sup> The options are `id`, `type`, `channel_id` and `role_name`, and `role_name` is recorded only for a role other than `@everyone`
 
@@ -121,6 +127,8 @@ Each value is an `action_type`, and the `action_type` query filter takes the sam
 <sup>4</sup> The options are `max_age`, `max_uses`, `temporary`, `channel_id` and `inviter_id`, and the last two are recorded only when the invite has them
 
 <sup>5</sup> [Follow announcement channel](/http-api/channels/#follow-announcement-channel) records these in the following guild, with `type` `2`
+
+<sup>6</sup> Not recorded when a stage [ends on its own](/http-api/stage-instances/#automatic-end) or its channel is deleted
 
 Deleting a channel deletes its threads and records only CHANNEL_DELETE.
 
@@ -147,6 +155,7 @@ An action records only the options listed for it in [audit actions](#audit-actio
 | source_parent_id | string | The ID of the parent channel a promoted thread was in, on THREAD_PROMOTE |
 | source_message_id | string | The ID of the message a promoted thread was started from, on THREAD_PROMOTE |
 | role_name | string | The name of the role when the entry was written |
+| self_assignable | boolean | Whether the member added or removed the role themselves through self-assignable role sections, present only when true |
 | temporary | boolean | Whether the invite or bot membership is temporary |
 | type | number | The channel type, permission overwrite type or webhook type |
 | uses<sup>2</sup> | number | The use count of the invite |
@@ -209,6 +218,11 @@ Recorded by [GUILD_UPDATE](#audit-actions).
 | disabled_operations<sup>1</sup> | number | The [disabled guild operations](/http-api/guilds/#disabled-guild-operations) mask |
 | member_count<sup>1</sup> | number | The member count |
 | message_history_cutoff | ?ISO8601 timestamp | The message history cutoff |
+| self_assignable_role_ids | array[string] | The IDs of the roles in the [self-assignable role sections](/http-api/guilds/#self-assignable-role-section-object), section by section |
+| self_assignable_role_descriptions | array[string] | The description of each role in the self-assignable role sections, in the same order as `self_assignable_role_ids` |
+| self_assignable_role_section_contents | array[string] | The text of each self-assignable role section, in order |
+| self_assignable_role_section_max_roles | array[integer] | The most roles a member can choose from each self-assignable role section, in order. 0 means no limit |
+| self_assignable_required_role_ids | array[string] | The IDs of the roles members need to see each self-assignable role section, section by section |
 
 <sup>1</sup> Never recorded
 
@@ -234,6 +248,7 @@ Recorded by [CHANNEL_CREATE](#audit-actions), [CHANNEL_UPDATE](#audit-actions) a
 | bitrate | ?number | The voice bitrate in bits per second |
 | rtc_region | ?string | The pinned voice region, or null when the channel is routed automatically |
 | rtc_p2p | boolean | Whether the channel is pinned to peer-to-peer voice |
+| moderators_see_anonymous_votes | boolean | Whether members with `SEE_VOTES_ON_ANONYMOUS_POLLS` can see who voted on anonymous polls sent in the channel |
 | permission_overwrite_count<sup>2</sup> | number | The number of permission overwrites the channel has |
 | flags<sup>3</sup> | number | The [channel flags](/http-api/forums/#channel-flags) of the channel |
 | default_auto_archive_duration<sup>3</sup> | number | The stored default [auto archive duration](/http-api/threads/#auto-archive-durations) |
@@ -309,6 +324,17 @@ Recorded by [MEMBER_MOVE](#audit-actions) and [MEMBER_DISCONNECT](#audit-actions
 | channel_id<sup>1</sup> | string | The ID of the voice channel |
 
 <sup>1</sup> A move has the previous channel as `old_value` and the destination as `new_value`, and a disconnect has only `old_value`
+
+#### Stage instance change fields
+
+Recorded by [STAGE_INSTANCE_CREATE](#audit-actions), [STAGE_INSTANCE_UPDATE](#audit-actions) and [STAGE_INSTANCE_DELETE](#audit-actions).
+
+| Field | Type | Description |
+| --- | --- | --- |
+| id | string | The ID of the stage instance |
+| channel_id | string | The ID of the stage channel |
+| topic | string | The topic of the stage (1-120 characters) |
+| privacy_level | number | The [privacy level](/http-api/stage-instances/#privacy-levels) |
 
 #### Guild ban change fields
 

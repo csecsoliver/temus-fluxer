@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import fluxer_gateway/config/rollout
 import fluxer_gateway/core/channel.{type Channel}
 import fluxer_gateway/core/guild.{type GuildFacts} as core_guild
 import fluxer_gateway/core/id.{type ChannelId, type GuildId, type RoleId}
@@ -12,7 +13,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 
 const disabled_member_list_updates = 64
@@ -26,11 +27,19 @@ pub type GuildData {
     channel_patches: Dict(Int, Dict(String, RawJson)),
     emojis: RawJson,
     stickers: RawJson,
+    soundboard_sounds: RawJson,
   )
 }
 
 pub type Loaded {
-  Loaded(data: GuildData, members: List(Member))
+  Loaded(data: GuildData, members: List(Member), voice_states: List(BitArray))
+}
+
+@external(erlang, "erlang", "tuple_size")
+fn loaded_size(loaded: Loaded) -> Int
+
+pub fn is_current(loaded: Loaded) -> Bool {
+  loaded_size(loaded) == 4
 }
 
 pub fn guild_id(data: GuildData) -> GuildId {
@@ -101,6 +110,36 @@ pub fn channels_json(data: GuildData, channels: List(Channel)) -> Json {
   json.array(channels, fn(row) { raw_json.to_json(channel_wire(data, row)) })
 }
 
+pub fn soundboard_visible(data: GuildData) -> Bool {
+  rollout.soundboard_guild(guild_id(data), core_guild.features(data.facts))
+}
+
+pub fn visible_soundboard_sounds(data: GuildData) -> Option(RawJson) {
+  case soundboard_visible(data) {
+    True -> Some(data.soundboard_sounds)
+    False -> None
+  }
+}
+
+pub fn soundboard_sounds_or_empty(data: GuildData) -> RawJson {
+  visible_soundboard_sounds(data)
+  |> option.lazy_unwrap(fn() { raw_json.wrap(<<"[]">>) })
+}
+
+pub fn soundboard_sounds_fields(data: GuildData) -> List(#(String, Json)) {
+  case visible_soundboard_sounds(data) {
+    None -> []
+    Some(visible) ->
+      case raw_json.items(visible) {
+        Ok([_, ..]) -> [
+          #("soundboard", json.bool(True)),
+          #("soundboard_sounds", raw_json.to_json(visible)),
+        ]
+        _ -> [#("soundboard", json.bool(True))]
+      }
+  }
+}
+
 pub fn properties_json(data: GuildData, extra: List(#(String, Json))) -> Json {
   let keys = list.map(extra, fn(pair) { pair.0 })
   data.properties
@@ -126,10 +165,6 @@ pub fn decoded_property(
 
 pub fn updates_enabled(data: GuildData) -> Bool {
   !operation_disabled(data, disabled_member_list_updates)
-}
-
-pub fn diff_ops_enabled(data: GuildData) -> Bool {
-  core_guild.has_feature(data.facts, "MEMBER_LIST_DIFF_OPS")
 }
 
 pub fn operation_disabled(data: GuildData, bit: Int) -> Bool {

@@ -2,6 +2,8 @@
 
 import type {Channel} from '@app/features/channel/models/Channel';
 import * as NicknameUtils from '@app/features/user/utils/NicknameUtils';
+import {isTrackReference, type TrackReferenceOrPlaceholder, useTracks} from '@app/features/voice/call/CallHooks';
+import {type Room, RoomEvent, type Track} from '@app/features/voice/call/CallModel';
 import {StreamFocusHeaderInfo} from '@app/features/voice/components/StreamFocusHeaderInfo';
 import {getStreamKey} from '@app/features/voice/components/StreamKeys';
 import {useStreamSpectators} from '@app/features/voice/components/useStreamSpectators';
@@ -10,14 +12,13 @@ import {
 	useVoiceParticipantAvatarEntries,
 	type VoiceParticipantAvatarEntry,
 } from '@app/features/voice/components/VoiceParticipantAvatarList';
+import {withVoiceRoomScope} from '@app/features/voice/components/VoiceRoomScope';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
 import ScreenSharePublicationMigration from '@app/features/voice/engine/ScreenSharePublicationMigration';
 import {useStoreVersion} from '@app/features/voice/engine/Store';
 import {asVoiceTrackSource, VoiceTrackSource} from '@app/features/voice/engine/VoiceTrackSource';
 import VoiceCallLayout, {type PinnedParticipantSource} from '@app/features/voice/state/VoiceCallLayout';
 import {parseVoiceParticipantIdentity} from '@app/features/voice/utils/VoiceParticipantIdentity';
-import {isTrackReference, type TrackReferenceOrPlaceholder, useTracks} from '@livekit/components-react';
-import {type Room, RoomEvent, type Track} from 'livekit-client';
 import {observer} from 'mobx-react-lite';
 import {useMemo} from 'react';
 
@@ -146,7 +147,7 @@ const CompactVoiceCallStreamHeaderInfoContent = observer(function CompactVoiceCa
 	);
 });
 
-export const CompactVoiceCallStreamHeaderInfo = observer(function CompactVoiceCallStreamHeaderInfo({
+const CompactVoiceCallStreamHeaderInfoUnscoped = observer(function CompactVoiceCallStreamHeaderInfo({
 	channel,
 	enabled,
 	onOpenChange,
@@ -194,3 +195,5 @@ export const CompactVoiceCallStreamHeaderInfo = observer(function CompactVoiceCa
 		/>
 	);
 });
+
+export const CompactVoiceCallStreamHeaderInfo = withVoiceRoomScope(CompactVoiceCallStreamHeaderInfoUnscoped);

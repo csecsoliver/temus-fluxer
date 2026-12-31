@@ -8,7 +8,9 @@ import {Steps, Tabs, TabItem} from '@astrojs/starlight/components';
 
 Every Fluxer instance comes with one LiveKit voice server inside it. You can add more, near people elsewhere or on machines with spare CPU and bandwidth.
 
-## Plain LiveKit
+Self-hosted voice runs on LiveKit. The Fluxer voice server isn't available for self-hosting yet.
+
+## <span id="without-rexctl"></span>Plain LiveKit
 
 A voice server is plain [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/) with a config Fluxer writes. Run one of these commands where Fluxer runs. It registers the server with your instance and prints its LiveKit config.
 
@@ -79,9 +81,9 @@ Keep the config private, because it has the server's key and secret. It also tel
 
 </Steps>
 
-## With rexctl on another machine
+## <span id="on-another-machine"></span>With rexctl on another machine
 
-`rexctl voice join` sets this up for you, with the certificate, the firewall and upgrades.
+`rexctl voice join` sets this up for you, with the certificate, the firewall and upgrades. To use it:
 
 <Steps>
 
@@ -99,7 +101,7 @@ Keep the config private, because it has the server's key and secret. It also tel
    curl -fsSL https://fluxer.dev/install.sh | sh -s -- voice chat.example.com fvj_...
    ```
 
-   rexctl opens the ports in ufw or firewalld, gets a certificate and tests the server. When a step fails, run the same command again.
+   rexctl opens the ports in ufw or firewalld, gets a certificate and tests the server. When a step fails, rexctl takes out what it started, so run the same command again.
 
 </Steps>
 
@@ -109,7 +111,7 @@ Whoever runs a voice server can record the calls that go through it.
 Give join tokens only to machines you trust.
 :::
 
-### Where it runs
+### <span id="regions-and-placement"></span>Where it runs
 
 | Machine | How the voice server runs |
 | --- | --- |
@@ -132,13 +134,13 @@ sysctl net.ipv4.ip_unprivileged_port_start
 
 If not, pass `--no-edge` and [use your own proxy](#a-voice-machine-with-its-own-web-server).
 
-### Upgrades
+### <span id="upgrade"></span>Upgrades
 
 On a voice machine, `rexctl status`, `logs`, `restart` and `doctor` work for the servers there. A voice machine doesn't upgrade with the Fluxer machine, so run `rexctl upgrade` or `rexctl auto-upgrade on` there as well.
 
 An upgrade drains every server on the machine and waits up to 15 minutes for calls to end. It then moves the machine to your instance's release.
 
-### Older voice machines
+### <span id="machines-that-joined-before"></span>Older voice machines
 
 Voice machines set up with an older rexctl run each server in its own Docker container, and keep doing so. To move one to systemd or to one container, run one of these on it.
 
@@ -164,15 +166,21 @@ It helps most when you give it a second public address with `--ip`.
 
 Open the ports it prints in your provider's firewall as well. Its test can't see that firewall.
 
-## Hostnames
+## <span id="hostnames-and-certificates"></span>Hostnames
 
 Without a hostname, a joined server uses the machine's IPv4 address with a short-lived certificate. To use a hostname, point its `A` and `AAAA` records at the machine and pass `--hostname`, or switch later with `rexctl voice hostname <id> <host>`. On Cloudflare, set the record to "DNS only". Every server on one voice machine uses the same address.
 
-## IPv6
+## Tunnels and proxies
+
+A tunnel, such as Cloudflare Tunnel, or a proxy, such as Cloudflare's, passes signalling, the WebSocket an app opens to set up a call. It never passes call audio or video. Media goes from apps directly to the voice server on its media ports, so those ports have to be open to the internet on the machine that runs the server. LiveKit gives apps its public IP address for media, so its endpoint can be behind a proxy. `rexctl voice add` refuses to add a server while Fluxer runs through a tunnel, unless you pass `--force`.
+
+Each call runs on one voice server, and the audio, video and screen shares of everyone in it go through that server. Fluxer works only with voice servers you run. Hosted media services can't take their place.
+
+## <span id="machines-with-ipv4-and-ipv6"></span><span id="machines-with-only-ipv6"></span><span id="callers-with-only-ipv4"></span>IPv6
 
 A voice machine under systemd or in one container offers IPv4 and IPv6 when it has both. Callers with IPv6 only need an `AAAA` record for the voice machine's hostname.
 
-## TURN servers
+## <span id="networks-a-voice-server-cant-serve"></span>TURN servers
 
 A TURN server relays calls for people who can't connect to a voice server directly. Fluxer doesn't run one. Add yours with the `FLUXER_LIVEKIT_TURN_SERVERS` [setting](/operator/settings/#fluxer_livekit_turn_servers), or with rexctl on the Fluxer machine, and every voice server of your instance gives it to apps.
 
@@ -200,7 +208,7 @@ A machine behind CGNAT usually can't take calls.
 
 On the Fluxer machine, `rexctl voice test <id>` joins a throwaway room on a server from outside. It reports whether UDP and TCP each connect.
 
-## A voice machine with its own web server
+## <span id="machines-with-something-else-on-ports-80-and-443"></span>A voice machine with its own web server
 
 When nginx, another program or a Fluxer instance on the same machine has ports 80 and 443, pass `--no-edge` and your proxy's address.
 
@@ -226,7 +234,7 @@ Point the proxy at this machine's own address, such as `192.168.1.20:7880`, not 
 
 ## The built-in voice server
 
-The built-in voice server is the LiveKit server inside Fluxer. Settings and rexctl call it the bundled voice server. Each time Fluxer starts, it adds the server as `default-server-1` in the region `default`, and creates that region first when it's missing. Regions and servers you added stay as they are. When `FLUXER_LIVEKIT_DEFAULT_REGION` has another region ID, Fluxer uses that ID in place of `default`.
+The built-in voice server is the LiveKit server inside Fluxer. Settings and rexctl call it the bundled voice server. Each time Fluxer starts, it adds the server as `default-server-1` in the region `default`, and creates that region first when it's missing. Regions and servers you added stay as they are. When one of your servers already has the address or the API key of the built-in voice server, Fluxer adds nothing. When `FLUXER_LIVEKIT_DEFAULT_REGION` has another region ID, Fluxer uses that ID in place of `default`.
 
 `rexctl voice list` shows the server with the ID `default-server-1`, the region `default` and the endpoint `wss://<your domain>/livekit`. After a move from the older layout, the regions and servers you had before the move stay in the list next to it.
 
@@ -238,14 +246,46 @@ When you delete the built-in server or its region in the admin panel, calls can'
 
 Set `FLUXER_LIVEKIT_BUNDLED=false`, or run `rexctl config set voice.bundled false`. Calls then go only to the servers you add, and can't start until you add one. `FLUXER_LIVEKIT_ENABLED=false` turns calls off.
 
-## Look after servers
+## Stage channels
+
+Stage channels use the same voice servers as calls. Turn them on under "Stage channels" on the "Instance Config" page of the admin panel.
+
+Without the stage relay, every listener joins the stage's own voice room. It holds the larger of "Listeners in the main room" and "Listeners per audience room", 1,000 with the default limits. Further listeners are told the stage is full. With only the built-in voice server, raise those limits for larger stages.
+
+The stage relay copies what speakers say into audience rooms, which can be on other voice servers, so one stage can use several machines. Fluxer doesn't start the relay. To run it next to the single container, add it to `compose.yaml`.
+
+```yaml
+  stage-relay:
+    image: ghcr.io/fluxerapp/fluxer-stage-relay:latest
+    restart: unless-stopped
+    env_file: stage-relay.env
+```
+
+Make a secret with `openssl rand -hex 32` and put it in both files.
+
+```sh title="stage-relay.env"
+FLUXER_STAGE_RELAY_SECRET=<secret>
+```
+
+```sh title="fluxer.env"
+FLUXER_VOICE_STAGE_RELAY_URL=http://stage-relay:8080
+FLUXER_VOICE_STAGE_RELAY_SECRET=<secret>
+```
+
+Run `docker compose up -d`, then turn on "Spread large audiences over audience rooms through the relay" under "Stage channels". While the relay is down, Fluxer keeps every listener in the main room.
+
+The relay joins each voice server the way an app does, through its public endpoint and call ports. Its own port only needs to be open to Fluxer. It serves Prometheus metrics at `/_metrics` on port 9090, or on `FLUXER_STAGE_RELAY_METRICS_PORT`.
+
+A relay that gets a stop signal keeps forwarding for up to 30 seconds, or `FLUXER_STAGE_RELAY_DRAIN_SECONDS`, while Fluxer moves its stages to another relay. To run more than one relay, give each its own address and list them all in `FLUXER_VOICE_STAGE_RELAY_URL`, separated by commas. Don't put several relays behind one address, because each stage has to go to the same relay every time. On a systemd install or another machine, run the same image or build `fluxer_stage_relay` from the source tree, and set `FLUXER_VOICE_STAGE_RELAY_URL` to its address.
+
+## <span id="check-a-server"></span><span id="stop-restart-and-back-up"></span><span id="remove-a-server"></span>Look after servers
 
 | Command | What it does |
 | --- | --- |
 | `rexctl voice list` | Shows every server |
 | `rexctl doctor` | Checks the servers and says how to fix what it finds |
 | [`rexctl voice drain`, `resync` and `set`](/operator/rexctl/#rexctl-voice) | Change one server |
-| `rexctl voice remove <id>` | On the machine that runs the server, drains it, unregisters it and deletes it |
+| `rexctl voice remove <id>` | On the machine that runs the server, drains it, unregisters it and deletes it. rexctl keeps the machine's certificate for 7 days, so a join with the same hostname in that time doesn't ask Let's Encrypt for a new one. `rexctl uninstall` deletes it unless you pass `--keep-data` |
 | `rexctl voice remove <id> --forget` | On the Fluxer machine, removes a plain LiveKit server or one on a machine that's gone |
 
 Bot protection, such as Cloudflare's, has to let voice machines through to `/`, `/.well-known/fluxer`, `/api/voice/` and `/api/webhooks/livekit`.

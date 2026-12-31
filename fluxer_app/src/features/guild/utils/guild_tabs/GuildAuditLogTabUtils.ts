@@ -38,10 +38,16 @@ const targetTypeMap: Partial<Record<AuditLogActionType, AuditLogTargetType>> = {
 	[AuditLogActionType.STICKER_CREATE]: AuditLogTargetType.STICKER,
 	[AuditLogActionType.STICKER_UPDATE]: AuditLogTargetType.STICKER,
 	[AuditLogActionType.STICKER_DELETE]: AuditLogTargetType.STICKER,
+	[AuditLogActionType.SOUNDBOARD_SOUND_CREATE]: AuditLogTargetType.SOUNDBOARD_SOUND,
+	[AuditLogActionType.SOUNDBOARD_SOUND_UPDATE]: AuditLogTargetType.SOUNDBOARD_SOUND,
+	[AuditLogActionType.SOUNDBOARD_SOUND_DELETE]: AuditLogTargetType.SOUNDBOARD_SOUND,
 	[AuditLogActionType.MESSAGE_DELETE]: AuditLogTargetType.MESSAGE,
 	[AuditLogActionType.MESSAGE_BULK_DELETE]: AuditLogTargetType.MESSAGE,
 	[AuditLogActionType.MESSAGE_PIN]: AuditLogTargetType.MESSAGE,
 	[AuditLogActionType.MESSAGE_UNPIN]: AuditLogTargetType.MESSAGE,
+	[AuditLogActionType.STAGE_INSTANCE_CREATE]: AuditLogTargetType.CHANNEL,
+	[AuditLogActionType.STAGE_INSTANCE_UPDATE]: AuditLogTargetType.CHANNEL,
+	[AuditLogActionType.STAGE_INSTANCE_DELETE]: AuditLogTargetType.CHANNEL,
 	[AuditLogActionType.THREAD_CREATE]: AuditLogTargetType.CHANNEL,
 	[AuditLogActionType.THREAD_UPDATE]: AuditLogTargetType.CHANNEL,
 	[AuditLogActionType.THREAD_DELETE]: AuditLogTargetType.CHANNEL,
@@ -60,10 +66,12 @@ const createActions = new Set<AuditLogActionType>([
 	AuditLogActionType.WEBHOOK_CREATE,
 	AuditLogActionType.EMOJI_CREATE,
 	AuditLogActionType.STICKER_CREATE,
+	AuditLogActionType.SOUNDBOARD_SOUND_CREATE,
 	AuditLogActionType.BOT_ADD,
 	AuditLogActionType.MESSAGE_PIN,
 	AuditLogActionType.THREAD_CREATE,
 	AuditLogActionType.THREAD_PROMOTE,
+	AuditLogActionType.STAGE_INSTANCE_CREATE,
 ]);
 const updateActions = new Set<AuditLogActionType>([
 	AuditLogActionType.GUILD_UPDATE,
@@ -76,9 +84,11 @@ const updateActions = new Set<AuditLogActionType>([
 	AuditLogActionType.WEBHOOK_UPDATE,
 	AuditLogActionType.EMOJI_UPDATE,
 	AuditLogActionType.STICKER_UPDATE,
+	AuditLogActionType.SOUNDBOARD_SOUND_UPDATE,
 	AuditLogActionType.MEMBER_MOVE,
 	AuditLogActionType.MEMBER_DISCONNECT,
 	AuditLogActionType.THREAD_UPDATE,
+	AuditLogActionType.STAGE_INSTANCE_UPDATE,
 ]);
 
 export function getActionKind(actionType: AuditLogActionType): AuditLogActionKind {

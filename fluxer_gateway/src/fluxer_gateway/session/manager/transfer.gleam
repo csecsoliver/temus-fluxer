@@ -257,11 +257,7 @@ fn await_located(
   }
 }
 
-pub fn push(
-  target: Node,
-  outgoing: Seed,
-  speaks_moves: Bool,
-) -> Result(Pushed, Nil) {
+pub fn push(target: Node, outgoing: Seed, epoch: Int) -> Result(Pushed, Nil) {
   let key = session.session_id_to_string(outgoing.id)
   let nonce = unique_integer()
   let deadline = clock.deadline_in(push_timeout_ms())
@@ -270,7 +266,7 @@ pub fn push(
     remote.send_named(
       target,
       names.transfer(),
-      Receive(seed.for_peer(outgoing, speaks_moves), nonce, reply),
+      Receive(seed.for_peer(outgoing, epoch), nonce, reply),
     )
   {
     Error(_) -> Error(Nil)

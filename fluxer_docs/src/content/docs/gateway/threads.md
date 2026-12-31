@@ -11,7 +11,7 @@ Fluxer sends [thread](/http-api/threads/) changes, thread member lists and forum
 | Value | Name | Description |
 | --- | --- | --- |
 | 1 &lt;&lt; 2 | CHANNEL_THREADS | The client can parse thread, forum and media channels |
-| 1 &lt;&lt; 4 | THREAD_PROMOTION | The client can apply a thread's [promotion](/gateway/events/#thread-promoted) into a channel |
+| 1 &lt;&lt; 16 | THREAD_PROMOTION | The client can apply a thread's [promotion](/gateway/events/#thread-promoted) into a channel |
 
 Set them in the [session flags](/gateway/commands/#session-flags) of Identify. A user session without `CHANNEL_THREADS` gets no thread, forum or media channels, no thread messages and none of the events on this page. Its channels and messages have no thread fields, and its permission values have the [thread permissions](/http-api/permissions/#feature-gated-permission-bits) cleared.
 
@@ -150,9 +150,9 @@ Each forum unread request object has `thread_id` and an optional `ack_message_id
 {
   "op": 28,
   "d": {
-    "guild_id": "1189375284394692608",
-    "channel_id": "1189375284394692700",
-    "threads": [{"thread_id": "1189375284394692800", "ack_message_id": "1189375284394692900"}]
+    "guild_id": "1189375200000092608",
+    "channel_id": "1189375200000092700",
+    "threads": [{"thread_id": "1189375200000092800", "ack_message_id": "1189375200000092900"}]
   }
 }
 ```

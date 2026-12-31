@@ -22,6 +22,9 @@ func (composeSettings) Supports(key string) (bool, string) {
 	if key == settings.DataFolder {
 		return false, key + " only changes Fluxer in one container. To keep the data on another disk after the move to one container, pass --data-folder to rexctl migrate."
 	}
+	if key == settings.ImageRepository || key == settings.TempMemory {
+		return false, key + " only changes Fluxer in one container. Move to one container first with rexctl migrate --to docker."
+	}
 	if slices.Contains(settings.ContainerNetworkKeys, key) {
 		return false, key + " only changes Fluxer in one container. In this layout, add the network to " + instance.CustomCompose + " instead."
 	}
@@ -62,11 +65,7 @@ func (s composeSettings) Apply(ctx context.Context, step *ui.Step, p *deploy.Pre
 				return proj.Logs(context.WithoutCancel(ctx), engine.LogsOptions{Tail: startLogLines, Stdout: w})
 			})
 		},
-		OnEvent: func(ev engine.Event) {
-			if ev.Text != "" && step != nil {
-				step.Log(ev.ID + " " + ev.Text)
-			}
-		},
+		OnEvent: stepEvents(step),
 	}
 	change, err := deploy.SetPrepared(ctx, inst, e, p, opts)
 	if err != nil {

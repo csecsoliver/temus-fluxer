@@ -4,11 +4,14 @@ import type {UserID} from '@app/api/BrandedTypes';
 import {Config} from '@app/api/Config';
 import {getContentMessage} from '@app/api/content_i18n/ContentI18n';
 import type {UserRow} from '@app/api/database/types/UserTypes';
+import {askExtensionsAboutCheckout} from '@app/api/extension/ExtensionLifecycle';
 import {Logger} from '@app/api/Logger';
+import {getBillingRepository} from '@app/api/middleware/ServiceRegistry';
 import {getPaymentDisputeRepository} from '@app/api/middleware/ServiceSingletons';
 import type {User} from '@app/api/models/User';
 import {assertNoOpenPaymentDispute} from '@app/api/payment_disputes/PaymentDisputeReviews';
-import type {StoreEntitlementService} from '@app/api/store_billing/StoreEntitlementService';
+import {findActiveSubscriptionSource} from '@app/api/premium/PremiumSources';
+import {assertPurchaseNotHeld} from '@app/api/premium/PurchaseHold';
 import {getBillingBranding} from '@app/api/stripe/BillingBranding';
 import {getEffectiveBillingConfig, isCurrentCatalogPriceId} from '@app/api/stripe/BillingConfigCache';
 import type {DistributionPriceSync} from '@app/api/stripe/DistributionPriceSync';
@@ -25,7 +28,11 @@ import {
 } from '@app/api/stripe/DistributionPricing';
 import type {ProductInfo, ProductRegistry} from '@app/api/stripe/ProductRegistry';
 import {getStripeCheckoutLocale} from '@app/api/stripe/StripeCheckoutLocale';
-import {ensureStripeCustomer, isStripeResourceMissingError} from '@app/api/stripe/StripeCustomer';
+import {
+	ensureStripeCustomer,
+	findStripeCustomerCurrency,
+	isStripeResourceMissingError,
+} from '@app/api/stripe/StripeCustomer';
 import {getPortalConfigurationId} from '@app/api/stripe/StripePortalConfiguration';
 import {getCachedStripePriceSummary, type StripePriceSummary} from '@app/api/stripe/StripePriceSummaryCache';
 import {
@@ -39,14 +46,18 @@ import {
 	getSubscriptionStartDate,
 } from '@app/api/stripe/StripeSubscriptionPeriod';
 import {extractId} from '@app/api/stripe/StripeUtils';
+import {GIFT_LINKS_METADATA_KEY, GIFT_QUANTITY_METADATA_KEY} from '@app/api/stripe/services/GiftCodeMinting';
 import {resolvePurchaseEligibility} from '@app/api/user/AccountTier';
 import {shiftGiftExtensionPastPremiumUntil} from '@app/api/user/GiftExtensionShift';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
-import {type Currency, isLocalizedCurrency, shouldDisableAdaptivePricing} from '@app/api/utils/CurrencyUtils';
+import {type Currency, getAdaptivePricingParams, isDefaultCurrency} from '@app/api/utils/CurrencyUtils';
 import {type PurchaseBlockedReason, PurchaseBlockedReasons} from '@fluxer/constants/src/AccountTierConstants';
 import {isEuEeaCountryCode} from '@fluxer/constants/src/EuropeanEconomicArea';
 import {PremiumFlags, UserPremiumTypes} from '@fluxer/constants/src/UserConstants';
+import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
 import {PurchaseEmailVerificationRequiredError} from '@fluxer/errors/src/domains/auth/EmailVerificationRequiredError';
+import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
+import {ServiceUnavailableError} from '@fluxer/errors/src/domains/core/ServiceUnavailableError';
 import {PremiumPurchaseBlockedError} from '@fluxer/errors/src/domains/payment/PremiumPurchaseBlockedError';
 import {StripeError} from '@fluxer/errors/src/domains/payment/StripeError';
 import {StripeInvalidProductConfigurationError} from '@fluxer/errors/src/domains/payment/StripeInvalidProductConfigurationError';
@@ -65,7 +76,9 @@ export const EU_WITHDRAWAL_WAIVER_TEXT_VERSION = '2026-10-30-pro-rata';
 
 type CheckoutSessionCreateParams = Stripe.Checkout.SessionCreateParams;
 type CheckoutSessionMode = CheckoutSessionCreateParams['mode'];
-type CheckoutSessionPaymentMethodType = NonNullable<CheckoutSessionCreateParams['payment_method_types']>[number];
+type CheckoutSessionPaymentMethodType = NonNullable<
+	CheckoutSessionCreateParams['allowed_payment_method_types']
+>[number];
 type StripeCheckoutSessionPaymentMethodOptions = NonNullable<CheckoutSessionCreateParams['payment_method_options']>;
 type StripeCheckoutSessionPixOptions = NonNullable<StripeCheckoutSessionPaymentMethodOptions['pix']>;
 
@@ -99,19 +112,17 @@ export interface CreateCheckoutSessionParams {
 	countryCode?: string;
 	clientGeoipCountryCode?: string | null;
 	purchaseGeoipCountryCode?: string | null;
-	euWithdrawalWaiverAccepted?: boolean;
+	consentAccepted?: boolean;
 	paymentMethod?: CheckoutPaymentMethod;
 	isBusiness?: boolean;
-	cnpj?: string;
+	taxId?: string;
 	distribution?: string;
 	distributionToken?: string;
+	quantity?: number;
+	giftLinks?: boolean;
 }
 
 const PIX_UPI_MANDATE_HEADROOM_MULTIPLIER = 1.25;
-
-const LOCAL_PAYMENT_METHOD_BY_CURRENCY: Partial<Record<Currency, CheckoutPaymentMethod>> = {
-	BRL: 'pix',
-};
 
 interface EuWithdrawalWaiverContext {
 	accepted: boolean;
@@ -125,7 +136,7 @@ const PURCHASE_BLOCKED_ERRORS: Record<PurchaseBlockedReason, () => FluxerError> 
 	[PurchaseBlockedReasons.EMAIL_UNVERIFIED]: () => new PurchaseEmailVerificationRequiredError(),
 };
 
-export function assertUserCanPurchase(user: User): void {
+function assertUserCanPurchase(user: User): void {
 	const eligibility = resolvePurchaseEligibility(user);
 	if (!eligibility.allowed) {
 		throw PURCHASE_BLOCKED_ERRORS[eligibility.blocked]();
@@ -159,35 +170,44 @@ function termsAcceptanceMessage(
 	return getContentMessage('billing.terms_checkout', locale, {terms_url: branding.termsUrl});
 }
 
+function resolveCheckoutNotice(
+	notices: Record<string, string>,
+	countryCode: string | null,
+	renews: boolean,
+): string | null {
+	const mode = renews ? 'subscription' : 'payment';
+	const keys = countryCode ? [`${countryCode}.${mode}`, countryCode, `*.${mode}`, '*'] : [`*.${mode}`, '*'];
+	for (const key of keys) {
+		const notice = notices[key];
+		if (notice) return notice;
+	}
+	return null;
+}
+
 function checkoutCustomText({
 	termsConsentRequired,
+	termsAcceptance,
+	checkoutNotices,
 	countryCode,
-	brazilConsumer,
 	renews,
 	gift,
 	locale,
 	branding,
 }: {
 	termsConsentRequired: boolean;
+	termsAcceptance: string | undefined;
+	checkoutNotices: Record<string, string>;
 	countryCode: string | null;
-	brazilConsumer: boolean;
 	renews: boolean;
 	gift: boolean;
 	locale: string | null;
 	branding: {productName: string; premiumName: string; termsUrl: string};
 }): Pick<CheckoutSessionCreateParams, 'custom_text'> {
 	const acceptance = termsConsentRequired
-		? {message: termsAcceptanceMessage(brazilConsumer ? null : countryCode, gift, locale, branding)}
+		? {message: termsAcceptance ?? termsAcceptanceMessage(countryCode, gift, locale, branding)}
 		: null;
-	const submit =
-		brazilConsumer && !Config.instance.selfHosted
-			? {
-					message: getContentMessage(
-						renews ? 'billing.brazil_withdrawal_checkout_subscription_v2' : 'billing.brazil_withdrawal_checkout_v2',
-						locale,
-					),
-				}
-			: null;
+	const notice = resolveCheckoutNotice(checkoutNotices, countryCode, renews);
+	const submit = notice ? {message: notice} : null;
 	if (!acceptance && !submit) {
 		return {};
 	}
@@ -199,13 +219,26 @@ function checkoutCustomText({
 	};
 }
 
+function euWithdrawalWaiverMetadata(context: EuWithdrawalWaiverContext, proRata: boolean): Record<string, string> {
+	return {
+		eu_withdrawal_waiver_required: context.required ? 'true' : 'false',
+		eu_withdrawal_waiver_accepted: context.accepted ? 'true' : 'false',
+		...(context.acceptedAt ? {eu_withdrawal_waiver_accepted_at: context.acceptedAt.toISOString()} : {}),
+		eu_withdrawal_waiver_text_version: EU_WITHDRAWAL_WAIVER_TEXT_VERSION,
+		...(proRata ? {withdrawal_pro_rata: 'true'} : {}),
+	};
+}
+
+function blockingProvider(provider: string | null): 'stripe' | 'app_store' | 'google_play' | undefined {
+	return provider === 'stripe' || provider === 'app_store' || provider === 'google_play' ? provider : undefined;
+}
+
 export class StripeCheckoutService {
 	constructor(
 		private stripe: Stripe | null,
 		private userRepository: UserRepository,
 		private productRegistry: ProductRegistry,
 		private cacheService: ICacheService,
-		private storeEntitlementService: StoreEntitlementService | null = null,
 		private distributionPriceSync: DistributionPriceSync | null = null,
 	) {}
 
@@ -216,13 +249,16 @@ export class StripeCheckoutService {
 		countryCode,
 		clientGeoipCountryCode,
 		purchaseGeoipCountryCode,
-		euWithdrawalWaiverAccepted,
+		consentAccepted,
 		paymentMethod = 'card',
 		isBusiness = false,
-		cnpj,
+		taxId,
 		distribution,
 		distributionToken,
+		quantity,
+		giftLinks = false,
 	}: CreateCheckoutSessionParams): Promise<string> {
+		const giftQuantity = this.resolveGiftQuantity(isGift, quantity);
 		const basePriceId = this.productRegistry.getBasePriceId(requestedPriceId);
 		const {customerId, productInfo, user} = await this.prepareCheckoutContext({
 			userId,
@@ -237,23 +273,45 @@ export class StripeCheckoutService {
 			distribution,
 			distributionToken,
 		});
-		const priceId = distributionSale?.priceId ?? basePriceId;
 		const isRecurringSubscription = this.productRegistry.isRecurringSubscription(productInfo);
-		const checkoutMode: CheckoutSessionMode = isRecurringSubscription ? 'subscription' : 'payment';
-		const effectivePaymentMethod =
-			this.resolveRequiredLocalPaymentMethod({productInfo, isGift, isRecurringSubscription}) ?? paymentMethod;
-		this.assertPaymentMethodCompatibility({
-			paymentMethod: effectivePaymentMethod,
-			productInfo,
-			isGift,
-			userId,
-			priceId,
-		});
+		const billing = getEffectiveBillingConfig();
 		const waiverContext = this.resolveEuWithdrawalWaiverContext({
 			countryCode,
 			clientGeoipCountryCode,
 			purchaseGeoipCountryCode,
-			euWithdrawalWaiverAccepted,
+			consentAccepted,
+		});
+		const buyerCountryCode = waiverContext.effectiveCountryCode;
+		const branding = await getBillingBranding();
+		const extensionAnswer = await askExtensionsAboutCheckout({
+			userId,
+			productSlot: productInfo.type,
+			currency: productInfo.currency,
+			country: countryCode?.toUpperCase() ?? purchaseGeoipCountryCode?.toUpperCase() ?? null,
+			buyerCountry: buyerCountryCode,
+			platform: null,
+			distribution: distribution ?? null,
+			gift: isGift,
+			renews: isRecurringSubscription,
+			business: isBusiness,
+			taxId: taxId ?? null,
+			consentAccepted: consentAccepted === true,
+			termsConsentRequired: billing.termsConsentRequired,
+			termsUrl: branding.termsUrl,
+			locale: user.locale,
+		});
+		const priceId =
+			this.resolveExtensionPrice(extensionAnswer.price_id, productInfo) ?? distributionSale?.priceId ?? basePriceId;
+		const checkoutMode: CheckoutSessionMode = isRecurringSubscription ? 'subscription' : 'payment';
+		const allowedPaymentMethods = isRecurringSubscription
+			? (getEffectiveBillingConfig().paymentMethods[productInfo.currency] ?? null)
+			: null;
+		const effectivePaymentMethod = this.resolveEffectivePaymentMethod(paymentMethod, allowedPaymentMethods);
+		this.assertPaymentMethodCompatibility({
+			paymentMethod: effectivePaymentMethod,
+			allowedPaymentMethods,
+			userId,
+			priceId,
 		});
 		const paymentMethodOptions = isGift
 			? undefined
@@ -263,12 +321,10 @@ export class StripeCheckoutService {
 					paymentMethod: effectivePaymentMethod,
 					priceId,
 				});
-		const paymentMethodTypes = this.resolvePaymentMethodTypes(effectivePaymentMethod);
-		const branding = await getBillingBranding();
-		const billing = getEffectiveBillingConfig();
-		const brazil = waiverContext.effectiveCountryCode === 'BR' || productInfo.currency === 'BRL';
-		const brazilBusiness = brazil && isBusiness && cnpj !== undefined;
+		const paymentMethodTypes = this.resolvePaymentMethodTypes(effectivePaymentMethod, allowedPaymentMethods);
 		const checkoutMetadata = {
+			...(extensionAnswer.metadata ??
+				euWithdrawalWaiverMetadata(waiverContext, billing.termsConsentRequired && waiverContext.required)),
 			user_id: userId.toString(),
 			price_id: priceId,
 			product_type: productInfo.type,
@@ -277,15 +333,10 @@ export class StripeCheckoutService {
 			...(countryCode ? {country_code: countryCode.toUpperCase()} : {}),
 			...(purchaseGeoipCountryCode ? {purchase_geoip_country_code: purchaseGeoipCountryCode.toUpperCase()} : {}),
 			...(clientGeoipCountryCode ? {purchase_client_country_code: clientGeoipCountryCode.toUpperCase()} : {}),
-			eu_withdrawal_waiver_required: waiverContext.required ? 'true' : 'false',
-			eu_withdrawal_waiver_accepted: waiverContext.accepted ? 'true' : 'false',
-			...(waiverContext.acceptedAt ? {eu_withdrawal_waiver_accepted_at: waiverContext.acceptedAt.toISOString()} : {}),
-			eu_withdrawal_waiver_text_version: EU_WITHDRAWAL_WAIVER_TEXT_VERSION,
-			...(brazil ? {withdrawal_country: 'BR'} : {}),
-			...(brazilBusiness ? {cnpj} : {}),
-			...(billing.termsConsentRequired && !brazil && waiverContext.required ? {withdrawal_pro_rata: 'true'} : {}),
 			payment_method: effectivePaymentMethod,
 			...(distributionSale ? distributionMetadata(distributionSale.sale) : {}),
+			...(giftQuantity > 1 ? {[GIFT_QUANTITY_METADATA_KEY]: giftQuantity.toString()} : {}),
+			...(isGift && giftLinks ? {[GIFT_LINKS_METADATA_KEY]: 'true'} : {}),
 		};
 		const checkoutParams: CheckoutSessionCreateParams = {
 			customer: customerId,
@@ -295,8 +346,9 @@ export class StripeCheckoutService {
 			...(billing.termsConsentRequired ? {consent_collection: {terms_of_service: 'required'}} : {}),
 			...checkoutCustomText({
 				termsConsentRequired: billing.termsConsentRequired,
-				countryCode: waiverContext.effectiveCountryCode,
-				brazilConsumer: brazil && !brazilBusiness,
+				termsAcceptance: extensionAnswer.terms_acceptance,
+				checkoutNotices: extensionAnswer.notices === false ? {} : billing.checkoutNotices,
+				countryCode: buyerCountryCode,
 				renews: isRecurringSubscription,
 				gift: isGift,
 				locale: user.locale,
@@ -305,7 +357,7 @@ export class StripeCheckoutService {
 			line_items: [
 				{
 					price: priceId,
-					quantity: 1,
+					quantity: giftQuantity,
 				},
 			],
 			mode: checkoutMode,
@@ -323,7 +375,7 @@ export class StripeCheckoutService {
 			},
 			billing_address_collection: isBusiness ? 'required' : 'auto',
 			allow_promotion_codes: true,
-			...(shouldDisableAdaptivePricing() ? {adaptive_pricing: {enabled: false}} : {}),
+			...getAdaptivePricingParams(billing),
 			...(checkoutMode === 'subscription'
 				? {
 						subscription_data: {
@@ -335,7 +387,7 @@ export class StripeCheckoutService {
 							metadata: checkoutMetadata,
 						},
 					}),
-			...(paymentMethodTypes ? {payment_method_types: paymentMethodTypes} : {}),
+			...(paymentMethodTypes ? {allowed_payment_method_types: paymentMethodTypes} : {}),
 			...(paymentMethodOptions ? {payment_method_options: paymentMethodOptions} : {}),
 		};
 		return this.createCheckoutSessionWithPaymentRecord({
@@ -349,6 +401,28 @@ export class StripeCheckoutService {
 			waiverContext,
 			distributionSale: distributionSale?.sale ?? null,
 		});
+	}
+
+	private resolveExtensionPrice(priceId: string | undefined, productInfo: ProductInfo): string | null {
+		if (priceId === undefined) {
+			return null;
+		}
+		const offered = this.productRegistry.getProduct(priceId);
+		if (!offered || offered.type !== productInfo.type || offered.currency !== productInfo.currency) {
+			Logger.error({priceId, productType: productInfo.type}, 'A hook offered a price outside the catalog');
+			throw new ServiceUnavailableError();
+		}
+		return priceId;
+	}
+
+	private resolveGiftQuantity(isGift: boolean, quantity: number | undefined): number {
+		if (quantity === undefined) {
+			return 1;
+		}
+		if (!isGift || quantity > getEffectiveBillingConfig().giftMaxQuantity) {
+			throw InputValidationError.fromCode('quantity', ValidationErrorCodes.GIFT_QUANTITY_NOT_ALLOWED);
+		}
+		return quantity;
 	}
 
 	private async resolveDistributionSale({
@@ -400,8 +474,8 @@ export class StripeCheckoutService {
 			throw new StripeInvalidProductConfigurationError();
 		}
 		const billing = getEffectiveBillingConfig();
-		if (billing.catalogMode === 'operator' && !isCurrentCatalogPriceId(priceId, billing)) {
-			Logger.error({priceId, userId}, 'Checkout requested for a price outside the current operator catalog');
+		if (!isCurrentCatalogPriceId(priceId, billing)) {
+			Logger.error({priceId, userId}, 'Checkout requested for a price outside the current catalog');
 			throw new StripeInvalidProductError();
 		}
 		const enforcedCountryCode = this.resolveEnforcedPricingCountryCode({countryCode, purchaseGeoipCountryCode});
@@ -409,23 +483,33 @@ export class StripeCheckoutService {
 			Logger.error({priceId, userId, currency: productInfo.currency}, 'Localized price requested without country code');
 			throw new StripeInvalidProductConfigurationError();
 		}
-		if (enforcedCountryCode && billing.catalogMode === 'env') {
-			this.assertPriceMatchesCountryCatalog({countryCode: enforcedCountryCode, priceId, isGift, userId});
-		}
 		const user = await this.userRepository.findUnique(userId);
 		if (!user) {
 			throw new UnknownUserError();
 		}
 		const isRecurringSubscription = this.productRegistry.isRecurringSubscription(productInfo);
+		if (enforcedCountryCode) {
+			const customerCurrency = isRecurringSubscription
+				? await findStripeCustomerCurrency(getBillingRepository().customers, user.stripeCustomerId)
+				: null;
+			this.assertPriceMatchesCountryCatalog({
+				countryCode: enforcedCountryCode,
+				customerCurrency,
+				priceId,
+				isGift,
+				userId,
+			});
+		}
 		if (user.premiumType === UserPremiumTypes.LIFETIME && isRecurringSubscription) {
 			throw new PremiumPurchaseBlockedError('lifetime');
 		}
 		assertUserCanPurchase(user);
+		assertPurchaseNotHeld(user);
 		await assertNoOpenPaymentDispute(getPaymentDisputeRepository(), user.id);
 		if (isRecurringSubscription) {
-			const storeEntitlement = await this.storeEntitlementService?.getActiveStoreEntitlement(user.id);
-			if (storeEntitlement) {
-				throw new PremiumPurchaseBlockedError('existing_subscription', {provider: storeEntitlement.provider});
+			const source = await findActiveSubscriptionSource(user.id);
+			if (source) {
+				throw new PremiumPurchaseBlockedError('existing_subscription', {provider: blockingProvider(source.provider)});
 			}
 		}
 		const customerUser = await this.ensureStripeCustomer(user);
@@ -505,10 +589,10 @@ export class StripeCheckoutService {
 		countryCode,
 		clientGeoipCountryCode,
 		purchaseGeoipCountryCode,
-		euWithdrawalWaiverAccepted,
+		consentAccepted,
 	}: Pick<
 		CreateCheckoutSessionParams,
-		'clientGeoipCountryCode' | 'countryCode' | 'euWithdrawalWaiverAccepted' | 'purchaseGeoipCountryCode'
+		'clientGeoipCountryCode' | 'countryCode' | 'consentAccepted' | 'purchaseGeoipCountryCode'
 	>): EuWithdrawalWaiverContext {
 		const normalizedPurchaseCountryCode = this.normalizeCountryCode(purchaseGeoipCountryCode);
 		const normalizedClientCountryCode = this.normalizeCountryCode(clientGeoipCountryCode);
@@ -517,8 +601,8 @@ export class StripeCheckoutService {
 			normalizedPurchaseCountryCode ?? normalizedClientCountryCode ?? normalizedPricingCountryCode ?? null;
 		const required = isEuEeaCountryCode(effectiveCountryCode) || effectiveCountryCode === 'GB';
 		return {
-			accepted: required && euWithdrawalWaiverAccepted === true,
-			acceptedAt: required && euWithdrawalWaiverAccepted === true ? new Date() : null,
+			accepted: required && consentAccepted === true,
+			acceptedAt: required && consentAccepted === true ? new Date() : null,
 			effectiveCountryCode,
 			required,
 		};
@@ -538,20 +622,22 @@ export class StripeCheckoutService {
 
 	private assertPriceMatchesCountryCatalog({
 		countryCode,
+		customerCurrency,
 		priceId,
 		isGift,
 		userId,
 	}: {
 		countryCode: string;
+		customerCurrency: Currency | null;
 		priceId: string;
 		isGift: boolean;
 		userId: UserID;
 	}): void {
-		const localizedPrices = this.productRegistry.resolveLocalizedPriceIds(countryCode);
+		const localizedPrices = this.productRegistry.resolveLocalizedPriceIds(countryCode, customerCurrency);
 		if (!localizedPrices) throw new StripeError('Stripe price ids missing for supported currencies');
 		const allowedPriceIds = new Set(
 			(isGift
-				? [localizedPrices.gift_1_month, localizedPrices.gift_1_year]
+				? [localizedPrices.gift_1_month, localizedPrices.gift_6_month, localizedPrices.gift_1_year]
 				: [localizedPrices.monthly, localizedPrices.yearly]
 			).filter((candidate): candidate is string => Boolean(candidate)),
 		);
@@ -570,8 +656,8 @@ export class StripeCheckoutService {
 		}
 	}
 
-	private requiresCountryCodeForLocalizedCurrency(currency: Currency): boolean {
-		return isLocalizedCurrency(currency);
+	private requiresCountryCodeForLocalizedCurrency(currency: string): boolean {
+		return !isDefaultCurrency(currency);
 	}
 
 	private async findBlockingSubscriptionForCustomer(customerId: string): Promise<Stripe.Subscription | null> {
@@ -733,10 +819,11 @@ export class StripeCheckoutService {
 	async getPriceIds(countryCode?: string, distribution?: string): Promise<PriceIdsResponse> {
 		const resolvedPrices = this.productRegistry.resolveLocalizedPriceIds(countryCode);
 		if (!resolvedPrices) throw new StripeError('Stripe price ids missing for supported currencies');
-		const [monthlyPrice, yearlyPrice, gift1MonthPrice, gift1YearPrice] = await Promise.all([
+		const [monthlyPrice, yearlyPrice, gift1MonthPrice, gift6MonthPrice, gift1YearPrice] = await Promise.all([
 			this.getStripePriceSummary(resolvedPrices.monthly),
 			this.getStripePriceSummary(resolvedPrices.yearly),
 			this.getStripePriceSummary(resolvedPrices.gift_1_month),
+			this.getStripePriceSummary(resolvedPrices.gift_6_month),
 			this.getStripePriceSummary(resolvedPrices.gift_1_year),
 		]);
 		return applyDistributionToQuote(
@@ -745,7 +832,9 @@ export class StripeCheckoutService {
 				monthly_amount_minor: monthlyPrice?.unitAmountMinor ?? null,
 				yearly_amount_minor: yearlyPrice?.unitAmountMinor ?? null,
 				gift_1_month_amount_minor: gift1MonthPrice?.unitAmountMinor ?? null,
+				gift_6_month_amount_minor: gift6MonthPrice?.unitAmountMinor ?? null,
 				gift_1_year_amount_minor: gift1YearPrice?.unitAmountMinor ?? null,
+				gift_max_quantity: getEffectiveBillingConfig().giftMaxQuantity,
 				distribution: null,
 			},
 			distribution,
@@ -756,66 +845,46 @@ export class StripeCheckoutService {
 		return getCachedStripePriceSummary({stripe: this.stripe, cacheService: this.cacheService, priceId});
 	}
 
-	private resolveRequiredLocalPaymentMethod({
-		productInfo,
-		isGift,
-		isRecurringSubscription,
-	}: {
-		productInfo: ProductInfo;
-		isGift: boolean;
-		isRecurringSubscription: boolean;
-	}): CheckoutPaymentMethod | null {
-		if (isGift || !isRecurringSubscription) {
-			return null;
+	private resolveEffectivePaymentMethod(
+		requested: CheckoutPaymentMethod,
+		allowed: ReadonlyArray<string> | null,
+	): CheckoutPaymentMethod {
+		if (requested !== 'card' || !allowed || allowed.includes('card')) {
+			return requested;
 		}
-		if (getEffectiveBillingConfig().catalogMode === 'operator') {
-			return null;
-		}
-		return LOCAL_PAYMENT_METHOD_BY_CURRENCY[productInfo.currency] ?? null;
+		const local = allowed.find((type): type is CheckoutPaymentMethod => type === 'pix' || type === 'upi');
+		return local ?? requested;
 	}
 
 	private assertPaymentMethodCompatibility({
 		paymentMethod,
-		productInfo,
-		isGift,
+		allowedPaymentMethods,
 		userId,
 		priceId,
 	}: {
 		paymentMethod: CheckoutPaymentMethod;
-		productInfo: ProductInfo;
-		isGift: boolean;
+		allowedPaymentMethods: ReadonlyArray<string> | null;
 		userId: UserID;
 		priceId: string;
 	}): void {
 		if (paymentMethod === 'card') {
 			return;
 		}
-		if (isGift || !this.productRegistry.isRecurringSubscription(productInfo)) {
-			Logger.error({paymentMethod, priceId, userId}, 'Non-card payment method only valid for recurring subscriptions');
-			throw new StripeInvalidProductConfigurationError();
-		}
-		if (getEffectiveBillingConfig().catalogMode === 'operator') {
-			Logger.error({paymentMethod, priceId, userId}, 'Non-card payment methods are unavailable for operator prices');
-			throw new StripeInvalidProductConfigurationError();
-		}
-		if (paymentMethod === 'pix' && productInfo.currency !== 'BRL') {
-			Logger.error({priceId, userId, currency: productInfo.currency}, 'Pix payment method requires a BRL price');
-			throw new StripeInvalidProductConfigurationError();
-		}
-		if (paymentMethod === 'upi' && productInfo.currency !== 'INR') {
-			Logger.error({priceId, userId, currency: productInfo.currency}, 'UPI payment method requires an INR price');
+		if (!allowedPaymentMethods?.includes(paymentMethod)) {
+			Logger.error({paymentMethod, priceId, userId}, 'Payment method is not configured for this price');
 			throw new StripeInvalidProductConfigurationError();
 		}
 	}
 
 	private resolvePaymentMethodTypes(
 		paymentMethod: CheckoutPaymentMethod,
+		allowed: ReadonlyArray<string> | null,
 	): Array<CheckoutSessionPaymentMethodType> | undefined {
-		if (paymentMethod === 'pix') {
-			return ['pix'];
+		if (paymentMethod !== 'card') {
+			return [paymentMethod];
 		}
-		if (paymentMethod === 'upi') {
-			return ['upi'];
+		if (allowed && !allowed.includes('card')) {
+			return allowed as Array<CheckoutSessionPaymentMethodType>;
 		}
 		return undefined;
 	}
@@ -831,14 +900,6 @@ export class StripeCheckoutService {
 		paymentMethod: CheckoutPaymentMethod;
 		priceId: string;
 	}): Promise<CheckoutSessionPaymentMethodOptions | undefined> {
-		const envCatalog = getEffectiveBillingConfig().catalogMode === 'env';
-		if (envCatalog && productInfo.currency === 'BRL' && checkoutMode === 'payment') {
-			return {
-				pix: {
-					amount_includes_iof: 'always',
-				},
-			};
-		}
 		if (checkoutMode !== 'subscription') {
 			return undefined;
 		}
@@ -879,7 +940,7 @@ export class StripeCheckoutService {
 	}
 
 	private async clearStaleStripeCustomer(user: User): Promise<User> {
-		if (!Config.instance.selfHosted || !this.stripe || !user.stripeCustomerId) {
+		if (!this.stripe || !user.stripeCustomerId) {
 			return user;
 		}
 		const customerId = user.stripeCustomerId;

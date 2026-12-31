@@ -2,11 +2,14 @@
 
 import Accessibility from '@app/features/accessibility/state/Accessibility';
 import {useMergeRefs} from '@app/features/app/hooks/useMergeRefs';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {VoiceParticipantContextMenu} from '@app/features/ui/action_menu/VoiceParticipantContextMenu';
 import {AvatarWithPresence} from '@app/features/ui/avatars/AvatarWithPresence';
 import * as ContextMenuCommands from '@app/features/ui/commands/ContextMenuCommands';
 import {usePortalHost} from '@app/features/ui/overlay/PortalHostContext';
 import {Popout} from '@app/features/ui/popover/PopoverPopout';
+import {appZoomSafePolygon} from '@app/features/ui/utils/AppZoomSafePolygon';
+import {appZoomPx} from '@app/features/ui/utils/AppZoomUtils';
 import {UserProfilePopout} from '@app/features/user/components/popouts/UserProfilePopout';
 import {useUserProfileHoverPreload} from '@app/features/user/hooks/useUserProfileHoverPreload';
 import type {User} from '@app/features/user/models/User';
@@ -16,6 +19,7 @@ import styles from '@app/features/voice/components/StreamSpectatorsPopout.module
 import type {SpectatorEntry} from '@app/features/voice/components/useStreamSpectators';
 import {resolveVoiceParticipantAvatarEntryVoiceState} from '@app/features/voice/components/VoiceParticipantDisplayState';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
+import ParticipantVolume from '@app/features/voice/state/ParticipantVolume';
 import {isParticipantVoicePermissionMuted} from '@app/features/voice/utils/VoicePermissionUtils';
 import {VIEW_PROFILE_FOR_DESCRIPTOR} from '@app/features/voice/utils/VoiceSharedMessageDescriptors';
 import {
@@ -23,7 +27,6 @@ import {
 	FloatingPortal,
 	flip,
 	offset,
-	safePolygon,
 	shift,
 	useFloating,
 	useHover,
@@ -90,7 +93,14 @@ export const StreamSpectatorsPopout = observer(function StreamSpectatorsPopout({
 		},
 		[onOpenChange],
 	);
-	const floatingMiddleware = useMemo(() => [offset(8), flip(), shift({padding: 8})], []);
+	const floatingMiddleware = useMemo(
+		() => [
+			offset(({elements}) => appZoomPx(8, elements.floating.ownerDocument)),
+			flip(),
+			shift(({elements}) => ({padding: appZoomPx(8, elements.floating.ownerDocument)})),
+		],
+		[],
+	);
 	const {x, y, refs, strategy, context} = useFloating({
 		open: isOpen,
 		onOpenChange: handleOpenChange,
@@ -99,7 +109,7 @@ export const StreamSpectatorsPopout = observer(function StreamSpectatorsPopout({
 		whileElementsMounted: autoUpdate,
 	});
 	const hoverDelay = useMemo(() => ({open: 200, close: 500}), []);
-	const hoverSafePolygon = useMemo(() => safePolygon({buffer: 4, requireIntent: false}), []);
+	const hoverSafePolygon = useMemo(() => appZoomSafePolygon(4), []);
 	const hover = useHover(context, {delay: hoverDelay, handleClose: hoverSafePolygon});
 	const {getReferenceProps, getFloatingProps} = useInteractions([hover]);
 	const child = Children.only(children);
@@ -231,10 +241,11 @@ const SpectatorRow = observer(function SpectatorRow({
 	});
 	const voiceState = connectionId ? MediaEngine.getVoiceStateByConnectionId(connectionId) : null;
 	const isCurrentUser = Users.getCurrentUser()?.id === user.id;
-	const {selfMute, selfDeaf} = resolveVoiceParticipantAvatarEntryVoiceState({
+	const {selfMute, selfDeaf, localMute} = resolveVoiceParticipantAvatarEntryVoiceState({
 		snapshot: {isLocal: false},
 		voiceState,
 		permissionMuted: isParticipantVoicePermissionMuted({voiceState, guildId, channelId, isCurrentUser}),
+		locallyMuted: !isCurrentUser && ParticipantVolume.isLocalMuted(user.id),
 		localEffectiveSelfMute: false,
 		localSelfDeaf: false,
 	});
@@ -292,7 +303,7 @@ const SpectatorRow = observer(function SpectatorRow({
 				<AvatarWithPresence
 					user={user}
 					size={24}
-					muted={selfMute}
+					muted={selfMute || localMute}
 					deafened={selfDeaf}
 					guildId={guildId}
 					data-flx="voice.stream-spectators-popout.spectator-row.avatar-with-presence"
@@ -307,14 +318,14 @@ const SpectatorRow = observer(function SpectatorRow({
 					>
 						{isMobile ? (
 							<DeviceMobileIcon
-								size={14}
-								weight="regular"
+								size={remFromPx(14)}
+								weight="bold"
 								data-flx="voice.stream-spectators-popout.spectator-row.device-mobile-icon"
 							/>
 						) : (
 							<DesktopIcon
-								size={14}
-								weight="regular"
+								size={remFromPx(14)}
+								weight="bold"
 								data-flx="voice.stream-spectators-popout.spectator-row.desktop-icon"
 							/>
 						)}

@@ -18,6 +18,7 @@ import fluxer_gateway/guild/read_model.{type View}
 import fluxer_gateway/guild/remote
 import fluxer_gateway/guild/rpc/params.{type Params} as rpc_params
 import fluxer_gateway/util/decode as edge
+import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -99,15 +100,12 @@ fn answer_live(
   left: Int,
 ) -> Result(Json, RpcError) {
   use found <- result.try(view(guild))
-  let reply = query.answer(found, asked)
-  case read_model.is_live(found), left <= 1 {
-    True, _ -> reply |> result.map_error(query_error)
-    False, True ->
-      case read_model.is_owned(found) {
-        True -> reply |> result.map_error(query_error)
-        False -> Error(RpcTimeout)
-      }
-    False, False -> answer_live(guild, asked, left - 1)
+  let reply = query.answer(found, asked) |> result.map_error(query_error)
+  use <- bool.guard(read_model.is_live(found), reply)
+  use <- bool.lazy_guard(left > 1, fn() { answer_live(guild, asked, left - 1) })
+  case read_model.is_owned(found) {
+    True -> reply
+    False -> Error(RpcTimeout)
   }
 }
 

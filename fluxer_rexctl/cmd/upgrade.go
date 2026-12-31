@@ -42,6 +42,8 @@ var (
 	estimateBackup = backup.Estimate
 )
 
+var errUpgradeDeclined = &ui.ExitError{Code: ui.ExitInterrupted}
+
 type upgradeFlags struct {
 	Check    bool
 	To       string
@@ -52,18 +54,20 @@ type upgradeFlags struct {
 	Resume   string
 	SelfOnly bool
 	Settle   bool
+	MoveTo   string
 
 	declined bool
 }
 
 type upgradeCheckJSON struct {
-	Current       string `json:"current"`
-	Latest        string `json:"latest"`
-	Available     bool   `json:"available"`
-	MinFrom       string `json:"min_from"`
-	SchemaChanged bool   `json:"schema_changed"`
-	Blocked       bool   `json:"blocked"`
-	NeedsMigrate  bool   `json:"needs_migrate,omitempty"`
+	Current        string `json:"current"`
+	Latest         string `json:"latest"`
+	Available      bool   `json:"available"`
+	MinFrom        string `json:"min_from"`
+	SchemaChanged  bool   `json:"schema_changed"`
+	UploadsChanged bool   `json:"uploads_changed"`
+	Blocked        bool   `json:"blocked"`
+	NeedsMigrate   bool   `json:"needs_migrate,omitempty"`
 }
 
 func newUpgradeCmd(app *App) *cobra.Command {
@@ -111,6 +115,8 @@ func newUpgradeCmd(app *App) *cobra.Command {
 	_ = fl.MarkHidden("experimental-native")
 	fl.StringVar(&f.Resume, release.ResumeFlag, "", "")
 	_ = fl.MarkHidden(release.ResumeFlag)
+	fl.StringVar(&f.MoveTo, moveToFlag, "", "")
+	_ = fl.MarkHidden(moveToFlag)
 	fl.BoolVar(&f.SelfOnly, host.SelfOnlyFlag, false, "")
 	_ = fl.MarkHidden(host.SelfOnlyFlag)
 	fl.BoolVar(&f.Settle, settleFlag, false, "")
@@ -230,7 +236,10 @@ func runUpgrade(ctx context.Context, app *App, f *upgradeFlags) error {
 			return rt.NativeError(err, "")
 		}
 	}
-	upgradeCard(ctx, app, inst, eng, rel, from, to, enginePolicy(eng, f))
+	if keepUploadsIfMoved(f, rel) {
+		app.UI.Info("Fluxer %s changes how uploads are stored, so the backup before it holds uploads too.", to)
+	}
+	upgradeCard(ctx, app, inst, eng, rel, from, to, upgradePolicy(f))
 	needSelf := release.Compare(rel.Version, app.Version) != 0
 	app.keepLayout = needSelf && rel.StateSchema > 0 && rel.StateSchema < instance.LayoutSchema
 	if f.DryRun {
@@ -245,6 +254,7 @@ func runUpgrade(ctx context.Context, app *App, f *upgradeFlags) error {
 			app.UI.Info("Fluxer is stopped and stays stopped. It starts on %s when you run rexctl start.", to)
 		case native:
 			app.UI.Info("Fluxer keeps running while the new version downloads, then restarts.")
+			backupPauseLine(app, upgradePolicy(f))
 		default:
 			app.UI.Info("Fluxer keeps running while the new version downloads, then stops for about 2 minutes.")
 		}
@@ -259,7 +269,7 @@ func runUpgrade(ctx context.Context, app *App, f *upgradeFlags) error {
 			} else {
 				app.UI.Info("Nothing changed.")
 			}
-			return nil
+			return errUpgradeDeclined
 		}
 	}
 	if !needSelf {
@@ -306,10 +316,19 @@ func runUpgrade(ctx context.Context, app *App, f *upgradeFlags) error {
 	if err != nil {
 		return err
 	}
-	if err := reexec(resumeArgs(os.Args[1:], release.PhaseSelfUpdated, app.pickedDir(), downgrade)); err != nil {
+	if err := reexec(resumeArgs(os.Args[1:], "upgrade", release.PhaseSelfUpdated, app.pickedDir(), downgrade)); err != nil {
 		return ui.Wrap(err, "Updated rexctl but couldn't start it again.", "Run rexctl upgrade again.")
 	}
 	return nil
+}
+
+func backupPauseLine(app *App, policy string) {
+	switch policy {
+	case settings.BackupWithoutUploads:
+		app.UI.Info("The backup copies the database while Fluxer runs and pauses Fluxer briefly for search data. Uploads stay where they are, so it doesn't take long.")
+	case settings.BackupFull:
+		app.UI.Info("The backup copies the database while Fluxer runs, and it can pause Fluxer for a while to copy uploads and search data.")
+	}
 }
 
 func upgradeLocked(ctx context.Context, app *App, inst *instance.Instance, native bool, fn func() error) error {
@@ -342,7 +361,7 @@ func updateBeforeRecovery(ctx context.Context, app *App, resume, to, command str
 	if err != nil {
 		return false, keepRexctl(ctx, app, fmt.Sprintf("Couldn't update rexctl to %s.", next), err)
 	}
-	if err := reexec(resumeArgs(os.Args[1:], release.ResumeRecovery, app.pickedDir(), false)); err != nil {
+	if err := reexec(resumeArgs(os.Args[1:], strings.TrimPrefix(command, "rexctl "), release.ResumeRecovery, app.pickedDir(), false)); err != nil {
 		return true, ui.Wrap(err, "Updated rexctl but couldn't start it again.", fmt.Sprintf("Run %s again.", command))
 	}
 	return true, nil
@@ -429,11 +448,12 @@ func runUpgradeCheck(ctx context.Context, app *App, f *upgradeFlags) error {
 		return err
 	}
 	out := upgradeCheckJSON{
-		Current:       cur,
-		Latest:        rel.Version,
-		Available:     release.Compare(rel.Version, cur) > 0,
-		MinFrom:       rel.MinFrom,
-		SchemaChanged: rel.SchemaChanged,
+		Current:        cur,
+		Latest:         rel.Version,
+		Available:      release.Compare(rel.Version, cur) > 0,
+		MinFrom:        rel.MinFrom,
+		SchemaChanged:  rel.SchemaChanged,
+		UploadsChanged: rel.UploadsChanged,
 	}
 	pathErr := release.CheckPath(cur, rel)
 	out.Blocked = pathErr != nil
@@ -459,7 +479,7 @@ func runUpgradeCheck(ctx context.Context, app *App, f *upgradeFlags) error {
 		app.UI.OK("Fluxer %s is up to date.", from)
 		return nil
 	}
-	upgradeCheckCard(app, cur, rel)
+	upgradeCheckCard(app, inst, cur, rel)
 	if inst != nil && inst.State.FailedRelease == rel.Version {
 		fix := "Run rexctl logs api to see why before you try again."
 		if log := inst.Path(instance.StateDirName, upgrade.LogName(rel.Version)); fileExists(log) {
@@ -545,17 +565,21 @@ func printUpgradePlan(ctx context.Context, app *App, inst *instance.Instance, f 
 		app.UI.Info("rexctl updates itself to %s.", to)
 	}
 	app.UI.Info("Fluxer %s downloads while your instance keeps running.", to)
-	noBackup := f.NoBackup || backupPolicy(inst, f) == settings.BackupOff
+	policy := upgradePolicy(f)
+	noBackup := policy == settings.BackupOff
 	if !f.Prefetch && !noBackup && rt.KindOf(inst) == rt.Native {
-		printNativeBackupSpace(ctx, app, inst, to)
+		printNativeBackupSpace(ctx, app, inst, to, policy == settings.BackupWithoutUploads)
 	}
 	if f.Prefetch {
 		app.UI.Info("Dry run. Nothing changed.")
 		return
 	}
-	if noBackup {
+	switch policy {
+	case settings.BackupOff:
 		app.UI.Info("Your instance isn't backed up first.")
-	} else {
+	case settings.BackupWithoutUploads:
+		app.UI.Info("Your instance is backed up first, without uploads. Uploads stay where they are.")
+	default:
 		app.UI.Info("Your instance is backed up first.")
 	}
 	if inst.State.Stopped {
@@ -567,13 +591,13 @@ func printUpgradePlan(ctx context.Context, app *App, inst *instance.Instance, f 
 	app.UI.Info("Dry run. Nothing changed.")
 }
 
-func printNativeBackupSpace(ctx context.Context, app *App, inst *instance.Instance, to string) {
+func printNativeBackupSpace(ctx context.Context, app *App, inst *instance.Instance, to string, withoutUploads bool) {
 	r, err := app.Runtime(ctx, inst)
 	if err != nil {
 		app.UI.Detail("%v", err)
 		return
 	}
-	plan, err := r.Backups().Plan(ctx, rt.BackupOptions{})
+	plan, err := r.Backups().Plan(ctx, rt.BackupOptions{WithoutUploads: withoutUploads})
 	if err != nil {
 		app.UI.Detail("%v", err)
 		return
@@ -770,11 +794,11 @@ func phaseIndex(phase string) int {
 
 var downgradeArgs = []string{"--yes", "-y", "--no-backup", "--prefetch", "--verbose", "--quiet", "-q"}
 
-func resumeArgs(args []string, phase, dir string, downgrade bool) []string {
-	out := make([]string, 0, len(args)+4)
+func resumeArgs(args []string, command, phase, dir string, downgrade bool) []string {
+	out := make([]string, 0, len(args)+5)
 	flag := "--" + release.ResumeFlag
-	if downgrade {
-		out = append(out, "upgrade")
+	if downgrade || !slices.Contains(args, command) {
+		out = append(out, command)
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]

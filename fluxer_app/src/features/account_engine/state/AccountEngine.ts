@@ -48,7 +48,8 @@ const ACCOUNT_ENGINE_IDENTIFY_FLAGS =
 	GatewayIdentifyFlags.DEBOUNCE_MESSAGE_REACTIONS |
 	GatewayIdentifyFlags.CHANNEL_THREADS |
 	GatewayIdentifyFlags.THREAD_PROMOTION |
-	GatewayIdentifyFlags.GUILD_VISITS;
+	GatewayIdentifyFlags.GUILD_VISITS |
+	GatewayIdentifyFlags.STAGE_CHANNELS;
 
 interface AccountEngineHost {
 	resolveApi(): AccountEngineRendererAPI | null;

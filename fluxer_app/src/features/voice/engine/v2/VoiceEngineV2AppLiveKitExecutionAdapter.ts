@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {Logger} from '@app/features/platform/utils/AppLogger';
+import type {
+	Room,
+	ScreenShareCaptureOptions,
+	TrackPublishOptions,
+	VideoCodec,
+} from '@app/features/voice/call/CallModel';
 import {buildVoiceEngineV2AppCameraPermissionDeniedError} from '@app/features/voice/engine/v2/VoiceEngineV2AppCameraPermissionDeniedError';
 import type {VoiceEngineV2AppCameraTransitionOutcome} from '@app/features/voice/engine/v2/VoiceEngineV2AppCameraTransition';
 import {beginMicrophoneSession} from '@app/features/voice/utils/noise_suppression/DeepFilter';
@@ -21,7 +27,6 @@ import type {
 	VoiceEngineV2ScreenEncodingOptions,
 	VoiceEngineV2ScreenOptions,
 } from '@fluxer/voice_engine_v2/src/protocol/types';
-import type {Room, ScreenShareCaptureOptions, TrackPublishOptions, VideoCodec} from 'livekit-client';
 
 export interface VoiceEngineV2AppLiveKitMediaDelegate {
 	enableMicrophone(room: Room, channelId: string | null, options?: VoiceEngineV2MicrophoneOptions): Promise<void>;
@@ -35,7 +40,7 @@ export interface VoiceEngineV2AppLiveKitMediaDelegate {
 }
 
 export interface VoiceEngineV2AppLiveKitConnectionDelegate {
-	startConnection?(guildId: string | null, channelId: string): boolean;
+	startConnection?(guildId: string | null, channelId: string): void;
 	connectToVoiceServer?(options: VoiceEngineV2ConnectOptions): Promise<void>;
 	disconnectFromVoiceChannel?(reason: 'user' | 'error' | 'server'): void;
 }
@@ -213,15 +218,11 @@ export class VoiceEngineV2AppLiveKitExecutionAdapter implements LiveKitMediaPort
 			throw buildOperatingError('connect', 'channelId is missing');
 		}
 		const guildId = this.resolveConnectGuildId(options);
-		let accepted = false;
 		try {
-			accepted = delegate.call(this.connection, guildId, channelId);
+			delegate.call(this.connection, guildId, channelId);
 		} catch (error) {
 			this.logger.warn('connect delegate threw', {error});
 			throw error instanceof Error ? error : buildOperatingError('connect', String(error));
-		}
-		if (!accepted) {
-			throw buildOperatingError('connect', 'connection delegate rejected request');
 		}
 	}
 

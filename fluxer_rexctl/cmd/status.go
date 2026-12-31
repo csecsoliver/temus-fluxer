@@ -64,6 +64,7 @@ type statusJSON struct {
 	Domain         string       `json:"domain"`
 	Release        string       `json:"release"`
 	RunningRelease string       `json:"running_release"`
+	Image          string       `json:"image,omitempty"`
 	Runtime        string       `json:"runtime"`
 	Engine         string       `json:"engine"`
 	Project        string       `json:"project"`
@@ -169,6 +170,9 @@ func readStatus(ctx context.Context, inst *instance.Instance, r rt.Runtime) stat
 	}
 	if u := inst.State.Upgrade; u != nil {
 		m.out.Upgrade = u.To
+	}
+	if rt.KindOf(inst) == rt.Container && rt.OwnImage(inst) && inst.State.Release != "" {
+		m.out.Image = rt.ImageRef(inst, inst.State.Release)
 	}
 	if legacyCompose(inst) {
 		m.out.Layout = "legacy"
@@ -431,6 +435,9 @@ func showStatus(ctx context.Context, app *App, inst *instance.Instance, r rt.Run
 	var ej *instance.EjectedError
 	if errors.As(inst.Managed(), &ej) {
 		app.UI.Info("%s %s", ej.Error(), ej.Fix())
+		if path, ok := rt.HostCopyLeft(inst); ok {
+			app.UI.Info("Fluxer doesn't read %s. It's an old copy from rexctl, and you can delete it.", path)
+		}
 	}
 	if u := inst.State.Upgrade; u != nil && ej == nil && !inst.Busy() {
 		app.UI.Warn(fmt.Sprintf("The upgrade to %s didn't finish.", u.To), release.UnfinishedFix(u))
@@ -494,6 +501,9 @@ func statusView(m statusModel, now time.Time) ui.View {
 			version += ", " + n.Version + " is out"
 		}
 		meta = append(meta, ui.KV{Key: "Version", Value: version})
+	}
+	if m.out.Image != "" {
+		meta = append(meta, ui.KV{Key: "Image", Value: m.out.Image + " (your own build)"})
 	}
 	meta = append(meta, ui.KV{Key: "Runs on", Value: m.info.Label}, ui.KV{Key: "Folder", Value: m.out.Dir})
 	v.Meta = meta

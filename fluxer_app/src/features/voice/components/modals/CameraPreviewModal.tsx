@@ -25,14 +25,19 @@ import MobileLayout from '@app/features/ui/state/MobileLayout';
 import {Tooltip} from '@app/features/ui/tooltip/Tooltip';
 import {formatRoundedPercentage} from '@app/features/ui/utils/PercentageFormatting';
 import {getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
+import {localTracksForCall} from '@app/features/voice/call/CallLocalTracks';
+import {type LocalParticipant, type LocalVideoTrack, type Room, RoomEvent} from '@app/features/voice/call/CallModel';
 import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import styles from '@app/features/voice/components/modals/CameraPreviewModal.module.css';
 import {useMaybeVoiceRoom} from '@app/features/voice/components/VoiceRoomContext';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
 import {VOICE_CAMERA_USER_LIMIT_REACHED_DESCRIPTOR} from '@app/features/voice/engine/media_engine_facade/shared';
+import OwnCameraHandoff from '@app/features/voice/engine/OwnCameraHandoff';
 import VoiceDevicePermissionState from '@app/features/voice/engine/VoiceDevicePermissionState';
+import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import {getCameraCaptureDimensions} from '@app/features/voice/engine/v2/VoiceEngineV2AppCameraResolutionPresets';
 import {useCameraUserCapBlocked} from '@app/features/voice/hooks/useCameraUserCapBlocked';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
 import VoiceSettings, {
 	BLUR_BACKGROUND_ID,
 	CAMERA_EFFECT_STRENGTH_DEFAULT,
@@ -58,8 +63,6 @@ import {msg} from '@lingui/core/macro';
 import {Trans, useLingui} from '@lingui/react/macro';
 import {CameraIcon, ImageIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
-import type {LocalParticipant, LocalVideoTrack, Room} from 'livekit-client';
-import {createLocalVideoTrack, RoomEvent} from 'livekit-client';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -86,6 +89,7 @@ const logger = new Logger('CameraPreviewModal');
 
 interface CameraPreviewModalProps {
 	onEnableCamera?: () => void | Promise<void>;
+	queueUntilAudible?: boolean;
 	showEnableCameraButton?: boolean;
 	localParticipant?: LocalParticipant;
 	isCameraEnabled?: boolean;
@@ -142,13 +146,13 @@ function getCameraPreviewParticipantState(room: Room | undefined): CameraPreview
 function useCameraPreviewParticipantState(): CameraPreviewParticipantState {
 	useMediaEngineVersion();
 	const room = useMaybeVoiceRoom() ?? MediaEngine.room ?? undefined;
-	const [state, setState] = useState<CameraPreviewParticipantState>(() => getCameraPreviewParticipantState(room));
+	const [observed, setObserved] = useState<{room: Room; state: CameraPreviewParticipantState} | null>(null);
 	useEffect(() => {
 		if (!room) {
-			setState(NO_CAMERA_PREVIEW_PARTICIPANT_STATE);
+			setObserved(null);
 			return;
 		}
-		const update = () => setState(getCameraPreviewParticipantState(room));
+		const update = () => setObserved({room, state: getCameraPreviewParticipantState(room)});
 		update();
 		for (const event of CAMERA_PREVIEW_LOCAL_PARTICIPANT_EVENTS) {
 			room.on(event, update);
@@ -159,7 +163,8 @@ function useCameraPreviewParticipantState(): CameraPreviewParticipantState {
 			}
 		};
 	}, [room]);
-	return state;
+	if (room && observed?.room === room) return observed.state;
+	return getCameraPreviewParticipantState(room);
 }
 
 interface CameraPreviewProcessor {
@@ -268,7 +273,7 @@ async function setupPreviewTrackAndProcessor(args: CameraPreviewTrackSetupArgs):
 		args.processorRef.current = null;
 	}
 	const captureDimensions = getCameraCaptureDimensions(args.cameraResolution);
-	const track = await createLocalVideoTrack({
+	const track = await localTracksForCall().createLocalVideoTrack({
 		deviceId:
 			args.effectiveVideoDeviceId && args.effectiveVideoDeviceId !== 'default'
 				? args.effectiveVideoDeviceId
@@ -400,7 +405,13 @@ const CameraEffectStrengthSlider = ({label, value, onChange, resetLabel, dataFlx
 const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 	const {i18n} = useLingui();
 	useMediaEngineVersion();
-	const {localParticipant, onEnableCamera, isCameraEnabled, showEnableCameraButton = true} = props;
+	const {
+		localParticipant,
+		onEnableCamera,
+		isCameraEnabled,
+		showEnableCameraButton = true,
+		queueUntilAudible = false,
+	} = props;
 	const cameraAlreadyOn = isCameraEnabled === true;
 	const voiceBackgroundsAvailable = areVoiceBackgroundsAvailable();
 	const channelId = MediaEngine.channelId;
@@ -426,6 +437,7 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 	const [cameraPermissionGranted, setCameraPermissionGranted] = useState(false);
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const trackRef = useRef<LocalVideoTrack | null>(null);
+	const handedTrackRef = useRef<LocalVideoTrack | null>(null);
 	const processorRef = useRef<CameraPreviewProcessor | null>(null);
 	const isMountedRef = useRef(true);
 	const isIOSRef = useRef(/iPad|iPhone|iPod/.test(navigator.userAgent) && !('MSStream' in window));
@@ -440,8 +452,8 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 		if (!isMountedRef.current) return;
 		const videoInputs = state.videoDevices.filter((device) => device.deviceId.trim().length > 0);
 		setVideoDevices(videoInputs);
-		const voiceSettings = VoiceSettings;
-		const currentDeviceId = voiceSettings.videoDeviceId;
+		if (isFluxerVoiceSwitchOn()) return;
+		const currentDeviceId = VoiceSettings.videoDeviceId;
 		const currentDeviceExists =
 			currentDeviceId === 'default' || videoInputs.some((device) => device.deviceId === currentDeviceId);
 		if (videoInputs.length > 0 && !currentDeviceExists && !isPendingMigratedDeviceId(currentDeviceId)) {
@@ -587,7 +599,26 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 			)),
 		);
 	}, [voiceBackgroundsAvailable]);
+	const handOffPreviewTrack = useCallback(() => {
+		const track = trackRef.current;
+		if (track === null || cameraAlreadyOn || !isFluxerVoiceSwitchOn()) return;
+		trackRef.current = null;
+		processorRef.current = null;
+		handedTrackRef.current = track;
+		const slot = VoiceRuntime.callSlot;
+		OwnCameraHandoff.offer({
+			track,
+			target: slot.target,
+			publish: queueUntilAudible ? () => MediaEngine.setCameraEnabled(true) : null,
+		});
+		if (queueUntilAudible) OwnCameraHandoff.observeCall({phase: slot.phase, target: slot.target});
+	}, [cameraAlreadyOn, queueUntilAudible]);
 	const handleEnableCamera = useCallback(async () => {
+		handOffPreviewTrack();
+		if (queueUntilAudible) {
+			ModalCommands.pop();
+			return;
+		}
 		try {
 			if (!localParticipant) {
 				await onEnableCamera?.();
@@ -611,8 +642,10 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 				message: () => i18n._(FAILED_TO_ENABLE_CAMERA_DESCRIPTOR),
 				dataFlx: 'voice.camera-preview-modal.enable-camera-error-modal',
 			});
+		} finally {
+			if (isFluxerVoiceSwitchOn()) OwnCameraHandoff.release('cancelled');
 		}
-	}, [i18n, localParticipant, onEnableCamera, videoDevices]);
+	}, [handOffPreviewTrack, i18n, localParticipant, onEnableCamera, queueUntilAudible, videoDevices]);
 	useEffect(() => {
 		isMountedRef.current = true;
 		const unsubscribeDevices = VoiceDevicePermissionState.subscribe(handleDeviceUpdate);
@@ -651,6 +684,10 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 					logger.warn('Failed to destroy camera preview processor during modal cleanup', {error});
 				});
 				processorRef.current = null;
+			}
+			if (handedTrackRef.current && videoRef.current) {
+				handedTrackRef.current.detach(videoRef.current);
+				handedTrackRef.current = null;
 			}
 			if (videoRef.current) {
 				try {
@@ -742,6 +779,7 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 								onClick={handleOpenBackgroundGallery}
 								leftIcon={
 									<ImageIcon
+										weight="bold"
 										size={remFromPx(16)}
 										data-flx="voice.camera-preview-modal.camera-preview-modal-content.image-icon"
 									/>
@@ -852,6 +890,7 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 							onClick={handleEnableCamera}
 							leftIcon={
 								<CameraIcon
+									weight="fill"
 									size={remFromPx(16)}
 									data-flx="voice.camera-preview-modal.camera-preview-modal-content.camera-icon"
 								/>
@@ -869,6 +908,7 @@ const CameraPreviewModalContent = observer((props: CameraPreviewModalProps) => {
 								onClick={undefined}
 								leftIcon={
 									<CameraIcon
+										weight="fill"
 										size={remFromPx(16)}
 										data-flx="voice.camera-preview-modal.camera-preview-modal-content.camera-icon--2"
 									/>

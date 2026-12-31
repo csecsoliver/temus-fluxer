@@ -6,13 +6,14 @@ import {
 	createWebhookID,
 	type EmojiID,
 	type GuildID,
+	type SoundboardSoundID,
 	type StickerID,
 	type UserID,
 } from '@app/api/BrandedTypes';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import type {ChannelService} from '@app/api/channel/services/ChannelService';
 import {mapThreadToResponse} from '@app/api/channel/services/thread/ThreadMappers';
-import {isTainted, type ThreadViewer, viewerActive} from '@app/api/experiment/ChannelThreadsGate';
+import {isTainted, type ThreadViewer, userViewerActive} from '@app/api/experiment/ChannelThreadsGate';
 import {resolveExpressionSourceGuild} from '@app/api/guild/ExpressionSourceGuild';
 import {
 	collectAuditLogChannelIds,
@@ -28,6 +29,7 @@ import {
 import type {GuildAuditLogService} from '@app/api/guild/GuildAuditLogService';
 import {withGuildUpdateLock} from '@app/api/guild/GuildUpdateLock';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
+import {ExpressionAssetPurger} from '@app/api/guild/services/content/ExpressionAssetPurger';
 import {GuildChannelService} from '@app/api/guild/services/GuildChannelService';
 import {GuildContentService} from '@app/api/guild/services/GuildContentService';
 import {GuildDataService} from '@app/api/guild/services/GuildDataService';
@@ -36,6 +38,7 @@ import {getGuildAuth} from '@app/api/guild/services/GuildMfaEnforcement';
 import {GuildModerationService} from '@app/api/guild/services/GuildModerationService';
 import {GuildRoleService} from '@app/api/guild/services/GuildRoleService';
 import {GuildSearchService} from '@app/api/guild/services/GuildSearchService';
+import {GuildSelfAssignableRoleService} from '@app/api/guild/services/role/GuildSelfAssignableRoleService';
 import type {AvatarService} from '@app/api/infrastructure/AvatarService';
 import type {EntityAssetService} from '@app/api/infrastructure/EntityAssetService';
 import type {IAssetDeletionQueue} from '@app/api/infrastructure/IAssetDeletionQueue';
@@ -44,6 +47,7 @@ import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
 import type {InviteRepository} from '@app/api/invite/InviteRepository';
 import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
+import {getStorageService} from '@app/api/middleware/ServiceSingletons';
 import type {GuildAuditLog} from '@app/api/models/GuildAuditLog';
 import type {Webhook} from '@app/api/models/Webhook';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
@@ -57,6 +61,7 @@ import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidat
 import {MissingPermissionsError} from '@fluxer/errors/src/domains/core/MissingPermissionsError';
 import {UnknownGuildEmojiError} from '@fluxer/errors/src/domains/guild/UnknownGuildEmojiError';
 import {UnknownGuildError} from '@fluxer/errors/src/domains/guild/UnknownGuildError';
+import {UnknownGuildSoundboardSoundError} from '@fluxer/errors/src/domains/guild/UnknownGuildSoundboardSoundError';
 import {UnknownGuildStickerError} from '@fluxer/errors/src/domains/guild/UnknownGuildStickerError';
 import type {ThreadChannelResponse} from '@fluxer/schema/src/domains/channel/ThreadRequestSchemas';
 import type {
@@ -87,6 +92,7 @@ export class GuildService {
 	public readonly data: GuildDataService;
 	public readonly members: GuildMemberService;
 	public readonly roles: GuildRoleService;
+	public readonly selfAssignableRoles: GuildSelfAssignableRoleService;
 	public readonly moderation: GuildModerationService;
 	public readonly content: GuildContentService;
 	public readonly channels: GuildChannelService;
@@ -120,6 +126,7 @@ export class GuildService {
 			worker: workerService,
 			snowflake: snowflakeService,
 			rateLimit: rateLimitService,
+			media: mediaService,
 		} = apiContext.services;
 		this.gatewayService = gatewayService;
 		this.guildRepository = guildRepository;
@@ -128,6 +135,7 @@ export class GuildService {
 		this.webhookRepository = webhookRepository;
 		this.guildAuditLogService = guildAuditLogService;
 		this.userRepository = userRepository;
+		const expressionAssetPurger = new ExpressionAssetPurger(assetDeletionQueue);
 		this.data = new GuildDataService(
 			guildRepository,
 			channelRepository,
@@ -141,6 +149,17 @@ export class GuildService {
 			guildAuditLogService,
 			limitConfigService,
 			workerService,
+			expressionAssetPurger,
+		);
+		this.roles = new GuildRoleService(
+			guildRepository,
+			snowflakeService,
+			cacheService,
+			gatewayService,
+			guildAuditLogService,
+			limitConfigService,
+			userRepository,
+			entityAssetService,
 		);
 		this.members = new GuildMemberService(
 			guildRepository,
@@ -153,16 +172,16 @@ export class GuildService {
 			guildAuditLogService,
 			limitConfigService,
 			cacheService,
+			this.roles,
 		);
-		this.roles = new GuildRoleService(
+		this.selfAssignableRoles = new GuildSelfAssignableRoleService(
 			guildRepository,
-			snowflakeService,
-			cacheService,
 			gatewayService,
-			guildAuditLogService,
-			limitConfigService,
 			userRepository,
-			entityAssetService,
+			snowflakeService,
+			guildAuditLogService,
+			cacheService,
+			this.members,
 		);
 		this.moderation = new GuildModerationService(
 			guildRepository,
@@ -171,6 +190,7 @@ export class GuildService {
 			userCacheService,
 			workerService,
 			guildAuditLogService,
+			this.roles,
 		);
 		this.content = new GuildContentService(
 			guildRepository,
@@ -179,8 +199,11 @@ export class GuildService {
 			avatarService,
 			snowflakeService,
 			guildAuditLogService,
-			assetDeletionQueue,
+			expressionAssetPurger,
 			limitConfigService,
+			mediaService,
+			getStorageService(),
+			cacheService,
 		);
 		this.channels = new GuildChannelService(
 			channelRepository,
@@ -267,6 +290,19 @@ export class GuildService {
 		return this.resolveExpressionSourceGuild(sticker.guildId, userId);
 	}
 
+	async getSoundboardSoundSource(
+		soundId: SoundboardSoundID,
+		guildId: GuildID,
+		userId: UserID,
+	): Promise<GuildExpressionSourceGuildResponse> {
+		const sound = await this.guildRepository.getSoundboardSound(guildId, soundId);
+		if (!sound) throw new UnknownGuildSoundboardSoundError();
+		return resolveExpressionSourceGuild({
+			loadGuild: () => this.gatewayService.getGuildData({guildId, userId, skipMembershipCheck: true}),
+			isMember: async () => false,
+		});
+	}
+
 	private resolveExpressionSourceGuild(guildId: GuildID, userId: UserID): Promise<GuildExpressionSourceGuildResponse> {
 		return resolveExpressionSourceGuild({
 			loadGuild: () => this.gatewayService.getGuildData({guildId, userId, skipMembershipCheck: true}),
@@ -314,7 +350,7 @@ export class GuildService {
 		viewer?: ThreadViewer;
 	}): Promise<StoredGuildAuditLogListResponse> {
 		const {guildId, requestCache, limit = 50, beforeLogId, afterLogId, filterUserId, actionType} = params;
-		const threadsVisible = params.viewer === undefined || viewerActive(params.viewer, guildId);
+		const threadsVisible = params.viewer === undefined || userViewerActive(params.viewer);
 		const hideThreadEntries = !threadsVisible && (await isTainted(guildId));
 		if (beforeLogId !== undefined && afterLogId !== undefined) {
 			throw InputValidationError.fromCode('before', ValidationErrorCodes.CANNOT_SPECIFY_BOTH_BEFORE_AND_AFTER);

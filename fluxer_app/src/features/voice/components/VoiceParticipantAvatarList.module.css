@@ -1,17 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
-.stackAvatar {
-	border-radius: 624.9375rem;
-	transition:
-		box-shadow 120ms ease,
-		outline-color 120ms ease;
-	box-shadow: 0 0 0 0 transparent;
-}
-
-.stackAvatarSpeaking {
-	box-shadow: 0 0 0 0.1875rem var(--voice-status-success, var(--status-online));
-}
-
 .wrapContainer {
 	--voice-participant-avatar-size: 4rem;
 	--voice-participant-avatar-gap: 0.75rem;
@@ -45,6 +33,18 @@
 	width: var(--voice-participant-avatar-size);
 	height: var(--voice-participant-avatar-size);
 	flex: 0 0 var(--voice-participant-avatar-size);
+}
+
+.stackAvatar {
+	border-radius: 624.9375rem;
+	transition:
+		box-shadow 120ms ease,
+		outline-color 120ms ease;
+	box-shadow: 0 0 0 0 transparent;
+}
+
+.stackAvatarSpeaking {
+	box-shadow: 0 0 0 0.1875rem var(--voice-status-success, var(--status-online));
 }
 
 .remainingCount {

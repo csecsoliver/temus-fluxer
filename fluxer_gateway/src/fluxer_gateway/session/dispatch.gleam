@@ -7,6 +7,8 @@ import fluxer_gateway/core/dispatch_facts.{
 import fluxer_gateway/core/guild.{UpdateDmPartners} as core_guild
 import fluxer_gateway/core/id.{type GuildId, type UserId}
 import fluxer_gateway/core/raw_json.{type RawJson}
+import fluxer_gateway/core/session
+import fluxer_gateway/core/stage_event
 import fluxer_gateway/core/thread_promotion
 import fluxer_gateway/core/user
 import fluxer_gateway/presence/status as presence_status
@@ -19,6 +21,7 @@ import fluxer_gateway/session/reactions.{Buffered}
 import fluxer_gateway/session/relations
 import fluxer_gateway/session/replay_buffer
 import fluxer_gateway/session/state.{type State, FlushReactions, State} as st
+import fluxer_gateway/session/visits
 import gleam/bool
 import gleam/dict
 import gleam/int
@@ -48,8 +51,13 @@ pub fn incoming(
   facts: DispatchFacts,
 ) -> State {
   use <- bool.guard(thread_promotion.reserved(event), state)
-  let state = track_user(state, facts)
-  case thread_backstop(state, event, payload, facts) {
+  let state =
+    track_user(state, facts)
+    |> track_adult(event, payload)
+  case
+    stage_backstop(state, event)
+    |> result.try(fn(_) { thread_backstop(state, event, payload, facts) })
+  {
     Error(Nil) -> state
     Ok(payload) -> {
       let withheld =
@@ -109,6 +117,18 @@ pub fn promoted(
   st.deliver_scoped(state, event, payload, scope)
 }
 
+fn stage_backstop(state: State, event: String) -> Result(Nil, Nil) {
+  case
+    !session.stage_capable(state.flags, state.bot)
+    && stage_event.is_stage(event)
+    || session.stage_voice_states(state.flags)
+    && stage_event.is_fluxer_only(event)
+  {
+    True -> Error(Nil)
+    False -> Ok(Nil)
+  }
+}
+
 fn thread_backstop(
   state: State,
   event: String,
@@ -159,6 +179,28 @@ fn track_user(state: State, facts: DispatchFacts) -> State {
   }
 }
 
+fn track_adult(state: State, event: String, payload: RawJson) -> State {
+  let own =
+    raw_json.field(payload, "id")
+    |> result.try(raw_json.snowflake)
+    == Ok(id.user_id_to_int(state.user_id))
+  case event == "USER_UPDATE" && own {
+    False -> state
+    True ->
+      case
+        raw_json.field(payload, "nsfw_allowed") |> result.map(raw_json.to_bits)
+      {
+        Ok(<<"true">>) -> adult(state, True)
+        Ok(<<"false">>) -> adult(state, False)
+        _ -> state
+      }
+  }
+}
+
+fn adult(state: State, adult_content_allowed: Bool) -> State {
+  State(..state, visits: visits.Visits(..state.visits, adult_content_allowed:))
+}
+
 fn shard_filter_active(state: State) -> Bool {
   case state.shard {
     Some(#(shard_id, _)) -> shard_id != 0
@@ -196,8 +238,15 @@ fn has_guild_context(event: String, facts: DispatchFacts) -> Bool {
 }
 
 fn ignored(state: State, event: String, facts: DispatchFacts) -> Bool {
-  set.contains(state.ignored, event)
-  && !{ event == "MESSAGE_CREATE" && is_mentioned(state, facts) }
+  let listed = case event {
+    "MESSAGE_REACTION_ADD_MANY"
+    | "MESSAGE_POLL_VOTE_ADD_MANY"
+    | "MESSAGE_POLL_VOTE_REMOVE_MANY" ->
+      set.contains(state.ignored, event)
+      || set.contains(state.ignored, string.drop_end(event, 5))
+    _ -> set.contains(state.ignored, event)
+  }
+  listed && !{ event == "MESSAGE_CREATE" && is_mentioned(state, facts) }
 }
 
 fn is_mentioned(state: State, facts: DispatchFacts) -> Bool {

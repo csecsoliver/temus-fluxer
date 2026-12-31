@@ -43,23 +43,19 @@ export const SHOW_NEKO_DESCRIPTOR = msg({
 	message: 'Show Neko',
 	comment: 'Toggle label and settings search entry for showing the Neko sprite that chases the cursor.',
 });
-export const USE_FLUXER_SANS_ON_WINDOWS_DESCRIPTOR = msg({
-	message: 'Use Fluxer Sans on Windows',
-	comment:
-		'Toggle label and settings search entry for showing app text in the Fluxer Sans font instead of the Windows system font. Fluxer Sans is a font name and must not be translated.',
-});
 export const KEEP_NEKO_STILL_DESCRIPTOR = msg({
 	message: 'Keep Neko still',
 	comment: 'Toggle label and settings search entry for stopping the Neko sprite from chasing the cursor.',
 });
 export const ENABLE_FAVORITES_DESCRIPTOR = msg({
-	message: 'Enable favorites',
-	comment: 'Toggle label and settings search entry for controlling whether favorites are visible throughout the app.',
+	message: 'Show Favorite channels',
+	comment:
+		'Toggle label and settings search entry for showing the Favorite channels list in the community list and its buttons and menu items.',
 });
 export const SHOW_PLUTONIUM_BUTTON_DESCRIPTOR = msg({
-	message: 'Show Plutonium button',
+	message: 'Show {premiumProductName} button',
 	comment:
-		'Toggle label and settings search entry for showing the Plutonium button in the direct messages list. Plutonium is the product name.',
+		'Toggle label and settings search entry for showing the premium button in the direct messages list. Preserve {premiumProductName}; it is inserted by code.',
 });
 export const SHOW_HELP_CENTER_BUTTON_DESCRIPTOR = msg({
 	message: 'Show help center button',
@@ -255,16 +251,6 @@ export const LIVE_REGION_DESCRIPTOR = msg({
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 
-export const ESCAPE_DESCRIPTOR = msg({
-	message: 'Escape',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-
-export const ESCAPE_KEY_DESCRIPTOR = msg({
-	message: 'Escape key',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-
 export const KEYBOARD_MODE_DESCRIPTOR = msg({
 	message: 'Keyboard mode',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
@@ -412,26 +398,6 @@ export const PASSKEYS_DESCRIPTOR = msg({
 
 export const PASSKEY_DESCRIPTOR = msg({
 	message: 'Passkey',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-
-export const PASSWORDLESS_DESCRIPTOR = msg({
-	message: 'Passwordless',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-
-export const BIOMETRIC_DESCRIPTOR = msg({
-	message: 'Biometric',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-
-export const BIOMETRICS_DESCRIPTOR = msg({
-	message: 'Biometrics',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-
-export const FINGERPRINT_DESCRIPTOR = msg({
-	message: 'Fingerprint',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 
@@ -777,6 +743,11 @@ export const ENABLE_TEXT_SELECTION_DESCRIPTOR = msg({
 export const VIDEO_DESCRIPTOR = msg({
 	message: 'Video',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+
+export const IN_CALL_BEHAVIOR_DESCRIPTOR = msg({
+	message: 'In-call behavior',
+	comment: 'Settings section title for options that control how voice and video calls behave.',
 });
 
 export const MOTION_DESCRIPTOR = msg({

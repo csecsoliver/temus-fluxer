@@ -25,6 +25,8 @@ import (
 
 const killGrace = 10 * time.Second
 
+var ErrNotRunning = errors.New("not running")
+
 type ExitError struct {
 	Code   int
 	Stderr string
@@ -100,7 +102,7 @@ func (p *Project) target(ctx context.Context, c client.APIClient, service string
 			}
 		}
 	}
-	return "", &Error{Op: "exec", Class: ClassOther, Err: fmt.Errorf("%s is not running", service)}
+	return "", &Error{Op: "exec", Class: ClassOther, Err: fmt.Errorf("%s is %w", service, ErrNotRunning)}
 }
 
 func (p *Project) Exec(ctx context.Context, service string, o ExecOptions, command ...string) error {
@@ -299,6 +301,9 @@ func (d *deliveredWriter) close() {
 
 func (p *Project) runHelper(ctx context.Context, c client.APIClient, image string, mounts []mount.Mount, binds []string, o HelperOptions) error {
 	if err := p.removeHelpers(ctx, c); err != nil {
+		return err
+	}
+	if err := p.ensureImage(ctx, image); err != nil {
 		return err
 	}
 	created, err := c.ContainerCreate(context.WithoutCancel(ctx), client.ContainerCreateOptions{

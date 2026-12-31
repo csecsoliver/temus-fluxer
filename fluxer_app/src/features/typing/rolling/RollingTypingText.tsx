@@ -27,9 +27,10 @@ const THREE_TYPISTS_DESCRIPTOR = msg({
 	comment:
 		'Screen reader announcement in the composer when three people are typing. {a}, {b} and {c} are their display names.',
 });
-const MULTIPLE_PEOPLE_ARE_TYPING_DESCRIPTOR = msg({
-	message: 'Multiple people are typing...',
-	comment: 'Label in the composer typing row when the names of the people typing do not fit.',
+const PEOPLE_TYPING_COUNT_DESCRIPTOR = msg({
+	message: '{count, plural, one {# person is typing...} other {# people are typing...}}',
+	comment:
+		'Short label in the composer typing row when the names of the people typing do not fit. count is how many people are typing. Keep it as short as possible.',
 });
 
 function getTypistName(user: User, channel: Channel): string {
@@ -40,7 +41,7 @@ export function getDefaultSingleTypingText(i18n: I18n, name: string): string {
 	return i18n._(ONE_TYPIST_DESCRIPTOR, {a: name});
 }
 
-function renderTypistName(user: User, channel: Channel): ReactNode {
+function renderTypistName(user: User, channel: Channel, displayName?: string): ReactNode {
 	return (
 		<span
 			key={user.id}
@@ -49,13 +50,19 @@ function renderTypistName(user: User, channel: Channel): ReactNode {
 			style={{color: GuildMembers.getMember(channel.guildId ?? '', user.id)?.getColorString()}}
 			data-flx="channel.typing-users.get-typing-text.username"
 		>
-			{getTypistName(user, channel)}
+			{displayName ?? getTypistName(user, channel)}
 		</span>
 	);
 }
 
-function getTypingNames(typingUsers: ReadonlyArray<User>, channel: Channel): ReactNode {
-	const [a, b, c] = typingUsers.slice(0, TYPING_ROLLING_MAX_NAMES).map((user) => renderTypistName(user, channel));
+function getTypingNames(
+	typingUsers: ReadonlyArray<User>,
+	channel: Channel,
+	displayNames: ReadonlyArray<string> | null,
+): ReactNode {
+	const [a, b, c] = typingUsers
+		.slice(0, TYPING_ROLLING_MAX_NAMES)
+		.map((user, index) => renderTypistName(user, channel, displayNames?.[index]));
 	if (typingUsers.length === 1) {
 		return <Trans>{a} is typing...</Trans>;
 	}
@@ -73,32 +80,37 @@ function getTypingNames(typingUsers: ReadonlyArray<User>, channel: Channel): Rea
 	);
 }
 
+function getRollingTypingCountText(i18n: I18n, typingUserCount: number): string {
+	return i18n._(PEOPLE_TYPING_COUNT_DESCRIPTOR, {count: typingUserCount});
+}
+
 export function getRollingTypingText(
 	i18n: I18n,
 	typingUsers: ReadonlyArray<User>,
 	channel: Channel,
 	overflowing: boolean,
+	displayNames: ReadonlyArray<string> | null = null,
 ): ReactNode {
 	if (typingUsers.length === 0) {
 		return null;
-	}
-	if (typingUsers.length > TYPING_ROLLING_MAX_NAMES) {
-		return getTypingTierText(i18n, typingUsers.length);
 	}
 	const customText =
 		typingUsers.length === 1 ? RollingTypingStore.getCustomText(channel.id, typingUsers[0].id) : undefined;
 	if (customText) {
 		return (
 			<>
-				{renderTypistName(typingUsers[0], channel)}{' '}
+				{renderTypistName(typingUsers[0], channel, displayNames?.[0])}{' '}
 				<bdi data-flx="typing.rolling-typing-text.get-rolling-typing-text.custom-text">{customText}</bdi>
 			</>
 		);
 	}
 	if (overflowing) {
-		return i18n._(MULTIPLE_PEOPLE_ARE_TYPING_DESCRIPTOR);
+		return getRollingTypingCountText(i18n, typingUsers.length);
 	}
-	return getTypingNames(typingUsers, channel);
+	if (typingUsers.length > TYPING_ROLLING_MAX_NAMES) {
+		return getTypingTierText(i18n, typingUsers.length);
+	}
+	return getTypingNames(typingUsers, channel, displayNames);
 }
 
 export function getRollingTypingAnnouncement(i18n: I18n, typingUsers: ReadonlyArray<User>, channel: Channel): string {

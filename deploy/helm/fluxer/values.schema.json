@@ -331,6 +331,23 @@
 						}
 					}
 				},
+				"advertisedPorts": {
+					"type": "object",
+					"description": "The TCP and UDP ports clients send media to, when a tunnel or port mapping sets them. LiveKit listens on these ports too. 0 keeps 7881 and 7882, or voice.nodePorts with nodePort.",
+					"additionalProperties": false,
+					"properties": {
+						"tcp": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 65535
+						},
+						"udp": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 65535
+						}
+					}
+				},
 				"service": {
 					"type": "object",
 					"additionalProperties": false,
@@ -396,6 +413,18 @@
 		"terminationGracePeriodSeconds": {
 			"type": "integer",
 			"minimum": 30
+		},
+		"runAsUser": {
+			"type": ["integer", "null"],
+			"minimum": 1
+		},
+		"runAsGroup": {
+			"type": ["integer", "null"],
+			"minimum": 1
+		},
+		"fsGroup": {
+			"type": ["integer", "null"],
+			"minimum": 1
 		},
 		"networkPolicy": {
 			"type": "object",

@@ -13,9 +13,9 @@ import {
 import {serializeThreadForAudit} from '@app/api/channel/services/thread/ThreadMappers';
 import type {ThreadServiceContext} from '@app/api/channel/services/thread/ThreadServiceContext';
 import {loadThreadViews} from '@app/api/channel/services/thread/ThreadViews';
+import {Logger} from '@app/api/Logger';
 import type {Channel} from '@app/api/models/Channel';
 import type {ThreadState} from '@app/api/models/ThreadState';
-import {Logger} from '@app/api/Logger';
 import {queueChannelMessageSearchDocumentDeletion} from '@app/api/search/MessageSearchIndexCleanup';
 import {queueThreadSearchDocumentDeletion} from '@app/api/search/thread/ThreadSearchService';
 import {AuditLogActionType} from '@fluxer/constants/src/AuditLogActionType';

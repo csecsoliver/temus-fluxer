@@ -38,6 +38,7 @@ import {
 	UserProfileRoles,
 	UserProfileTimezoneInfo,
 } from '@app/features/user/components/popouts/UserProfileShared';
+import {openProfileContextMenu} from '@app/features/user/components/profile/ProfileContextMenu';
 import {ProfileCardActions} from '@app/features/user/components/profile/profile_card/ProfileCardActions';
 import {ProfileCardBanner} from '@app/features/user/components/profile/profile_card/ProfileCardBanner';
 import {ProfileCardContent} from '@app/features/user/components/profile/profile_card/ProfileCardContent';
@@ -56,6 +57,7 @@ import * as NicknameUtils from '@app/features/user/utils/NicknameUtils';
 import {canEditOwnProfileBadges, canOpenProfileEditor} from '@app/features/user/utils/ProfileEditAccess';
 import {resolveProfileGuildMembership} from '@app/features/user/utils/ProfileGuildMembership';
 import {createMockProfile} from '@app/features/user/utils/ProfileUtils';
+import {VoiceVerifyEncryptionButton} from '@app/features/voice/components/VoiceVerifyEncryptionButton';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {MEDIA_PROXY_PROFILE_BANNER_SIZE_POPOUT} from '@fluxer/constants/src/MediaProxyAssetSizes';
 import {RelationshipTypes} from '@fluxer/constants/src/UserConstants';
@@ -238,6 +240,12 @@ export const UserProfilePopout: React.FC<UserProfilePopoutProps> = observer(
 			},
 			[isWebhook, bannerMenuUrl, user, profile, profileContext],
 		);
+		const handleProfileContextMenu = useCallback(
+			(event: React.MouseEvent<HTMLElement>) => {
+				openProfileContextMenu(event, isWebhook ? null : {user, guildId, member: guildMember});
+			},
+			[isWebhook, user, guildId, guildMember],
+		);
 		const shouldAutoplayProfileAnimations = useAutoplayExpandedProfileAnimations();
 		const presenceCustomStatus = usePresenceCustomStatus({userId: user.id, enabled: !isWebhook});
 		const popoutContainerRef = useRef<HTMLDivElement | null>(null);
@@ -338,6 +346,14 @@ export const UserProfilePopout: React.FC<UserProfilePopoutProps> = observer(
 						data-flx="user.user-profile-popout.voice-activity-section"
 					/>
 				)}
+				{!isWebhook && !isCurrentUser && (
+					<VoiceVerifyEncryptionButton
+						userId={user.id}
+						displayName={displayName}
+						onOpen={handleClosePopout}
+						data-flx="user.user-profile-popout.voice-verify-encryption-button"
+					/>
+				)}
 				{profile && (
 					<UserProfilePreviewBio
 						profile={profile}
@@ -402,7 +418,12 @@ export const UserProfilePopout: React.FC<UserProfilePopoutProps> = observer(
 		}
 		return (
 			<FocusRingScope containerRef={popoutContainerRef} data-flx="user.user-profile-popout.focus-ring-scope">
-				<div ref={popoutContainerRef} data-flx="user.user-profile-popout.div">
+				<div
+					ref={popoutContainerRef}
+					role="group"
+					onContextMenu={handleProfileContextMenu}
+					data-flx="user.user-profile-popout.div"
+				>
 					<ProfileCardLayout
 						borderColor={borderColor}
 						hoverRef={hoverRef}

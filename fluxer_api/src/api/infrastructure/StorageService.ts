@@ -32,6 +32,7 @@ import {
 import {Upload} from '@aws-sdk/lib-storage';
 import {getSignedUrl} from '@aws-sdk/s3-request-presigner';
 import type {S3ProviderSettings} from '@fluxer/config/src/S3ProviderSettings';
+import {registerCounter, registerLabeledHistogram} from '@fluxer/hono/src/middleware/Metrics';
 import {seconds} from 'itty-time';
 import {temporaryFile} from 'tempy';
 
@@ -46,6 +47,70 @@ interface PooledS3Options {
 	accessKeyId: string;
 	secretAccessKey: string;
 	forcePathStyle?: boolean;
+}
+
+const S3_REQUEST_BUCKETS_SECONDS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
+
+const s3RequestDuration = registerLabeledHistogram(
+	'fluxer_api_s3_request_duration_seconds',
+	'Object storage request time including SDK retries, by operation, bucket and outcome',
+	S3_REQUEST_BUCKETS_SECONDS,
+);
+const s3RequestRetries = registerCounter(
+	'fluxer_api_s3_request_retries_total',
+	'Object storage request attempts beyond the first, by operation',
+);
+
+function s3BucketRole(bucket: unknown): string {
+	if (typeof bucket !== 'string') return 'none';
+	for (const [role, name] of Object.entries(Config.s3.buckets)) {
+		if (name === bucket) return role;
+	}
+	return 'other';
+}
+
+function s3Outcome(error: unknown): string {
+	const status = (error as {$metadata?: {httpStatusCode?: number}} | null)?.$metadata?.httpStatusCode;
+	if (status === 404) return 'not_found';
+	if (status === 412) return 'precondition_failed';
+	if (status !== undefined && status >= 400 && status < 500) return 'client_error';
+	if (status !== undefined && status >= 500) return 'server_error';
+	return 'network_error';
+}
+
+function s3Attempts(value: unknown): number {
+	return (value as {$metadata?: {attempts?: number}} | null)?.$metadata?.attempts ?? 1;
+}
+
+function instrumentS3Client(client: S3Client): S3Client {
+	client.middlewareStack.add(
+		(next, context) => async (args) => {
+			const operation = (context.commandName ?? 'Unknown').replace(/Command$/, '');
+			const bucket = s3BucketRole((args.input as {Bucket?: unknown}).Bucket);
+			const startedAt = performance.now();
+			let outcome = 'ok';
+			let attempts = 1;
+			try {
+				const result = await next(args);
+				attempts = s3Attempts(result.output);
+				return result;
+			} catch (error) {
+				outcome = s3Outcome(error);
+				attempts = s3Attempts(error);
+				throw error;
+			} finally {
+				s3RequestDuration.observe(
+					`operation="${operation}",bucket="${bucket}",outcome="${outcome}"`,
+					(performance.now() - startedAt) / 1000,
+				);
+				if (attempts > 1) {
+					s3RequestRetries.inc(`operation="${operation}"`, attempts - 1);
+				}
+			}
+		},
+		{step: 'initialize', name: 'fluxerS3RequestMetrics'},
+	);
+	return client;
 }
 
 function buildPooledS3Client(options: PooledS3Options): S3Client {
@@ -145,13 +210,15 @@ export class StorageService implements IStorageService {
 			secretAccessKey: Config.s3.secretAccessKey,
 		};
 		this.endpointPath = encodedEndpointPath(this.provider.endpoint);
-		this.client = buildPooledS3Client({
-			endpoint: this.provider.endpoint,
-			region: this.provider.region,
-			accessKeyId: this.provider.accessKeyId,
-			secretAccessKey: this.provider.secretAccessKey,
-			forcePathStyle: this.provider.forcePathStyle,
-		});
+		this.client = instrumentS3Client(
+			buildPooledS3Client({
+				endpoint: this.provider.endpoint,
+				region: this.provider.region,
+				accessKeyId: this.provider.accessKeyId,
+				secretAccessKey: this.provider.secretAccessKey,
+				forcePathStyle: this.provider.forcePathStyle,
+			}),
+		);
 		this.presignClient = buildPooledS3Client({
 			endpoint: this.resolvePresignEndpoint(),
 			region: this.provider.region,
@@ -633,6 +700,33 @@ export class StorageService implements IStorageService {
 			continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
 		} while (continuationToken);
 		return result;
+	}
+
+	async listPrefixes(params: {bucket: string; prefix: string; startAfter?: string; limit: number}): Promise<{
+		prefixes: Array<string>;
+		truncated: boolean;
+	}> {
+		const prefixes: Array<string> = [];
+		let continuationToken: string | undefined;
+		let truncated = false;
+		do {
+			const response = await this.client.send(
+				new ListObjectsV2Command({
+					Bucket: params.bucket,
+					Prefix: params.prefix,
+					Delimiter: '/',
+					StartAfter: continuationToken || !params.startAfter ? undefined : `${params.startAfter.slice(0, -1)}0`,
+					ContinuationToken: continuationToken,
+					MaxKeys: Math.min(params.limit - prefixes.length, 1000),
+				}),
+			);
+			for (const entry of response.CommonPrefixes ?? []) {
+				if (entry.Prefix) prefixes.push(entry.Prefix);
+			}
+			truncated = response.IsTruncated === true;
+			continuationToken = truncated ? response.NextContinuationToken : undefined;
+		} while (continuationToken && prefixes.length < params.limit);
+		return {prefixes, truncated};
 	}
 
 	async createMultipartUpload(params: {bucket: string; key: string; contentType?: string}): Promise<{

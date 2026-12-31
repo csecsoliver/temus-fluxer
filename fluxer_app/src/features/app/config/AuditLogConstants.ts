@@ -122,6 +122,18 @@ const STICKER_DELETED_DESCRIPTOR = msg({
 	message: 'Sticker deleted',
 	comment: 'Audit log entry label. A custom sticker was removed from the community.',
 });
+const SOUNDBOARD_SOUND_CREATED_DESCRIPTOR = msg({
+	message: 'Sound added',
+	comment: 'Audit log entry label. A soundboard sound was added to the community.',
+});
+const SOUNDBOARD_SOUND_UPDATED_DESCRIPTOR = msg({
+	message: 'Sound updated',
+	comment: 'Audit log entry label. The name, volume or emoji of a soundboard sound was changed.',
+});
+const SOUNDBOARD_SOUND_DELETED_DESCRIPTOR = msg({
+	message: 'Sound deleted',
+	comment: 'Audit log entry label. A soundboard sound was removed from the community.',
+});
 const MESSAGE_DELETED_DESCRIPTOR = msg({
 	message: 'Message deleted',
 	comment: 'Audit log entry label. A single message was deleted by a moderator.',
@@ -147,6 +159,7 @@ export const AUDIT_LOG_TARGET_TYPES = {
 	CHANNEL: 'channel',
 	EMOJI: 'emoji',
 	STICKER: 'sticker',
+	SOUNDBOARD_SOUND: 'soundboard_sound',
 	INVITE: 'invite',
 	WEBHOOK: 'webhook',
 	MESSAGE: 'message',
@@ -160,6 +173,18 @@ export interface AuditLogActionDefinition {
 	targetType: AuditLogTargetType;
 }
 
+const STAGE_STARTED_DESCRIPTOR = msg({
+	message: 'Stage started',
+	comment: 'Activity log action filter option for stages that were started in a stage channel.',
+});
+const STAGE_UPDATED_DESCRIPTOR = msg({
+	message: 'Stage updated',
+	comment: 'Activity log action filter option for live stages whose topic was changed.',
+});
+const STAGE_ENDED_DESCRIPTOR = msg({
+	message: 'Stage ended',
+	comment: 'Activity log action filter option for stages that were ended.',
+});
 export const AUDIT_LOG_ACTIONS: ReadonlyArray<AuditLogActionDefinition> = [
 	{
 		value: AuditLogActionType.GUILD_UPDATE,
@@ -307,6 +332,21 @@ export const AUDIT_LOG_ACTIONS: ReadonlyArray<AuditLogActionDefinition> = [
 		targetType: AUDIT_LOG_TARGET_TYPES.STICKER,
 	},
 	{
+		value: AuditLogActionType.SOUNDBOARD_SOUND_CREATE,
+		label: SOUNDBOARD_SOUND_CREATED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.SOUNDBOARD_SOUND,
+	},
+	{
+		value: AuditLogActionType.SOUNDBOARD_SOUND_UPDATE,
+		label: SOUNDBOARD_SOUND_UPDATED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.SOUNDBOARD_SOUND,
+	},
+	{
+		value: AuditLogActionType.SOUNDBOARD_SOUND_DELETE,
+		label: SOUNDBOARD_SOUND_DELETED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.SOUNDBOARD_SOUND,
+	},
+	{
 		value: AuditLogActionType.MESSAGE_DELETE,
 		label: MESSAGE_DELETED_DESCRIPTOR,
 		targetType: AUDIT_LOG_TARGET_TYPES.MESSAGE,
@@ -325,6 +365,21 @@ export const AUDIT_LOG_ACTIONS: ReadonlyArray<AuditLogActionDefinition> = [
 		value: AuditLogActionType.MESSAGE_UNPIN,
 		label: MESSAGE_UNPINNED_DESCRIPTOR,
 		targetType: AUDIT_LOG_TARGET_TYPES.MESSAGE,
+	},
+	{
+		value: AuditLogActionType.STAGE_INSTANCE_CREATE,
+		label: STAGE_STARTED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.CHANNEL,
+	},
+	{
+		value: AuditLogActionType.STAGE_INSTANCE_UPDATE,
+		label: STAGE_UPDATED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.CHANNEL,
+	},
+	{
+		value: AuditLogActionType.STAGE_INSTANCE_DELETE,
+		label: STAGE_ENDED_DESCRIPTOR,
+		targetType: AUDIT_LOG_TARGET_TYPES.CHANNEL,
 	},
 ];
 
@@ -370,15 +425,17 @@ export const THREAD_AUDIT_LOG_ACTIONS: ReadonlyArray<AuditLogActionDefinition> =
 
 export function getTranslatedAuditLogActions(
 	i18n: I18n,
-	{includeThreads = false}: {includeThreads?: boolean} = {},
+	{includeThreads = false, includeSoundboard = false}: {includeThreads?: boolean; includeSoundboard?: boolean} = {},
 ): Array<{
 	value: AuditLogActionType;
 	label: string;
 	targetType: AuditLogTargetType;
 }> {
 	const actions = includeThreads ? [...AUDIT_LOG_ACTIONS, ...THREAD_AUDIT_LOG_ACTIONS] : AUDIT_LOG_ACTIONS;
-	return actions.map((action) => ({
-		...action,
-		label: i18n._(action.label),
-	}));
+	return actions
+		.filter((action) => includeSoundboard || action.targetType !== AUDIT_LOG_TARGET_TYPES.SOUNDBOARD_SOUND)
+		.map((action) => ({
+			...action,
+			label: i18n._(action.label),
+		}));
 }

@@ -127,7 +127,7 @@ export const deleteChannelThreads: WorkerTaskHandler = async (payload) => {
 		for (const threadId of threadIds) {
 			const purged = await channelRepository.threads.purgeThread(threadId, {guildId, parentId}, async () => {
 				const channel = channels.get(threadId.toString());
-				if (channel) await channelService.attachments.purgeChannelAttachments(channel);
+				if (channel) await channelService.attachments.purgeChannelAttachments(channel.id);
 				await deleteChannelMessageSearchDocuments(threadId, {context: {source: 'thread_parent_delete'}});
 			});
 			// Always drop the id from the auto-archive queue, even when the purge was skipped (e.g. the

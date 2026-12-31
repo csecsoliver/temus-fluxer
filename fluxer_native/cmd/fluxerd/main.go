@@ -109,6 +109,16 @@ func dispatch(args []string) int {
 		"users":            cmdUsers,
 	}
 	name, rest := args[0], args[1:]
+	if _, known := commands[name]; known || name == "run" {
+		if err := dropRoot(name, rest); err != nil {
+			fmt.Fprintf(os.Stderr, "fluxerd %s: %v\n", name, err)
+			return 1
+		}
+		if err := checkWritable(name); err != nil {
+			fmt.Fprintf(os.Stderr, "fluxerd %s: %v\n", name, err)
+			return 1
+		}
+	}
 	switch name {
 	case "run":
 		return cmdRun(rest)
@@ -295,8 +305,20 @@ func setMemoryLimit(jetStreamMemory int64) {
 	}
 }
 
+func raiseOpenFileLimit() error {
+	var lim syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim); err != nil {
+		return err
+	}
+	lim.Cur = lim.Max
+	return syscall.Setrlimit(syscall.RLIMIT_NOFILE, &lim)
+}
+
 func runDaemon(args []string, out *logs.Output) (int, error) {
 	setMemoryLimit(0)
+	if err := raiseOpenFileLimit(); err != nil {
+		out.Logf(logs.PrioWarning, "raise the open file limit for the children: %v", err)
+	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cf := addConfigFlags(fs)
 	cf.daemon = true
@@ -416,8 +438,12 @@ func runDaemon(args []string, out *logs.Output) (int, error) {
 
 	var readyErr atomic.Value
 	var notified atomic.Bool
+	var edgeOutlivesChildren atomic.Bool
+	timing := supervise.DefaultTiming
+	timing.FullStopRepeat = voice
 	sup, err := supervise.New(specs, supervise.Options{
-		Out: out,
+		Out:    out,
+		Timing: timing,
 		OnReady: func(ready bool) {
 			if err := front.setReady(ready); err != nil {
 				readyErr.Store(err)
@@ -463,6 +489,11 @@ func runDaemon(args []string, out *logs.Output) (int, error) {
 		return reloadDaemon(ctx, cf, sup, front, natsOpts)
 	}
 	hooks.Reload = reload
+	hooks.ReloadChild = func(ctx context.Context, name string) error {
+		reloadMu.Lock()
+		defer reloadMu.Unlock()
+		return reloadChild(ctx, cf, sup, name)
+	}
 	control.Set(ctl.Handler(sup, hooks))
 	go notify.Watchdog(context.WithoutCancel(ctx), func() { sup.Health() })
 	go reportStatus(ctx, sup)
@@ -491,12 +522,20 @@ func runDaemon(args []string, out *logs.Output) (int, error) {
 				continue
 			}
 			out.Logf(logs.PrioInfo, "%s: shutting down", sig)
-			front.stop()
+			if supervisesFluxerVoice(sup.Ps()) {
+				edgeOutlivesChildren.Store(true)
+				notify.Stopping()
+			} else {
+				front.stop()
+			}
 			cancel()
 		}
 	}()
 
 	runErr := sup.Run(ctx)
+	if edgeOutlivesChildren.Load() {
+		front.stop()
+	}
 	if err, ok := readyErr.Load().(error); ok {
 		return 1, err
 	}
@@ -677,6 +716,35 @@ func reloadDaemon(ctx context.Context, cf *configFlags, sup *supervise.Superviso
 	changed, err := front.setConfig(edgeCfg)
 	res.Edge = res.Edge || changed
 	return res, err
+}
+
+func supervisesFluxerVoice(entries []spec.PsEntry) bool {
+	return slices.ContainsFunc(entries, func(e spec.PsEntry) bool {
+		return strings.HasPrefix(e.Name, children.FluxerVoiceChildPrefix)
+	})
+}
+
+func reloadChild(ctx context.Context, cf *configFlags, sup *supervise.Supervisor, name string) error {
+	cfg, err := cf.loadWithSecrets()
+	if err != nil {
+		return err
+	}
+	cc, _, err := cf.children(cfg)
+	if err != nil {
+		return err
+	}
+	c, ok, err := children.VoiceServer(cc, name)
+	switch {
+	case err != nil:
+		return &ctl.SettingsError{Err: err}
+	case !ok:
+		return fmt.Errorf("%w: %s has no voice server settings to load", supervise.ErrUnknown, name)
+	}
+	one := []spec.Child{c}
+	if err := cc.Supervise(one); err != nil {
+		return err
+	}
+	return sup.ReloadChild(ctx, one[0])
 }
 
 func cmdInit(args []string) error {

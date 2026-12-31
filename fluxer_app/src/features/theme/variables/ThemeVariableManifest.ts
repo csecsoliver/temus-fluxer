@@ -199,6 +199,7 @@ export type ThemeVariableName =
 	| "--font-sans-primary"
 	| "--font-size"
 	| "--font-size-xs"
+	| "--font-system-sans"
 	| "--footer-box-height"
 	| "--footer-box-inner-inset"
 	| "--footer-box-inset"
@@ -470,8 +471,16 @@ export type ThemeVariableName =
 	| "--user-area-padding-x"
 	| "--user-area-padding-y"
 	| "--user-select"
+	| "--voice-connection-avatar-row-height"
+	| "--voice-connection-id-row-height"
 	| "--voice-connection-padding-x"
 	| "--voice-connection-padding-y"
+	| "--voice-connection-panel-height"
+	| "--voice-panel-avatar-extra"
+	| "--voice-panel-extra-height"
+	| "--voice-panel-id-extra"
+	| "--voice-panel-stream-extra"
+	| "--voice-stream-row-height"
 	| "--z-index-base"
 	| "--z-index-contextmenu"
 	| "--z-index-elevated-1"
@@ -674,6 +683,7 @@ export const THEME_VARIABLES: ReadonlyArray<ThemeVariableDefinition> = [
 	{name: "--font-sans-primary", kind: "other", groupId: "typography", groupLabel: "Typography", source: "app/font-fallback.css"},
 	{name: "--font-size", kind: "dimension", groupId: "typography", groupLabel: "Typography", source: "runtime-accessibility"},
 	{name: "--font-size-xs", kind: "dimension", groupId: "typography", groupLabel: "Typography", source: "globals"},
+	{name: "--font-system-sans", kind: "other", groupId: "typography", groupLabel: "Typography", source: "app/font-fallback.css"},
 	{name: "--footer-box-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--footer-box-inner-inset", kind: "dimension", groupId: "other", groupLabel: "Other", source: "globals"},
 	{name: "--footer-box-inset", kind: "dimension", groupId: "other", groupLabel: "Other", source: "globals"},
@@ -945,8 +955,16 @@ export const THEME_VARIABLES: ReadonlyArray<ThemeVariableDefinition> = [
 	{name: "--user-area-padding-x", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--user-area-padding-y", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--user-select", kind: "other", groupId: "other", groupLabel: "Other", source: "globals"},
+	{name: "--voice-connection-avatar-row-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
+	{name: "--voice-connection-id-row-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--voice-connection-padding-x", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--voice-connection-padding-y", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
+	{name: "--voice-connection-panel-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
+	{name: "--voice-panel-avatar-extra", kind: "dimension", groupId: "media", groupLabel: "Media", source: "globals"},
+	{name: "--voice-panel-extra-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
+	{name: "--voice-panel-id-extra", kind: "dimension", groupId: "other", groupLabel: "Other", source: "globals"},
+	{name: "--voice-panel-stream-extra", kind: "dimension", groupId: "other", groupLabel: "Other", source: "globals"},
+	{name: "--voice-stream-row-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--z-index-base", kind: "number", groupId: "layering", groupLabel: "Layering", source: "globals"},
 	{name: "--z-index-contextmenu", kind: "number", groupId: "layering", groupLabel: "Layering", source: "globals"},
 	{name: "--z-index-elevated-1", kind: "number", groupId: "layering", groupLabel: "Layering", source: "globals"},
@@ -1150,6 +1168,7 @@ export const THEME_VARIABLE_NAMES: ReadonlyArray<string> = [
 	"--font-sans-primary",
 	"--font-size",
 	"--font-size-xs",
+	"--font-system-sans",
 	"--footer-box-height",
 	"--footer-box-inner-inset",
 	"--footer-box-inset",
@@ -1421,8 +1440,16 @@ export const THEME_VARIABLE_NAMES: ReadonlyArray<string> = [
 	"--user-area-padding-x",
 	"--user-area-padding-y",
 	"--user-select",
+	"--voice-connection-avatar-row-height",
+	"--voice-connection-id-row-height",
 	"--voice-connection-padding-x",
 	"--voice-connection-padding-y",
+	"--voice-connection-panel-height",
+	"--voice-panel-avatar-extra",
+	"--voice-panel-extra-height",
+	"--voice-panel-id-extra",
+	"--voice-panel-stream-extra",
+	"--voice-stream-row-height",
 	"--z-index-base",
 	"--z-index-contextmenu",
 	"--z-index-elevated-1",
@@ -1626,6 +1653,7 @@ export const THEME_DARK_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string>
 	"--font-sans-primary": "'Fluxer Sans'",
 	"--font-size": "1rem",
 	"--font-size-xs": "0.75rem",
+	"--font-system-sans": "ui-sans-serif, -apple-system, 'Segoe UI Variable Text', system-ui, 'Segoe UI', Helvetica, Arial",
 	"--footer-box-height": "3.625rem",
 	"--footer-box-inner-inset": "0.5rem",
 	"--footer-box-inset": "0.375rem",
@@ -1897,8 +1925,16 @@ export const THEME_DARK_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string>
 	"--user-area-padding-x": "0.5rem",
 	"--user-area-padding-y": "max(0rem, calc((3.625rem - 2rem) / 2))",
 	"--user-select": "auto",
+	"--voice-connection-avatar-row-height": "calc(0.5rem + 2rem)",
+	"--voice-connection-id-row-height": "calc(0.5rem + 1rem)",
 	"--voice-connection-padding-x": "0.5rem",
 	"--voice-connection-padding-y": "0.5rem",
+	"--voice-connection-panel-height": "calc(0.5rem * 2 + 4.875rem)",
+	"--voice-panel-avatar-extra": "0px",
+	"--voice-panel-extra-height": "calc( 0px + 0px + 0px )",
+	"--voice-panel-id-extra": "0px",
+	"--voice-panel-stream-extra": "0px",
+	"--voice-stream-row-height": "calc(0.5rem + 2.125rem)",
 	"--z-index-base": "0",
 	"--z-index-contextmenu": "44000",
 	"--z-index-elevated-1": "10",
@@ -2092,7 +2128,7 @@ export const THEME_LIGHT_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string
 	"--emoji-size-jumbo-emoji": "3rem",
 	"--floating-surface-ring-color": "color-mix(in srgb, hsla(220, calc(10% * var(--saturation-factor)), 40%, 0.22) 20%, transparent)",
 	"--floating-surface-ring-color-strong": "color-mix(in srgb, hsla(220, calc(10% * var(--saturation-factor)), 40%, 0.22) 45%, transparent)",
-	"--focus-primary": "#00b0f4",
+	"--focus-primary": "#0077c2",
 	"--folder-radius": "calc(3rem * 0.3)",
 	"--font-fallback-mono": "'Noto Sans Mono', 'Fluxer Sans SC', 'Fluxer Sans TC', 'Fluxer Sans JP', 'Fluxer Sans KR', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Fluxer Fallback', 'Fluxer Symbols', 'Fluxer Math', 'Noto Sans', 'Nirmala UI', 'Noto Sans Bengali', 'Noto Sans Tamil', 'Noto Sans Telugu', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', 'Noto Sans Oriya', 'Noto Sans Sinhala', 'Noto Sans Khmer', 'Noto Sans Lao', 'Noto Sans Myanmar', 'Noto Sans Tibetan', 'Noto Sans Armenian', 'Noto Sans Georgian', 'Noto Sans Ethiopic', 'Noto Sans Cherokee', 'Noto Sans Canadian Aboriginal', 'Noto Sans Mongolian', 'Noto Sans Vai', 'Noto Sans NKo', 'Noto Sans Adlam', 'Noto Sans Yi', 'Noto Sans Osage', 'Noto Sans Thaana', 'Noto Sans CJK SC', 'Noto Sans CJK TC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'Segoe UI Symbol', 'Segoe UI Historic', 'Apple Symbols', 'Noto Sans Symbols', 'Noto Sans Symbols 2', 'Noto Sans Math', 'Cambria Math'",
 	"--font-fallback-sans": "'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Fluxer Fallback', 'Fluxer Symbols', 'Fluxer Math', 'Noto Sans', 'Nirmala UI', 'Noto Sans Bengali', 'Noto Sans Tamil', 'Noto Sans Telugu', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', 'Noto Sans Oriya', 'Noto Sans Sinhala', 'Noto Sans Khmer', 'Noto Sans Lao', 'Noto Sans Myanmar', 'Noto Sans Tibetan', 'Noto Sans Armenian', 'Noto Sans Georgian', 'Noto Sans Ethiopic', 'Noto Sans Cherokee', 'Noto Sans Canadian Aboriginal', 'Noto Sans Mongolian', 'Noto Sans Vai', 'Noto Sans NKo', 'Noto Sans Adlam', 'Noto Sans Yi', 'Noto Sans Osage', 'Noto Sans Thaana', 'Noto Sans CJK SC', 'Noto Sans CJK TC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'Segoe UI Symbol', 'Segoe UI Historic', 'Apple Symbols', 'Noto Sans Symbols', 'Noto Sans Symbols 2', 'Noto Sans Math', 'Cambria Math'",
@@ -2102,6 +2138,7 @@ export const THEME_LIGHT_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string
 	"--font-sans-primary": "'Fluxer Sans'",
 	"--font-size": "1rem",
 	"--font-size-xs": "0.75rem",
+	"--font-system-sans": "ui-sans-serif, -apple-system, 'Segoe UI Variable Text', system-ui, 'Segoe UI', Helvetica, Arial",
 	"--footer-box-height": "3.625rem",
 	"--footer-box-inner-inset": "0.5rem",
 	"--footer-box-inset": "0.375rem",
@@ -2373,8 +2410,16 @@ export const THEME_LIGHT_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string
 	"--user-area-padding-x": "0.5rem",
 	"--user-area-padding-y": "max(0rem, calc((3.625rem - 2rem) / 2))",
 	"--user-select": "auto",
+	"--voice-connection-avatar-row-height": "calc(0.5rem + 2rem)",
+	"--voice-connection-id-row-height": "calc(0.5rem + 1rem)",
 	"--voice-connection-padding-x": "0.5rem",
 	"--voice-connection-padding-y": "0.5rem",
+	"--voice-connection-panel-height": "calc(0.5rem * 2 + 4.875rem)",
+	"--voice-panel-avatar-extra": "0px",
+	"--voice-panel-extra-height": "calc( 0px + 0px + 0px )",
+	"--voice-panel-id-extra": "0px",
+	"--voice-panel-stream-extra": "0px",
+	"--voice-stream-row-height": "calc(0.5rem + 2.125rem)",
 	"--z-index-base": "0",
 	"--z-index-contextmenu": "44000",
 	"--z-index-elevated-1": "10",

@@ -10,17 +10,17 @@ interface VoiceLiveKitRootProps {
 	'data-flx'?: string;
 }
 
-export const VoiceLiveKitRoot = observer(function VoiceLiveKitRoot({children}: VoiceLiveKitRootProps) {
+const VoiceRoomAudioSlot = observer(function VoiceRoomAudioSlot() {
 	const runtime = VoiceRuntime.module;
-	const room = VoiceRuntime.room;
-	if (runtime === null || room === null) {
-		return <VoiceRoomContext.Provider value={undefined}>{children}</VoiceRoomContext.Provider>;
-	}
+	if (runtime === null) return null;
+	return <runtime.VoiceRoomAudio room={VoiceRuntime.room} data-flx="voice.voice-live-kit-root.voice-room-audio" />;
+});
+
+export const VoiceLiveKitRoot = observer(function VoiceLiveKitRoot({children}: VoiceLiveKitRootProps) {
 	return (
-		<VoiceRoomContext.Provider value={room}>
-			<runtime.VoiceRoomProviders room={room} data-flx="voice.voice-live-kit-root.runtime-voice-room-providers">
-				{children}
-			</runtime.VoiceRoomProviders>
+		<VoiceRoomContext.Provider value={VoiceRuntime.room ?? undefined}>
+			{children}
+			<VoiceRoomAudioSlot data-flx="voice.voice-live-kit-root.voice-room-audio-slot" />
 		</VoiceRoomContext.Provider>
 	);
 });

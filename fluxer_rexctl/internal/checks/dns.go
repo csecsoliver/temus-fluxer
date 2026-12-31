@@ -21,6 +21,25 @@ import (
 
 func init() {
 	Register(Check{ID: "dns", Phases: Preinstall | Installed, Run: runDNS})
+	Register(Check{ID: "admin-dns", Phases: Installed, Run: runAdminDNS})
+}
+
+func runAdminDNS(ctx context.Context, e *Env) Result {
+	host := e.adminHost()
+	if host == "" || e.mode() != modeBundled {
+		return skip("")
+	}
+	switch a := LookupDomain(ctx, host); a.Points {
+	case PointsHere:
+		return pass(fmt.Sprintf("%s points to this machine (%s).", host, a.Addr))
+	case PointsNowhere:
+		return fail(fmt.Sprintf("%s doesn't point to this machine yet, so the admin panel doesn't load there.", host),
+			fmt.Sprintf("Add a DNS record for it that points to the same place as %s, then run rexctl doctor.", e.Domain))
+	case PointsElsewhere:
+		return warn(fmt.Sprintf("%s points to %s and this machine is %s.", host, a.Addr, a.Public),
+			fmt.Sprintf("If %s passes ports 80 and 443 through to this machine, you can ignore this. Otherwise change the record to %s, then run rexctl doctor.", a.Addr, a.Public))
+	}
+	return skip("")
 }
 
 func runDNS(ctx context.Context, e *Env) Result {
@@ -91,6 +110,10 @@ func runDNS(ctx context.Context, e *Env) Result {
 		return skip(fmt.Sprintf("Couldn't find this machine's public IP address to compare with %s.", e.Domain))
 	}
 	problem := fmt.Sprintf("%s points to %s and %s %s.", e.Domain, addrs[0].IP, here, public)
+	if e.Migrating && !e.installed() {
+		return warn(fmt.Sprintf("%s Fluxer doesn't run during the move, so rexctl can't check yet that %s forwards to this machine.", problem, addrs[0].IP),
+			fmt.Sprintf("If %s is a proxy that passes ports 80 and 443 through to this machine, you can ignore this. rexctl doctor checks it again once Fluxer runs. If the proxy serves HTTPS itself, run rexctl proxy on --proxy remote after the move and point the proxy at the address you pass with --bind.", addrs[0].IP))
+	}
 	if reason != "" {
 		return fail(problem+" "+reason,
 			fmt.Sprintf("If a proxy such as Cloudflare is in front of this machine, let requests to https://%s/_edge through without a challenge, then run rexctl doctor. Otherwise, change the %s record to %s.", e.Domain, record, public))
@@ -128,11 +151,11 @@ func (e *Env) checkDomainIP(ctx context.Context, ip netip.Addr) Result {
 }
 
 func (e *Env) publicListenIP() net.IP {
-	ip := net.ParseIP(e.value(settings.EdgeListenVar))
-	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+	ip, err := netip.ParseAddr(e.value(settings.EdgeListenVar))
+	if err != nil || !publicAddress(ip) {
 		return nil
 	}
-	return ip
+	return ip.AsSlice()
 }
 
 func matchHere(addrs []net.IPAddr, public string, anyLocal bool) []string {

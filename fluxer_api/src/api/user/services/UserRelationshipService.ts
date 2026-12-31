@@ -3,14 +3,13 @@
 import type {ApiContext} from '@app/api/ApiContext';
 import type {UserID} from '@app/api/BrandedTypes';
 import {isSyntheticUserId} from '@app/api/constants/Core';
-import {emitActivity} from '@app/api/infrastructure/activity/ActivityEvents';
+import {emitProductEvent} from '@app/api/infrastructure/events/ProductEvents';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
 import {usesUniqueUsernames} from '@app/api/instance/AccountIdentityModeCache';
 import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
 import {resolveLimitSafe} from '@app/api/limits/LimitConfigUtils';
 import {createLimitMatchContext} from '@app/api/limits/LimitMatchContextBuilder';
-import type {OperatorPassServices} from '@app/api/middleware/OperatorPassServiceFactory';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import {getInstanceConfigRepository} from '@app/api/middleware/ServiceSingletons';
 import type {Relationship} from '@app/api/models/Relationship';
@@ -47,14 +46,11 @@ import type {
 import {extractTimestamp} from '@fluxer/snowflake/src/SnowflakeUtils';
 
 function emitUserBlocked(userId: UserID, targetId: UserID): void {
-	void emitActivity('user_blocked', targetId.toString(), {
-		blocker_id: userId.toString(),
-		blocked_id: targetId.toString(),
-	});
+	emitProductEvent('relationship.blocked', {user_id: userId.toString(), target_id: targetId.toString()});
 }
 
 function emitFriendRequest(userId: UserID, targetId: UserID, delivered: boolean): void {
-	void emitActivity('friend_request', userId.toString(), {
+	emitProductEvent('relationship.requested', {
 		user_id: userId.toString(),
 		target_id: targetId.toString(),
 		delivered,
@@ -69,7 +65,6 @@ export class UserRelationshipService {
 		apiContext: ApiContext,
 		private userPermissionUtils: UserPermissionUtils,
 		private readonly limitConfigService: LimitConfigService,
-		private readonly operatorPassServices: Pick<OperatorPassServices, 'holdingService'> | null,
 	) {
 		const {users, gateway} = apiContext.services;
 		this.userRepository = users;
@@ -390,7 +385,7 @@ export class UserRelationshipService {
 				{source_user_id: targetId, target_user_id: userId, type: RelationshipTypes.FRIEND},
 			],
 		});
-		await this.operatorPassServices?.holdingService.cancelOffersBetween(userId, targetId);
+		emitProductEvent('relationship.friendship_ended', {user_id: userId.toString(), target_id: targetId.toString()});
 	}
 
 	async updateFriendNickname({

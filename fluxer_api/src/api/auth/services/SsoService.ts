@@ -4,7 +4,13 @@ import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import type {ApiContext} from '@app/api/ApiContext';
 import {createMfaTicketResponse, type LoginMfaResult} from '@app/api/auth/AuthLogin';
 import * as AuthMfa from '@app/api/auth/AuthMfa';
-import {assertAccountCreationPastSetup, maybeAutoJoinInvite} from '@app/api/auth/AuthRegistration';
+import {
+	assertAccountCreationPastSetup,
+	claimRegistrationUrlUse,
+	maybeAutoJoinInvite,
+	resolveRegistrationAccess,
+	withdrawSignupOfUncreatedAccount,
+} from '@app/api/auth/AuthRegistration';
 import * as AuthSession from '@app/api/auth/AuthSession';
 import * as AuthUtility from '@app/api/auth/AuthUtility';
 import {assertEmailNotBlocklisted, isEmailBlocklisted} from '@app/api/auth/EmailBlocklist';
@@ -33,15 +39,18 @@ import {createRoleID, type UserID} from '@app/api/BrandedTypes';
 import {EMPTY_USER_ROW, type UserRow} from '@app/api/database/types/UserTypes';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {GuildMemberService} from '@app/api/guild/services/GuildMemberService';
-import {emitActivity} from '@app/api/infrastructure/activity/ActivityEvents';
 import type {DiscriminatorService} from '@app/api/infrastructure/DiscriminatorService';
+import {emitProductEvent} from '@app/api/infrastructure/events/ProductEvents';
 import type {KVActivityTracker} from '@app/api/infrastructure/KVActivityTracker';
+import {isTagStyleMigrating} from '@app/api/instance/AccountIdentityModeCache';
 import {parseInviteCodeList} from '@app/api/instance/AutoJoinInviteCodes';
 import {instanceCollectsDateOfBirth} from '@app/api/instance/DateOfBirthCollectionCache';
 import {
 	type InstanceConfigRepository,
+	type InstanceRegistrationUrl,
 	type InstanceSsoConfig,
 	REGISTRATION_PENDING_APPROVAL_TRAIT,
+	type RegistrationUrlClaim,
 } from '@app/api/instance/InstanceConfigRepository';
 import {canJoinSingleCommunity, type SingleCommunityService} from '@app/api/instance/SingleCommunityService';
 import {deriveSsoRedirectUri, isTestSsoProvider} from '@app/api/instance/SsoConfigValidation';
@@ -95,6 +104,7 @@ interface SsoStatePayload {
 	redirectTo?: string;
 	redirectUri?: string;
 	link?: SsoLinkRequest;
+	registrationUrlCode?: string;
 	createdAt: number;
 }
 
@@ -109,13 +119,6 @@ interface PendingSsoLink {
 	subject: string;
 	groups: Array<string> | null;
 	claims: ResolvedSsoClaims;
-}
-
-interface LegacyPendingSsoLink {
-	userId: string;
-	providerId: string;
-	subject: string;
-	groups: Array<string> | null;
 }
 
 interface SsoSignIn {
@@ -413,18 +416,6 @@ function rethrowAsSsoError(error: unknown): never {
 	}
 }
 
-function claimsFromLegacyPendingLink(pending: LegacyPendingSsoLink): ResolvedSsoClaims {
-	return {
-		email: null,
-		emailVerified: false,
-		preferredUsername: null,
-		name: null,
-		sub: pending.subject,
-		groups: pending.groups,
-		groupsOverage: false,
-	};
-}
-
 function warnAboutMissingIssuer(): void {
 	const now = Date.now();
 	if (now - missingIssuerWarnedAt < MISSING_ISSUER_WARNING_INTERVAL_MS) return;
@@ -490,10 +481,12 @@ export class SsoService {
 		redirectTo,
 		redirectUri,
 		link,
+		registrationUrlCode,
 	}: {
 		redirectTo?: string;
 		redirectUri?: string;
 		link?: SsoLinkRequest;
+		registrationUrlCode?: string;
 	} = {}): Promise<{
 		authorization_url: string;
 		state: string;
@@ -514,6 +507,7 @@ export class SsoService {
 			redirectTo: sanitizeSsoRedirectTo(redirectTo),
 			redirectUri: config.redirectUri,
 			link,
+			registrationUrlCode: registrationUrlCode?.trim() || undefined,
 			createdAt: Date.now(),
 		};
 		const {cache} = this.apiContext.services;
@@ -588,14 +582,13 @@ export class SsoService {
 			return {linked: true, redirect_to: redirectTo};
 		}
 		const linkedNeedsSecondFactor = !state.startsWith(SSO_MOBILE_STATE_PREFIX) || MOBILE_REQUIRES_SSO_SECOND_FACTOR;
-		const resolved = await this.resolveUserFromClaims(
-			claims,
-			config,
+		const resolved = await this.resolveUserFromClaims(claims, config, {
 			requestCache,
 			clientIp,
 			linkedNeedsSecondFactor,
 			redirectTo,
-		);
+			registrationUrlCode: statePayload.registrationUrlCode,
+		});
 		if (resolved.secondFactorRequired) {
 			return {...(await this.challengeSecondFactor(resolved.user, claims, config)), redirect_to: redirectTo};
 		}
@@ -616,7 +609,7 @@ export class SsoService {
 
 	async completePendingLink(user: User, ticket: string): Promise<{user: User; authMethod?: 'sso'}> {
 		const {cache} = this.apiContext.services;
-		const pending = await cache.getAndDelete<PendingSsoLink | LegacyPendingSsoLink>(pendingSsoLinkKey(ticket));
+		const pending = await cache.getAndDelete<PendingSsoLink>(pendingSsoLinkKey(ticket));
 		if (!pending) {
 			return {user};
 		}
@@ -625,10 +618,10 @@ export class SsoService {
 			if (pending.userId !== user.id.toString() || pending.providerId !== config.providerId) {
 				throw InputValidationError.fromCode('ticket', ValidationErrorCodes.SESSION_TIMEOUT);
 			}
-			const claims = 'claims' in pending ? pending.claims : claimsFromLegacyPendingLink(pending);
+			const {claims} = pending;
 			const linkedUser = await this.bindSsoIdentity(user, claims.sub, config);
 			await this.joinCommunityAndSyncRoles(linkedUser, claims, config, createRequestCache());
-			if ('claims' in pending && !isSignInRefused(linkedUser)) {
+			if (!isSignInRefused(linkedUser)) {
 				await this.syncFromProvider(linkedUser, claims, config);
 			}
 			return {user: linkedUser, authMethod: 'sso'};
@@ -717,10 +710,19 @@ export class SsoService {
 	private async resolveUserFromClaims(
 		claims: ResolvedSsoClaims,
 		config: ResolvedSsoConfig,
-		requestCache: RequestCache,
-		clientIp: string,
-		linkedNeedsSecondFactor: boolean,
-		redirectTo?: string,
+		{
+			requestCache,
+			clientIp,
+			linkedNeedsSecondFactor,
+			redirectTo,
+			registrationUrlCode,
+		}: {
+			requestCache: RequestCache;
+			clientIp: string;
+			linkedNeedsSecondFactor: boolean;
+			redirectTo: string;
+			registrationUrlCode: string | undefined;
+		},
 	): Promise<{user: User; secondFactorRequired: boolean}> {
 		const accountIdentity = await this.instanceConfigRepository.getAccountIdentity();
 		const usernameMode = accountIdentity.mode === AccountIdentityModes.USERNAME;
@@ -752,14 +754,21 @@ export class SsoService {
 			throw new SsoRequiredError(SsoRequiredReasons.NO_ACCOUNT);
 		}
 		await assertAccountCreationPastSetup(this.apiContext, this.instanceConfigRepository, clientIp);
-		const registrationConfig = await this.instanceConfigRepository.getRegistrationConfig();
+		const {pendingApproval, registrationUrl} = registrationUrlCode
+			? await resolveRegistrationAccess(this.instanceConfigRepository, registrationUrlCode, null)
+			: {
+					pendingApproval: (await this.instanceConfigRepository.getRegistrationConfig()).mode === 'approval',
+					registrationUrl: null,
+				};
 		if (email) {
 			await assertEmailNotBlocklisted(email, 'email');
 		}
-		const pendingApproval = registrationConfig.mode === 'approval';
 		const autoJoinInviteCode =
 			parseInviteCodeList(
-				[extractInviteCodeFromRedirect(redirectTo), this.apiContext.services.config.instance.autoJoinInviteCode]
+				[
+					extractInviteCodeFromRedirect(redirectTo) ?? registrationUrl?.invite_code,
+					this.apiContext.services.config.instance.autoJoinInviteCode,
+				]
 					.filter(Boolean)
 					.join(','),
 			).join(',') || null;
@@ -767,6 +776,7 @@ export class SsoService {
 			usernameMode,
 			uniqueUsernames: accountIdentity.tagStyle === TagStyles.NONE,
 			pendingApproval,
+			registrationUrl,
 			autoJoinInviteCode,
 		});
 		if (pendingApproval) {
@@ -883,7 +893,7 @@ export class SsoService {
 			getLogger().info({user_id: userId}, 'SSO provider sent no usable username; keeping the current username');
 			return;
 		}
-		if (username === user.username) {
+		if (username === user.username || isTagStyleMigrating()) {
 			return;
 		}
 		if (
@@ -972,6 +982,7 @@ export class SsoService {
 			usernameMode: boolean;
 			uniqueUsernames: boolean;
 			pendingApproval: boolean;
+			registrationUrl: InstanceRegistrationUrl | null;
 			autoJoinInviteCode: string | null;
 		},
 	): Promise<User> {
@@ -1020,10 +1031,16 @@ export class SsoService {
 		await this.claimSsoIdentity(userId, claims.sub, config);
 		let creationStage: 'unattempted' | 'attempted' | 'created' = 'unattempted';
 		let usernameReservation: UsernameReservation | null = null;
+		let registrationUrlUse: RegistrationUrlClaim | null = null;
 		try {
 			if (uniqueUsernames) {
 				usernameReservation = await reserveUsername({users, cache}, username);
 			}
+			registrationUrlUse = await claimRegistrationUrlUse(
+				this.instanceConfigRepository,
+				options.registrationUrl,
+				userId,
+			);
 			if (options.pendingApproval) {
 				await this.instanceConfigRepository.addPendingRegistration({
 					user_id: userId.toString(),
@@ -1032,7 +1049,7 @@ export class SsoService {
 					global_name: globalName,
 					email: userRow.email,
 					requested_at: now.toISOString(),
-					registration_url_id: null,
+					registration_url_id: options.registrationUrl?.id ?? null,
 					client_ip: null,
 					invite_code: options.autoJoinInviteCode,
 				});
@@ -1050,25 +1067,10 @@ export class SsoService {
 			void this.kvActivityTracker.updateActivity(user.id, now).catch((error: unknown) => {
 				getLogger().warn({error, userId: user.id}, 'Failed to update real-time user activity');
 			});
-			await emitActivity(
-				'registration',
-				user.id.toString(),
-				{
-					user_id: user.id.toString(),
-					method: 'oauth',
-					source: 'app',
-					email: user.email,
-					username: user.username,
-					username_user_chosen: false,
-					global_name: user.globalName,
-					locale: user.locale,
-					timezone: null,
-					invite_code: null,
-					flags: user.flags.toString(),
-					date_of_birth: user.dateOfBirth,
-				},
-				null,
-				user.id.toString(),
+			emitProductEvent(
+				'user.registered',
+				{user_id: user.id.toString(), method: 'oauth', invite_code: null, username_user_chosen: false},
+				{naturalId: user.id.toString()},
 			);
 			return user;
 		} catch (error) {
@@ -1076,15 +1078,12 @@ export class SsoService {
 				await this.ssoIdentityRepository.releaseIdentity(config.providerId, claims.sub).catch((releaseError) => {
 					getLogger().error({releaseError}, 'Failed to release SSO identity after user provisioning failed');
 				});
-				if (options.pendingApproval && creationStage === 'unattempted') {
-					await this.instanceConfigRepository
-						.removePendingRegistration(userId.toString())
-						.catch((removeError: unknown) => {
-							getLogger().error(
-								{userId: userId.toString(), removeError},
-								'Failed to withdraw the pending approval of an SSO user that was never created',
-							);
-						});
+				if (creationStage === 'unattempted') {
+					await withdrawSignupOfUncreatedAccount(this.instanceConfigRepository, {
+						userId,
+						registrationUrlUse,
+						pendingApproval: options.pendingApproval,
+					});
 				}
 			}
 			throw error;

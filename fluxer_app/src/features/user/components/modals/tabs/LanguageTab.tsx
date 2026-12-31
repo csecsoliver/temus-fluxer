@@ -117,7 +117,7 @@ const SEARCH_LANGUAGES_DESCRIPTOR = msg({
 	message: 'Search languages…',
 	comment: 'Button or menu action label in the language tab. Keep it concise.',
 });
-const SELECT_INTERFACE_LANGUAGE_DESCRIPTOR = msg({
+export const SELECT_INTERFACE_LANGUAGE_DESCRIPTOR = msg({
 	message: 'Select interface language',
 	comment: 'Button or menu action label in the language tab. Keep it concise.',
 });
@@ -224,7 +224,12 @@ interface LanguageSelectorProps {
 	menuPlacement?: 'auto' | 'bottom' | 'top';
 }
 
-function renderLanguageMark(flag: string | null, flagImageUrl: string | undefined, flagLabel: string): ReactElement {
+function renderLanguageMark(
+	flag: string | null,
+	flagImageUrl: string | undefined,
+	flagLabel: string,
+	compact: boolean,
+): ReactElement | null {
 	if (flagImageUrl) {
 		return (
 			<img
@@ -238,6 +243,7 @@ function renderLanguageMark(flag: string | null, flagImageUrl: string | undefine
 		);
 	}
 	if (flag === null) {
+		if (!compact) return null;
 		return (
 			<TranslateIcon
 				aria-hidden={true}
@@ -302,6 +308,7 @@ export const LanguageSelector = observer(function LanguageSelector({
 				option.flag,
 				option.flagImageUrl,
 				i18n._(LANGUAGE_FLAG_DESCRIPTOR, {languageName: option.name}),
+				compact,
 			);
 			return (
 				<div
@@ -320,13 +327,15 @@ export const LanguageSelector = observer(function LanguageSelector({
 						className={styles.languageDetails}
 						data-flx="user.language-selector.render-language-content.language-details"
 					>
-						<span
-							className={styles.languageCode}
-							data-flx="user.language-selector.render-language-content.language-code"
-						>
-							{option.name}
-						</span>
-						{isEnGB ? (
+						{compact || option.name === option.nativeName ? null : (
+							<span
+								className={styles.languageCode}
+								data-flx="user.language-selector.render-language-content.language-code"
+							>
+								{option.name}
+							</span>
+						)}
+						{isEnGB && flagImg !== null ? (
 							<Tooltip
 								text={() => (
 									<span

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use crate::app_wasm::build_markdown_parser_wasm;
 use crate::common::{CommandSpec, run_command};
 use crate::gateway::{GatewayStep, run_gateway_step};
 use anyhow::{Context, Result};
@@ -23,6 +24,7 @@ enum CiStep {
     Knip,
     GatewayFmt,
     GatewayCompile,
+    GatewayLint,
     GatewayTest,
     GatewayBouncerTest,
     GatewayRustFmt,
@@ -55,6 +57,7 @@ pub async fn run_ci(args: CiArgs) -> Result<()> {
         }
         CiStep::Test => {
             run_generators(&root, false)?;
+            build_markdown_parser_wasm(&root.join("fluxer_app"))?;
             run_workspace_tests(&root)?;
             run_command(with_test_env(
                 CommandSpec::new("pnpm")
@@ -73,6 +76,7 @@ pub async fn run_ci(args: CiArgs) -> Result<()> {
         }
         CiStep::GatewayFmt => run_gateway_ci_step(&root, GatewayStep::FmtCheck),
         CiStep::GatewayCompile => run_gateway_ci_step(&root, GatewayStep::Compile),
+        CiStep::GatewayLint => run_gateway_ci_step(&root, GatewayStep::Lint),
         CiStep::GatewayTest => run_gateway_ci_step(&root, GatewayStep::Test),
         CiStep::GatewayBouncerTest => run_gateway_ci_step(&root, GatewayStep::BouncerTest),
         CiStep::GatewayRustFmt => run_gateway_ci_step(&root, GatewayStep::RustFmtCheck),
@@ -104,6 +108,7 @@ fn run_app_test_artifact_generators(root: &Path, wasm: AppWasm) -> Result<()> {
 
 fn app_wasm_artifacts(root: &Path) -> Vec<PathBuf> {
     let app_dir = root.join("fluxer_app");
+    let libfluxvoice_dir = root.join("fluxer_voice/client/generated/libfluxvoice");
     vec![
         app_dir.join("pkgs/libfluxcore/libfluxcore.js"),
         app_dir.join("pkgs/libfluxcore/libfluxcore.d.ts"),
@@ -119,6 +124,9 @@ fn app_wasm_artifacts(root: &Path) -> Vec<PathBuf> {
         app_dir.join("pkgs/libfluxwebp/libfluxwebp_simd_bg.wasm"),
         app_dir.join("pkgs/libfluxwebp/libfluxwebp_simd_bg.wasm.d.ts"),
         app_dir.join("pkgs/markdown_parser/markdown_parser.wasm"),
+        libfluxvoice_dir.join("libfluxvoice.js"),
+        libfluxvoice_dir.join("libfluxvoice.d.ts"),
+        libfluxvoice_dir.join("libfluxvoice_bg.wasm"),
     ]
 }
 

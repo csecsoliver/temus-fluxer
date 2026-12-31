@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/fluxerapp/fluxer/fluxer_native/internal/edge"
 	"github.com/fluxerapp/fluxer/fluxer_native/internal/envdiff"
@@ -164,7 +166,7 @@ func Specs(c Config) ([]spec.Child, error) {
 	voices, _ := VoiceServers(c)
 	out = append(out, voices...)
 	errs = append(errs, c.checkUnfurl())
-	errs = append(errs, c.supervision(out))
+	errs = append(errs, c.Supervise(out))
 	_, err = Edge(c)
 	errs = append(errs, err)
 	_, err = NATS(c)
@@ -290,7 +292,7 @@ func Prepare(ctx context.Context, c Config, specs []spec.Child) error {
 			return fmt.Errorf("%s is empty, so the bundled %s cannot start", key, svc)
 		}
 	}
-	if err := os.RemoveAll(c.Layout.TmpRoot()); err != nil {
+	if err := emptyDir(c.Layout.TmpRoot()); err != nil {
 		return err
 	}
 	dirs := []string{c.Layout.NATSDir(), c.Layout.EdgeDir(), c.Layout.PGSocketDir()}
@@ -322,6 +324,28 @@ func Prepare(ctx context.Context, c Config, specs []spec.Child) error {
 		}
 	}
 	return PreparePostgres(ctx, c)
+}
+
+func emptyDir(dir string) error {
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		p := filepath.Join(dir, e.Name())
+		if err := os.RemoveAll(p); err != nil {
+			if !e.IsDir() {
+				return err
+			}
+			if err := emptyDir(p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func Refresh(c Config, specs []spec.Child) ([]string, error) {
@@ -540,6 +564,9 @@ func Edge(c Config) (edge.Config, error) {
 		LiveKit:        c.local(spec.LiveKit),
 		Container:      c.Vars[spec.ContainerEnv] == "1",
 	}
+	voices, _ := VoiceServers(c)
+	e.FluxerVoice = hasFluxerVoice(voices)
+	e.TrustedProxies = proxyRanges(e.TrustedProxies, e.FluxerVoice)
 	if e.HTTPPort, err = port(c.Vars["FLUXER_HTTP_PORT"], 80); err != nil {
 		return e, fmt.Errorf("FLUXER_HTTP_PORT: %w", err)
 	}
@@ -559,7 +586,24 @@ func Edge(c Config) (edge.Config, error) {
 	default:
 		return e, fmt.Errorf("FLUXER_EDGE_MODE must be bundled, proxy or tunnel, not %q", mode)
 	}
-	return e, nil
+	return e, c.adminSite(&e)
+}
+
+func (c Config) adminSite(e *edge.Config) error {
+	u, err := url.Parse(strings.TrimSpace(c.Vars["FLUXER_ADMIN_ENDPOINT"]))
+	if err != nil || u.Host == "" || strings.EqualFold(NormalDomain(u.Hostname()), NormalDomain(c.Vars["FLUXER_DOMAIN"])) {
+		if e.AdminBasePath == "" {
+			return errors.New("FLUXER_ADMIN_ENDPOINT puts the admin panel at the root of FLUXER_DOMAIN, where the web app is. Give it a path such as /admin, or a host of its own")
+		}
+		return nil
+	}
+	host := NormalDomain(u.Hostname())
+	e.AdminEndpoint = u.Scheme + "://" + u.Host + e.AdminBasePath
+	e.AdminSite = u.Scheme + "://" + host
+	if strings.HasPrefix(e.Site, ":") {
+		e.AdminSite = "http://" + host + e.Site
+	}
+	return nil
 }
 
 func (c Config) proxyEdge(e *edge.Config) error {
@@ -573,9 +617,16 @@ func (c Config) proxyEdge(e *edge.Config) error {
 	}
 	e.Site = ":" + strconv.Itoa(p)
 	e.Bind = host
-	e.TrustedProxies = trusted
+	e.TrustedProxies = proxyRanges(trusted, e.FluxerVoice)
 	e.Protocols = plainProtocols(e.Protocols)
 	return nil
+}
+
+func proxyRanges(v string, fluxerVoice bool) string {
+	if !fluxerVoice {
+		return v
+	}
+	return strings.Join(strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }), " ")
 }
 
 func plainProtocols(protocols string) string {

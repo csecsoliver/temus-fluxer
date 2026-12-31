@@ -5,7 +5,6 @@ import {EXAMPLE_PERSONAL_EMAIL} from '@app/features/app/config/I18nDisplayConsta
 import {useFormSubmit} from '@app/features/app/hooks/useFormSubmit';
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {NEW_CODE_SENT_DESCRIPTOR} from '@app/features/auth/AuthMessageDescriptors';
-import {offerAuthenticatorCalmly} from '@app/features/auth/components/modals/AuthenticatorOfferModal';
 import styles from '@app/features/auth/components/modals/ClaimAccountModal.module.css';
 import {EmailCodeField} from '@app/features/auth/flow/EmailCodeField';
 import {isCompleteEmailCode, parseIsoTimestamp} from '@app/features/auth/flow/identifier_first/IdentifierFirstState';
@@ -36,6 +35,7 @@ import Users from '@app/features/user/state/Users';
 import * as FormUtils from '@app/lib/forms';
 import {ClaimAccountNextSteps, VerificationBases} from '@fluxer/constants/src/AccountConfigConstants';
 import {AccountTiers, AccountVerificationNeeds, LocalCredentialKinds} from '@fluxer/constants/src/AccountTierConstants';
+import {PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH} from '@fluxer/schema/src/primitives/UserValidators';
 import type {MessageDescriptor} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {Trans, useLingui} from '@lingui/react/macro';
@@ -170,8 +170,8 @@ const UsernameClaimAccountModal = observer(({onComplete, onDismiss, reason}: Cla
 								autoComplete="new-password"
 								error={form.formState.errors.newPassword?.message}
 								label={i18n._(PASSWORD_DESCRIPTOR)}
-								maxLength={128}
-								minLength={8}
+								maxLength={PASSWORD_MAX_LENGTH}
+								minLength={PASSWORD_MIN_LENGTH}
 								placeholder={'•'.repeat(32)}
 								required={!hasPasskey}
 								type="password"
@@ -182,8 +182,8 @@ const UsernameClaimAccountModal = observer(({onComplete, onDismiss, reason}: Cla
 								autoComplete="new-password"
 								error={form.formState.errors.confirmPassword?.message}
 								label={i18n._(CONFIRM_PASSWORD_DESCRIPTOR)}
-								maxLength={128}
-								minLength={8}
+								maxLength={PASSWORD_MAX_LENGTH}
+								minLength={PASSWORD_MIN_LENGTH}
 								placeholder={'•'.repeat(32)}
 								required={!hasPasskey}
 								type="password"
@@ -323,8 +323,8 @@ const EmailClaimAccountModal = observer(() => {
 					autoComplete="new-password"
 					error={form.formState.errors.newPassword?.message}
 					label={i18n._(PASSWORD_DESCRIPTOR)}
-					maxLength={128}
-					minLength={8}
+					maxLength={PASSWORD_MAX_LENGTH}
+					minLength={PASSWORD_MIN_LENGTH}
 					placeholder={'•'.repeat(32)}
 					required={true}
 					type="password"
@@ -355,8 +355,8 @@ const EmailClaimAccountModal = observer(() => {
 					autoComplete="new-password"
 					error={form.formState.errors.newPassword?.message}
 					label={i18n._(PASSWORD_DESCRIPTOR)}
-					maxLength={128}
-					minLength={8}
+					maxLength={PASSWORD_MAX_LENGTH}
+					minLength={PASSWORD_MIN_LENGTH}
 					placeholder={'•'.repeat(32)}
 					required={true}
 					type="password"
@@ -412,7 +412,12 @@ const EmailClaimAccountModal = observer(() => {
 			<Form form={form} onSubmit={handleSubmit} data-flx="auth.claim-account-modal.form.submit">
 				<Modal.Content data-flx="auth.claim-account-modal.modal-content">
 					<Modal.ContentLayout data-flx="auth.claim-account-modal.modal-content-layout">
-						<SteppedCarousel step={stage} steps={STAGE_ORDER} data-flx="auth.claim-account-modal.stepped-carousel">
+						<SteppedCarousel
+							step={stage}
+							steps={STAGE_ORDER}
+							crossfade
+							data-flx="auth.claim-account-modal.stepped-carousel"
+						>
 							{renderStageBody()}
 						</SteppedCarousel>
 					</Modal.ContentLayout>
@@ -522,7 +527,10 @@ const AccountEmailFlowModal = observer(function AccountEmailFlowModal({
 	const codeInputRef = useRef<HTMLInputElement | null>(null);
 	const sentRef = useRef(false);
 	const emailsEnabled = RuntimeConfig.emailsEnabled;
-	const asksPassword = existingEmail !== null || RuntimeConfig.verificationBasis === VerificationBases.LOCAL_CREDENTIAL;
+	const asksPassword =
+		existingEmail !== null ||
+		RuntimeConfig.verificationBasis === VerificationBases.LOCAL_CREDENTIAL ||
+		RuntimeConfig.features.email_codes !== true;
 	const passwordRequired = asksPassword && !hasRegisteredPasskey();
 	const sentTo = user?.email ?? form.getValues('email');
 	const close = () => {
@@ -534,11 +542,7 @@ const AccountEmailFlowModal = observer(function AccountEmailFlowModal({
 	};
 	const finish = () => {
 		close();
-		if (onComplete === undefined) {
-			void offerAuthenticatorCalmly();
-		} else {
-			onComplete();
-		}
+		onComplete?.();
 	};
 	const sendVerificationCode = async (): Promise<boolean> => {
 		setBusy(true);
@@ -720,8 +724,8 @@ const AccountEmailFlowModal = observer(function AccountEmailFlowModal({
 									error={form.formState.errors.password?.message}
 									autoFocus={existingEmail !== null}
 									label={i18n._(PASSWORD_DESCRIPTOR)}
-									maxLength={128}
-									minLength={8}
+									maxLength={PASSWORD_MAX_LENGTH}
+									minLength={PASSWORD_MIN_LENGTH}
 									required={passwordRequired}
 									type="password"
 								/>

@@ -169,6 +169,7 @@ export class AuthRequestService {
 		return this.ssoService.startLogin({
 			redirectTo: data.redirect_to ?? undefined,
 			redirectUri: data.redirect_uri ?? undefined,
+			registrationUrlCode: data.registration_url_code ?? undefined,
 		});
 	}
 
@@ -264,6 +265,7 @@ export class AuthRequestService {
 			if (typeof parsed?.token !== 'string' || typeof parsed.user_id !== 'string') {
 				throw InputValidationError.fromCode('ticket', ValidationErrorCodes.INVALID_OR_EXPIRED_AUTHORIZATION_TICKET);
 			}
+			await AuthLogin.assertIpAuthorizationNetworkAllowed(this.apiContext, parsed.user_id);
 			return {
 				completed: true,
 				token: parsed.token,
@@ -271,10 +273,11 @@ export class AuthRequestService {
 				user: await this.getUserPartial(parsed.user_id),
 			};
 		}
-		const ticketPayload = await cache.get(AuthLogin.getTicketCacheKey(ticket));
+		const ticketPayload = await cache.get<AuthLogin.IpAuthorizationTicketCache>(AuthLogin.getTicketCacheKey(ticket));
 		if (!ticketPayload) {
 			throw InputValidationError.fromCode('ticket', ValidationErrorCodes.INVALID_OR_EXPIRED_AUTHORIZATION_TICKET);
 		}
+		await AuthLogin.assertIpAuthorizationNetworkAllowed(this.apiContext, ticketPayload.userId);
 		return {completed: false};
 	}
 
@@ -483,12 +486,8 @@ export class AuthRequestService {
 		initiatorOrigin: string | null,
 		approverOrigin: string | null | undefined,
 	): Promise<void> {
-		const {config, kv} = this.apiContext.services;
-		const {selfHosted} = config.instance;
-		if (
-			classifyWebPushOrigin(initiatorOrigin, selfHosted) !== 'target' ||
-			classifyWebPushOrigin(approverOrigin, selfHosted) !== 'legacy'
-		) {
+		const {kv} = this.apiContext.services;
+		if (classifyWebPushOrigin(initiatorOrigin) !== 'target' || classifyWebPushOrigin(approverOrigin) !== 'legacy') {
 			return;
 		}
 		try {

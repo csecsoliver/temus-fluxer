@@ -699,7 +699,7 @@ func (a *App) guard(ctx context.Context, inst *instance.Instance, withEnv bool) 
 		return nil, err
 	}
 	interrupted := deploy.Interrupted(inst)
-	if err := deploy.Resolve(ctx, inst, e); err != nil {
+	if err := deploy.Resolve(ctx, inst, e, func(ev engine.Event) { a.UI.Detail("%s %s", ev.ID, ev.Text) }); err != nil {
 		return nil, rt.EngineError("", err)
 	}
 	if interrupted != "" {
@@ -787,17 +787,19 @@ func (a *App) drift(inst *instance.Instance, clean, withEnv bool) error {
 		}
 		r.Env = nil
 	}
+	return driftRefusal(r.Err())
+}
+
+func driftRefusal(err error) error {
 	var de *instance.DriftError
-	if err := r.Err(); errors.As(err, &de) {
-		fix := de.Fix
-		if len(de.Lines) > 0 {
-			fix += "\n    " + strings.Join(de.Lines, "\n    ")
-		}
-		return &ui.ExitError{Code: ui.ExitRefused, Msg: de.Msg, Fix: fix, Err: err}
-	} else if err != nil {
+	if !errors.As(err, &de) {
 		return err
 	}
-	return nil
+	fix := de.Fix
+	if len(de.Lines) > 0 {
+		fix += "\n    " + strings.Join(de.Lines, "\n    ")
+	}
+	return &ui.ExitError{Code: ui.ExitRefused, Msg: de.Msg, Fix: fix, Err: err}
 }
 
 func (a *App) showEdit(ed instance.Edit) {
@@ -898,36 +900,11 @@ func nearestCommand(c *cobra.Command, typed string) string {
 		if !sub.IsAvailableCommand() {
 			continue
 		}
-		if d := editDistance(strings.ToLower(typed), sub.Name()); d < bestDist {
+		if d := ui.EditDistance(strings.ToLower(typed), sub.Name()); d < bestDist {
 			best, bestDist = sub.Name(), d
 		}
 	}
 	return best
-}
-
-func editDistance(a, b string) int {
-	x, y := []rune(a), []rune(b)
-	d := make([][]int, len(x)+1)
-	for i := range d {
-		d[i] = make([]int, len(y)+1)
-		d[i][0] = i
-	}
-	for j := range d[0] {
-		d[0][j] = j
-	}
-	for i := 1; i <= len(x); i++ {
-		for j := 1; j <= len(y); j++ {
-			cost := 1
-			if x[i-1] == y[j-1] {
-				cost = 0
-			}
-			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
-			if i > 1 && j > 1 && x[i-1] == y[j-2] && x[i-2] == y[j-1] {
-				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
-			}
-		}
-	}
-	return d[len(x)][len(y)]
 }
 
 func exactArgs(names ...string) cobra.PositionalArgs {
@@ -991,7 +968,7 @@ func unmanagedFluxer(ps string, fromRexctl func(string) bool) bool {
 	for _, line := range strings.Split(ps, "\n") {
 		fields := append(strings.Split(strings.TrimSpace(line), "\t"), "", "")
 		image, label, wd := fields[0], fields[1], fields[2]
-		if strings.HasPrefix(image, rt.ImageRepo) && label == "" && (wd == "" || !fromRexctl(wd)) {
+		if strings.HasPrefix(image, rt.StockRepo) && label == "" && (wd == "" || !fromRexctl(wd)) {
 			return true
 		}
 	}

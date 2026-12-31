@@ -58,13 +58,17 @@ type SingleSpec struct {
 	Stdin        bool
 	User         string
 	Binds        []string
+	Tmpfs        map[string]string
 	HostNetwork  bool
 	CapDrop      []string
 	CapAdd       []string
 	SecurityOpt  []string
+	GroupAdd     []string
 	ExtraHosts   []string
+	OpenFiles    int64
 	Network      string
 	Address      string
+	Aliases      []string
 	KeepDefault  bool
 	NetworkOf    string
 }
@@ -168,7 +172,10 @@ func createOptions(s SingleSpec) (client.ContainerCreateOptions, error) {
 		cfg.AttachStdin, cfg.OpenStdin, cfg.StdinOnce = true, true, true
 		cfg.AttachStdout, cfg.AttachStderr = true, true
 	}
-	hc := &container.HostConfig{Sysctls: s.Sysctls, Binds: s.Binds, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt, ExtraHosts: s.ExtraHosts}
+	hc := &container.HostConfig{Sysctls: s.Sysctls, Binds: s.Binds, Tmpfs: s.Tmpfs, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt, GroupAdd: s.GroupAdd, ExtraHosts: s.ExtraHosts}
+	if s.OpenFiles > 0 {
+		hc.Ulimits = []*container.Ulimit{{Name: "nofile", Soft: s.OpenFiles, Hard: s.OpenFiles}}
+	}
 	var nc *network.NetworkingConfig
 	switch {
 	case s.HostNetwork:
@@ -177,7 +184,7 @@ func createOptions(s SingleSpec) (client.ContainerCreateOptions, error) {
 		hc.NetworkMode = container.NetworkMode("container:" + s.NetworkOf)
 	case s.Network != "" && !s.KeepDefault:
 		hc.NetworkMode = container.NetworkMode(s.Network)
-		nc = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{s.Network: endpoint(s.Address, 0)}}
+		nc = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{s.Network: endpoint(s.Address, 0, s.Aliases)}}
 	}
 	if s.Restart != "" {
 		hc.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyMode(s.Restart)}
@@ -303,13 +310,29 @@ func (e *Engine) RepoDigestOf(ctx context.Context, ref string) string {
 	if err != nil {
 		return ""
 	}
-	repo, _, _ := strings.Cut(ref, ":")
+	repo := RepoOf(ref)
 	for _, d := range res.RepoDigests {
-		if strings.HasPrefix(d, repo+"@") {
+		if name, _, ok := strings.Cut(d, "@"); ok && SameRepo(name, repo) {
 			return d
 		}
 	}
 	return ""
+}
+
+func (e *Engine) ForeignPlatform(ctx context.Context, ref string) (string, bool) {
+	c, err := e.api()
+	if err != nil || e.Platform == "" {
+		return "", false
+	}
+	res, err := c.ImageInspect(ctx, ref)
+	if err != nil || res.Architecture == "" {
+		return "", false
+	}
+	built := platform(res.Architecture)
+	if built == "" {
+		built = res.Os + "/" + res.Architecture
+	}
+	return built, built != e.Platform
 }
 
 func (e *Engine) RepoDigestsOf(ctx context.Context, ref string) []string {
@@ -321,10 +344,10 @@ func (e *Engine) RepoDigestsOf(ctx context.Context, ref string) []string {
 	if err != nil {
 		return nil
 	}
-	repo, _, _ := strings.Cut(ref, ":")
+	repo := RepoOf(ref)
 	var out []string
 	for _, d := range res.RepoDigests {
-		if strings.HasPrefix(d, repo+"@") {
+		if name, _, ok := strings.Cut(d, "@"); ok && SameRepo(name, repo) {
 			out = append(out, d)
 		}
 	}
@@ -368,7 +391,7 @@ func (e *Engine) ImageTags(ctx context.Context, repo string) ([]string, error) {
 	for _, img := range res.Items {
 		for _, ref := range img.RepoTags {
 			i := strings.LastIndex(ref, ":")
-			if i > strings.LastIndex(ref, "/") && sameRepo(ref[:i], repo) {
+			if i > strings.LastIndex(ref, "/") && SameRepo(ref[:i], repo) {
 				out = append(out, ref[i+1:])
 			}
 		}
@@ -376,7 +399,15 @@ func (e *Engine) ImageTags(ctx context.Context, repo string) ([]string, error) {
 	return out, nil
 }
 
-func sameRepo(a, b string) bool {
+func RepoOf(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i]
+	}
+	return ref
+}
+
+func SameRepo(a, b string) bool {
 	norm := func(s string) string {
 		for _, p := range []string{"localhost/", "docker.io/library/", "docker.io/"} {
 			s = strings.TrimPrefix(s, p)

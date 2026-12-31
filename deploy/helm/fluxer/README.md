@@ -19,7 +19,7 @@ Open `https://chat.yourdomain.org` and use the setup token to create the first a
 
 The commands on this page use `<fullname>` for the name of the StatefulSet, its Services and its claim. It is `<release>-fluxer`, or the release name alone when it contains `fluxer`. A release named `fluxer` gives `fluxer`, and a release named `chat` gives `chat-fluxer`.
 
-The pod runs as user and group 65532. On OpenShift, grant the `nonroot-v2` SCC to the namespace's service account, because `restricted-v2` refuses a fixed user ID.
+The pod runs as user and group 65532, set by `runAsUser`, `runAsGroup` and `fsGroup`. Fluxer works with any user ID. On OpenShift, set all three to `null` so that `restricted-v2` picks the IDs, or grant the `nonroot-v2` SCC to the namespace's service account to keep 65532.
 
 ## Web traffic
 
@@ -34,7 +34,7 @@ Uploads and WebSockets go through the same address. ingress-nginx, which stopped
 
 `voice.mode` decides where calls run.
 
-- `bundled`, the default, runs LiveKit in the same pod, with signalling through the web address and media on TCP 7881 and UDP 7882.
+- `bundled`, the default, runs LiveKit in the same pod, with signalling through the web address and media on TCP 7881 and UDP 7882 unless `voice.advertisedPorts` sets other ports.
 - `external` runs no LiveKit in the pod and opens no voice ports. Run LiveKit yourself, with its Docker image, its binary or its own Helm chart, and add it under "Voice servers" in the admin panel with its endpoint, API key and API secret.
 - `off` turns voice and video off.
 
@@ -43,6 +43,20 @@ With `bundled`, `voice.expose` decides how clients connect to the media ports.
 - `hostPort`, the default, opens both ports on the node that runs the pod. Fluxer finds the node's public address over STUN. Only one pod per node can hold those ports. A second Fluxer release on the same node, or the running LiveKit of a 0.x release, leaves the new pod Pending. A namespace that enforces Pod Security `baseline` or `restricted` refuses host ports, and the pod never starts there. Use `loadBalancer` or `nodePort` in these cases.
 - `loadBalancer` puts both ports on a second LoadBalancer Service, `<fullname>-voice`, which needs a load balancer that takes TCP and UDP on one Service. Set `voice.service.loadBalancerIP` or `voice.publicIP` to its external address.
 - `nodePort` uses `voice.nodePorts.tcp` and `voice.nodePorts.udp` on every node, and voice tells clients those ports. Give each release on a cluster its own pair.
+
+Behind a tunnel such as playit.gg or ngrok, or a router that forwards ports, clients send media to an address and ports that the tunnel gives you. Set `voice.publicIP` to that address and `voice.advertisedPorts.tcp` and `voice.advertisedPorts.udp` to its TCP and UDP ports. The pod listens on these ports too, as LiveKit only tells clients the ports it listens on. Where the tunnel points depends on `voice.expose`:
+
+- With `hostPort`, the node opens the same ports. Point the tunnel at them on the node.
+- With `loadBalancer`, the voice Service opens the same ports. Point the tunnel at them on its address.
+- With `nodePort`, point the tunnel at `voice.nodePorts` on a node. The voice Service sends that traffic on to the pod's ports.
+
+```yaml
+voice:
+  publicIP: 203.0.113.25
+  advertisedPorts:
+    tcp: 41881
+    udp: 41882
+```
 
 ## Settings and secrets
 
@@ -235,6 +249,8 @@ kubectl -n fluxer delete secret fluxer-env fluxer-unfurl-env
 | `voice.publicIP` | The public address clients send media to. Empty uses `voice.service.loadBalancerIP` with `loadBalancer`, then `domain` when it is an IP address and the edge and voice both use `hostPort`, then STUN | `""` |
 | `voice.nodePorts.tcp` | The TCP node port with `nodePort` | `30881` |
 | `voice.nodePorts.udp` | The UDP node port with `nodePort` | `30882` |
+| `voice.advertisedPorts.tcp` | The TCP port clients send media to, and the pod listens on, behind a tunnel or port forward. `0` uses 7881, or `voice.nodePorts.tcp` with `nodePort` | `0` |
+| `voice.advertisedPorts.udp` | The UDP port clients send media to, and the pod listens on, behind a tunnel or port forward. `0` uses 7882, or `voice.nodePorts.udp` with `nodePort` | `0` |
 | `voice.service.annotations` | Annotations on the voice Service | `{}` |
 | `voice.service.loadBalancerIP` | A fixed address for the voice LoadBalancer Service | `""` |
 | `backup.schedule` | `daily` or `weekly` backups inside Fluxer. Empty turns them off | `""` |
@@ -247,6 +263,7 @@ kubectl -n fluxer delete secret fluxer-env fluxer-unfurl-env
 | `resources` | CPU and memory for the pod. Fluxer sizes its threads from the CPUs it can use | 250m and 1Gi requested, 3Gi limit |
 | `shmSize` | Shared memory for PostgreSQL | `256Mi` |
 | `terminationGracePeriodSeconds` | Time for Fluxer to stop every part and PostgreSQL last | `130` |
+| `runAsUser`, `runAsGroup`, `fsGroup` | User and group IDs of the pod. `null` leaves one to the cluster | `65532` |
 | `networkPolicy.enabled` | Create a NetworkPolicy for traffic into the pod | `false` |
 | `networkPolicy.from` | Peers allowed to connect to port 8080 in proxy mode. Empty allows everyone | `[]` |
 | `podAnnotations` | Annotations on the pod | `{}` |

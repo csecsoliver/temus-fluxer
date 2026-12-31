@@ -64,6 +64,8 @@ export interface FilesystemStorageOptions {
 	buckets: StorageBuckets;
 	readOnly: boolean;
 	requireLayout?: boolean;
+	fsyncConcurrency?: number;
+	deferSync?: boolean;
 	logger?: LoggerInterface;
 	statfs?: (root: string) => Promise<fs.StatsFs>;
 }
@@ -96,7 +98,7 @@ async function ignoreMissing<T>(operation: Promise<T>): Promise<T | null> {
 	}
 }
 
-class Semaphore {
+export class Semaphore {
 	private available: number;
 	private readonly waiters: Array<() => void> = [];
 
@@ -127,7 +129,8 @@ export class FilesystemStorageService implements IStorageService {
 	private readonly tmpDir: string;
 	private readonly multipartDir: string;
 	private readonly trashDir: string;
-	private readonly fsyncs = new Semaphore(FSYNC_CONCURRENCY);
+	private readonly fsyncs: Semaphore;
+	private readonly deferSync: boolean;
 	private readonly logger: LoggerInterface | undefined;
 	private readonly statfs: (root: string) => Promise<fs.StatsFs>;
 	private space: StorageSpace | null = null;
@@ -147,6 +150,8 @@ export class FilesystemStorageService implements IStorageService {
 		this.root = options.root;
 		this.buckets = options.buckets;
 		this.readOnly = options.readOnly;
+		this.fsyncs = new Semaphore(options.fsyncConcurrency ?? FSYNC_CONCURRENCY);
+		this.deferSync = options.deferSync ?? false;
 		this.tmpDir = path.join(options.root, STAGING_DIR, STAGING_TMP);
 		this.multipartDir = path.join(options.root, STAGING_DIR, STAGING_MULTIPART);
 		this.trashDir = path.join(options.root, STAGING_DIR, STAGING_TRASH);
@@ -252,10 +257,12 @@ export class FilesystemStorageService implements IStorageService {
 	}
 
 	private async fsync(handle: FileHandle): Promise<void> {
+		if (this.deferSync) return;
 		await this.fsyncs.run(() => handle.sync());
 	}
 
 	private async syncDir(dir: string): Promise<void> {
+		if (this.deferSync) return;
 		const handle = await fs.promises.open(dir, fs.constants.O_RDONLY);
 		try {
 			await this.fsync(handle);
@@ -666,6 +673,30 @@ export class FilesystemStorageService implements IStorageService {
 		await walk(base, dirSegments.map(mapSegment));
 		result.sort((a, b) => Buffer.compare(a.sortKey, b.sortKey));
 		return result.map(({key, lastModified}) => ({key, lastModified}));
+	}
+
+	async listPrefixes(params: {bucket: string; prefix: string; startAfter?: string; limit: number}): Promise<{
+		prefixes: Array<string>;
+		truncated: boolean;
+	}> {
+		const dirSegments = params.prefix.split('/').slice(0, -1);
+		if (
+			!isValidStorageBucket(params.bucket) ||
+			params.prefix.startsWith('/') ||
+			!dirSegments.every((segment) => isValidStorageKey(segment))
+		) {
+			return {prefixes: [], truncated: false};
+		}
+		const entries = await ignoreMissing(
+			fs.promises.readdir(path.join(this.root, params.bucket, ...dirSegments.map(mapSegment)), {withFileTypes: true}),
+		);
+		const after = params.startAfter === undefined ? null : Buffer.from(params.startAfter, 'utf8');
+		const prefixes = (entries ?? [])
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => `${params.prefix}${entry.name}/`)
+			.filter((prefix) => after === null || Buffer.compare(Buffer.from(prefix, 'utf8'), after) > 0)
+			.sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
+		return {prefixes: prefixes.slice(0, params.limit), truncated: prefixes.length > params.limit};
 	}
 
 	private async originalKey(bucket: string, segments: Array<string>): Promise<string> {

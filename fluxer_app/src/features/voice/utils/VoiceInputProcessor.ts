@@ -3,6 +3,8 @@
 import Keybind from '@app/features/input/state/InputKeybind';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {isAbortError} from '@app/features/platform/utils/PlatformHelpers';
+import type {ProcessorOptions, Track, TrackProcessor} from '@app/features/voice/call/CallModel';
+import {isFluxerVoiceCaptureActive} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceCapture';
 import {
 	acquireVoiceInputSource,
 	discardVoiceInputContext,
@@ -35,7 +37,6 @@ import {
 	resolveVoiceProcessingFromStateForDeviceLabel,
 } from '@app/features/voice/utils/VoiceProcessingProfile';
 import {inputVoiceVolumePercentToGain} from '@app/features/voice/utils/VoiceVolumeUtils';
-import type {ProcessorOptions, Track, TrackProcessor} from 'livekit-client';
 
 const logger = new Logger('VoiceInputProcessor');
 const VOLUME_TIME_CONSTANT = 0.01;
@@ -71,7 +72,7 @@ function resolveVoiceInputConfig(): VoiceInputConfig {
 	);
 	return {
 		backend: profile.noiseSuppressionBackend,
-		inputVolumePercent: VoiceSettings.getInputVolume(),
+		inputVolumePercent: isFluxerVoiceCaptureActive() ? 100 : VoiceSettings.getInputVolume(),
 		gateEnabled: isVoiceActivityGateEnabled(),
 		gateAuto: profile.mode !== 'custom' || VoiceSettings.getVadAutoSensitivity(),
 		gateThresholdRms: getLocalSpeakingThresholdRms(VoiceSettings.getVadThreshold()),
@@ -185,7 +186,7 @@ export class VoiceInputGraph {
 		if (this.disposed || !this.sourceTrack) return;
 		const backend =
 			this.slot.key === 'passthrough' ? readCaptureNoiseSuppressionBackend(this.sourceTrack) : this.slot.key;
-		NoiseSuppressionAvailability.setVoiceInputRuntime(owner, backend, this.sourceTrack.getSettings(), this.context);
+		NoiseSuppressionAvailability.setVoiceInputRuntime(owner, backend, this.sourceTrack.getSettings());
 	}
 
 	private readLevelRms(): number {
@@ -462,7 +463,7 @@ export interface VoiceInputProcessorEvents {
 	onGraphFailed(processor: VoiceInputTrackProcessor): void;
 }
 
-export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio> {
+export class VoiceInputTrackProcessor implements TrackProcessor<typeof Track.Kind.Audio> {
 	readonly name = 'fluxer-voice-input-processor';
 	processedTrack?: MediaStreamTrack;
 	private state: 'idle' | 'live' | 'destroyed' = 'idle';
@@ -478,7 +479,7 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		private readonly events: VoiceInputProcessorEvents,
 	) {}
 
-	async init(opts: ProcessorOptions<Track.Kind.Audio>): Promise<void> {
+	async init(opts: ProcessorOptions<typeof Track.Kind.Audio>): Promise<void> {
 		if (this.state !== 'idle') throw new Error(`Voice input processor cannot start while ${this.state}`);
 		const acquired = acquireVoiceInputSource(opts.track);
 		if (!acquired) throw new Error('Voice input processor has no AudioContext');
@@ -510,7 +511,7 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		void this.graph.configure();
 	}
 
-	async restart(opts: ProcessorOptions<Track.Kind.Audio>): Promise<void> {
+	async restart(opts: ProcessorOptions<typeof Track.Kind.Audio>): Promise<void> {
 		const graph = this.graph;
 		if (this.state !== 'live' || !graph) return;
 		try {

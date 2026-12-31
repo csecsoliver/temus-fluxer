@@ -18,6 +18,7 @@ import {downloadWithNative, isElectron, isFirefoxBrowser, openExternalUrl} from 
 const logger = new Logger('FileDownloadUtils');
 
 type MediaType = 'image' | 'gif' | 'video' | 'audio' | 'file';
+const ANIMATED_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['gif', 'png', 'apng', 'webp', 'avif', 'jxl']);
 
 function appendMediaProxyDownloadParam(src: string): string {
 	return updateDesktopLocalResourceURLTarget(src, (target) => {
@@ -54,7 +55,7 @@ function applyDefaultExtension(fileName: string, type: MediaType): string {
 	if (!defaultExtension) return fileName;
 	const lastDotIndex = fileName.lastIndexOf('.');
 	if (lastDotIndex === -1) return `${fileName}${defaultExtension}`;
-	if (type === 'gif' && fileName.slice(lastDotIndex).toLowerCase() !== '.gif') {
+	if (type === 'gif' && !ANIMATED_IMAGE_EXTENSIONS.has(fileName.slice(lastDotIndex + 1).toLowerCase())) {
 		return `${fileName.slice(0, lastDotIndex)}${defaultExtension}`;
 	}
 	return fileName;
@@ -73,6 +74,10 @@ function defaultExtensionFor(type: MediaType): string {
 		default:
 			return '';
 	}
+}
+
+function savePickerExtensionFor(suggestedName: string, type: MediaType): string {
+	return /\.[a-z0-9]{1,15}$/i.exec(suggestedName)?.[0] ?? defaultExtensionFor(type);
 }
 
 function mimeForType(type: MediaType): string | undefined {
@@ -106,7 +111,7 @@ async function downloadViaFileSystemAccess(src: string, suggestedName: string, t
 	) {
 		return false;
 	}
-	const extension = defaultExtensionFor(type);
+	const extension = savePickerExtensionFor(suggestedName, type);
 	const mime = mimeForType(type);
 	let handle: FileSystemFileHandle;
 	try {
@@ -160,14 +165,14 @@ function shouldFetchBlobBeforeAnchor(src: string): boolean {
 async function downloadViaFetchBlob(src: string, suggestedName: string): Promise<boolean> {
 	if (!shouldFetchBlobBeforeAnchor(src)) return false;
 	try {
-		const response = await fetch(appendMediaProxyDownloadParam(src), {credentials: 'omit'});
+		const response = await fetch(src, {credentials: 'omit'});
 		if (!response.ok) {
 			throw new Error(`Failed to fetch ${src}: ${response.status}`);
 		}
 		const blob = await response.blob();
 		const blobUrl = URL.createObjectURL(blob);
 		try {
-			return downloadViaAnchor(blobUrl, suggestedName, {appendDownloadParam: false});
+			return downloadViaAnchor(blobUrl, suggestedName);
 		} finally {
 			window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
 		}
@@ -177,10 +182,10 @@ async function downloadViaFetchBlob(src: string, suggestedName: string): Promise
 	}
 }
 
-function downloadViaAnchor(src: string, suggestedName: string, options?: {appendDownloadParam?: boolean}): boolean {
+function downloadViaAnchor(src: string, suggestedName: string): boolean {
 	if (typeof document === 'undefined') return false;
 	const anchor = document.createElement('a');
-	anchor.href = options?.appendDownloadParam === false ? src : appendMediaProxyDownloadParam(src);
+	anchor.href = src;
 	anchor.download = suggestedName;
 	anchor.rel = 'noopener noreferrer';
 	anchor.dataset.routerIgnore = 'true';
@@ -200,8 +205,10 @@ function downloadViaAnchor(src: string, suggestedName: string, options?: {append
 export async function downloadFile(src: string, type: MediaType, providedFilename?: string): Promise<void> {
 	if (!src) return;
 	const suggestedName = deriveSuggestedName(src, type, providedFilename);
-	const target = wrapDesktopLocalResourceURL(
-		await apiAttachmentFileTokens.linkUrl(await AttachmentUrlRefresher.refresh(unwrapDesktopLocalResourceURL(src))),
+	const target = appendMediaProxyDownloadParam(
+		wrapDesktopLocalResourceURL(
+			await apiAttachmentFileTokens.linkUrl(await AttachmentUrlRefresher.refresh(unwrapDesktopLocalResourceURL(src))),
+		),
 	);
 	if (isElectron()) {
 		try {
@@ -215,7 +222,7 @@ export async function downloadFile(src: string, type: MediaType, providedFilenam
 	if (await downloadViaFileSystemAccess(target, suggestedName, type)) return;
 	if (await downloadViaFetchBlob(target, suggestedName)) return;
 	if (downloadViaAnchor(target, suggestedName)) return;
-	await openExternalUrl(unwrapDesktopLocalResourceURL(appendMediaProxyDownloadParam(target)));
+	await openExternalUrl(unwrapDesktopLocalResourceURL(target));
 }
 
 export function createDownloadHandler(src: string, type: MediaType, providedFilename?: string) {

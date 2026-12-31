@@ -45,6 +45,62 @@
 	overflow: visible;
 }
 
+.stageSlot {
+	display: grid;
+	grid-template-columns: 1fr;
+	opacity: 1;
+	transition:
+		grid-template-columns 200ms cubic-bezier(0.2, 0, 0, 1),
+		margin-inline-start 200ms cubic-bezier(0.2, 0, 0, 1),
+		opacity 160ms ease-out,
+		visibility 0s;
+}
+
+.stageSlotInner {
+	display: flex;
+	min-width: 0;
+	margin: -0.25rem;
+	padding: 0.25rem;
+	overflow: hidden;
+}
+
+.stageSlotHidden {
+	grid-template-columns: 0fr;
+	opacity: 0;
+	visibility: hidden;
+	transition:
+		grid-template-columns 200ms cubic-bezier(0.2, 0, 0, 1),
+		margin-inline-start 200ms cubic-bezier(0.2, 0, 0, 1),
+		opacity 120ms ease-in,
+		visibility 0s 200ms;
+}
+
+.container:has(> .stageSlot) {
+	column-gap: 0;
+}
+
+.container:has(> .stageSlot) > * {
+	margin-inline-start: var(--vc-button-gap);
+}
+
+.container:has(> .stageSlot) > :not(.stageSlot) {
+	transition: margin-inline-start 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.container:has(> .stageSlot) > :first-child,
+.container:has(> .stageSlot) > .stageSlotHidden,
+.container:has(> .stageSlot) > .stageSlotHidden:first-child + * {
+	margin-inline-start: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.stageSlot,
+	.stageSlotHidden,
+	.container:has(> .stageSlot) > :not(.stageSlot) {
+		transition: none;
+	}
+}
+
 .buttonContainer {
 	position: relative;
 	display: flex;
@@ -83,7 +139,8 @@
 	transform: translateY(0.0625rem);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled='true'] {
 	cursor: not-allowed;
 	opacity: 0.45;
 	transform: none;
@@ -328,7 +385,7 @@
 	height: var(--vc-icon-small-size);
 }
 
-@media (max-width: 480px) {
+@container app-viewport (max-width: 30rem) {
 	.container {
 		--vc-button-size: 2.5rem;
 		--vc-button-radius: 0.875rem;
@@ -348,7 +405,7 @@
 	}
 }
 
-@media (max-width: 360px) {
+@container app-viewport (max-width: 22.5rem) {
 	.container {
 		--vc-button-size: 2.25rem;
 		--vc-button-radius: 0.8125rem;
@@ -363,4 +420,23 @@
 		width: 0.9375rem;
 		height: 0.9375rem;
 	}
+}
+
+.containerMobile {
+	--vc-button-radius: calc(var(--vc-button-size) * 0.35);
+	--vc-icon-size: calc(var(--vc-button-size) * 0.5);
+	--vc-icon-small-size: 10px;
+
+	max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+	border-width: 1px;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.containerMobile .settingsButton {
+	top: -2px;
+	inset-inline-end: -2px;
+	width: 16px;
+	height: 16px;
+	border-width: 1px;
+	border-radius: 6px;
 }

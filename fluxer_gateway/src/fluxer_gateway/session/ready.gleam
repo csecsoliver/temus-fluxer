@@ -41,6 +41,7 @@ pub type Build {
     collected: List(GuildCreate),
     presences: List(Presence),
     timings: Option(Json),
+    static_client_session_id: Option(String),
   )
 }
 
@@ -50,7 +51,8 @@ pub type Built {
 
 const replaced_fields = [
   "guilds", "sessions", "presences", "users", "version", "session_id",
-  "relationships", "shard", "_timings_gw",
+  "relationships", "shard", "_timings_gw", "stage_channels",
+  "stage_channels_everyone", "static_client_session_id",
 ]
 
 pub fn empty() -> ReadyData {
@@ -138,12 +140,19 @@ pub fn assemble(build: Build) -> Built {
         #("version", raw_json.from_json(json.int(build.version))),
         #("session_id", raw_json.from_json(json.string(build.session_id))),
       ],
+      case build.static_client_session_id {
+        Some(id) -> [
+          #("static_client_session_id", raw_json.from_json(json.string(id))),
+        ]
+        None -> []
+      },
       case build.shard {
         Some(shard) -> [
           #("shard", raw_json.from_json(sharding.shard_to_json(shard))),
         ]
         None -> []
       },
+      stage_fields(),
       case build.staff, build.timings {
         True, Some(timings) -> [#("_timings_gw", raw_json.from_json(timings))]
         _, _ -> []
@@ -378,4 +387,11 @@ fn stripped(bytes: BitArray, cut_start: Int, cut_end: Int) -> ReadStateRow {
     Ok(head), Ok(tail) -> Stripped(head:, tail:)
     _, _ -> Unchanged
   }
+}
+
+fn stage_fields() -> List(#(String, RawJson)) {
+  [
+    #("stage_channels", raw_json.from_json(json.bool(True))),
+    #("stage_channels_everyone", raw_json.from_json(json.bool(True))),
+  ]
 }

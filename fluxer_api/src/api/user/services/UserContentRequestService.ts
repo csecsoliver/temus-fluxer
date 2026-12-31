@@ -28,6 +28,7 @@ interface UserMentionsParams {
 	guilds: boolean;
 	before?: MessageID;
 	guildId?: GuildID;
+	includeSaved: boolean;
 }
 
 interface UserMentionDeleteParams {
@@ -45,7 +46,6 @@ interface SavedMessagesParams {
 	viewer: ThreadViewer;
 	limit: number;
 	before?: MessageID;
-	beforeChannelId?: ChannelID;
 }
 
 interface SaveMessageParams {
@@ -56,7 +56,6 @@ interface SaveMessageParams {
 }
 
 interface UnsaveMessageParams {
-	channelId?: ChannelID;
 	userId: UserID;
 	messageId: MessageID;
 }
@@ -95,7 +94,12 @@ export class UserContentRequestService {
 			before: params.before,
 			guildId: params.guildId,
 		});
-		return this.userContentService.buildMessageResponsesForUser(params.userId, params.viewer, messages);
+		return this.userContentService.buildMessageResponsesForUser(
+			params.userId,
+			params.viewer,
+			messages,
+			params.includeSaved,
+		);
 	}
 
 	async deleteMention(params: UserMentionDeleteParams): Promise<void> {
@@ -108,7 +112,6 @@ export class UserContentRequestService {
 
 	async listSavedMessages(params: SavedMessagesParams): Promise<SavedMessageEntryListResponse> {
 		const entries = await this.userContentService.getSavedMessages({
-			beforeChannelId: params.beforeChannelId,
 			userId: params.userId,
 			viewer: params.viewer,
 			limit: params.limit,
@@ -119,6 +122,7 @@ export class UserContentRequestService {
 			params.userId,
 			params.viewer,
 			messages,
+			false,
 		);
 		const responseByMessageId = new Map(responses.map((response) => [response.id, response] as const));
 		return entries.map((entry) =>
@@ -136,7 +140,7 @@ export class UserContentRequestService {
 	}
 
 	async unsaveMessage(params: UnsaveMessageParams): Promise<void> {
-		await this.userContentService.unsaveMessage(params);
+		await this.userContentService.unsaveMessage({userId: params.userId, messageId: params.messageId});
 	}
 
 	async requestHarvest(params: HarvestRequestParams): Promise<HarvestCreationResponse> {

@@ -45,15 +45,15 @@ A webhook belongs to one guild channel. Its token never changes, and anyone with
 
 ```json
 {
-  "id": "1501314428688998182",
-  "guild_id": "1501314428688990000",
-  "channel_id": "1501314428688991111",
+  "id": "1501314400000098182",
+  "guild_id": "1501314400000090000",
+  "channel_id": "1501314400000091111",
   "name": "Build bot",
   "avatar": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
   "type": 1,
   "token": "Xk3Qw9ZpL2vB7nR4tY6uI8oP0aS1dF5gH2jK4lZ9xC7vB1nM3qW5eR8tY0uI2oP4",
   "user": {
-    "id": "1501314428688990001",
+    "id": "1501314400000090001",
     "username": "ada",
     "discriminator": "0001",
     "global_name": null,
@@ -137,9 +137,9 @@ Token routes return this shorter form of the [webhook object](#webhook-object).
 
 <sup>1</sup> Up to the guild's [max_message_length](/http-api/instance/#limit-keys) or 4,000 characters, whichever is larger
 
-<sup>2</sup> The referenced message must be in the webhook's channel, or in the thread that `thread_id` points to
+<sup>2</sup> The referenced message must be in the webhook's channel, or in the thread that `thread_id` points to. A forward must reference a message the webhook posted. A reply can reference any message there, but the returned message has `referenced_message` only when the webhook posted it. When the webhook didn't post it, the returned message's `mentions` has only the users that `content` mentions. The reply still pings the author of the referenced message unless `allowed_mentions.replied_user` is false
 
-<sup>3</sup> When omitted, no mention notifies anyone
+<sup>3</sup> When omitted, only user mentions notify. Role mentions, `@everyone` and `@here` notify only when `allowed_mentions` allows them
 
 <sup>4</sup> Repeating a nonce within five minutes returns the first message and creates no new one
 
@@ -156,7 +156,7 @@ Token routes return this shorter form of the [webhook object](#webhook-object).
 | content? | ?string | The new message content |
 | embeds? | array[[rich embed](/http-api/messages/#rich-embed-object) object] | The new embeds, where an empty array removes them all |
 | flags? | integer | The new [message flags](/http-api/messages/#message-flags) |
-| allowed_mentions? | ?[allowed mentions](/http-api/messages/#allowed-mentions-object) object | Ignored, and the original mentions stay |
+| allowed_mentions? | ?[allowed mentions](/http-api/messages/#allowed-mentions-object) object | Which mentions the edited message keeps, where leaving it out keeps only user mentions. An edit never notifies anyone |
 
 ## List guild webhooks
 
@@ -372,6 +372,7 @@ The body is a [webhook message body](#webhook-message-body).
 | 400 | [error response](/http-api/#error-response) | `THREAD_LOCKED` or `MAX_ACTIVE_THREADS` for the target thread |
 | 404 | [error response](/http-api/#error-response) | `UNKNOWN_CHANNEL` when `thread_id` is not a thread in the webhook's channel |
 | 404 | [error response](/http-api/#error-response) | `UNKNOWN_FORUM_TAG` when `applied_tags` has a tag the forum doesn't have |
+| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the referenced message isn't there, or a forward references a message another author posted |
 
 Fluxer sends [Message Create](/gateway/events/#message-create).
 
@@ -394,8 +395,7 @@ Returns a [message](/http-api/messages/#message-object) the webhook posted in it
 | Status | Body | Condition |
 | --- | --- | --- |
 | 200 | [message](/http-api/messages/#message-object) object | The message was returned |
-| 403 | [error response](/http-api/#error-response) | `MISSING_PERMISSIONS` when another author posted the message |
-| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the message isn't in the webhook's channel or the `thread_id` thread |
+| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the message isn't in the webhook's channel or the `thread_id` thread, or another author posted it |
 
 The rate limit is 60 requests per minute, on the `webhook:message_get::webhook_id` bucket.
 
@@ -422,8 +422,7 @@ The body is a [webhook message edit body](#webhook-message-edit-body).
 | 200 | [message](/http-api/messages/#message-object) object | The message was edited |
 | 400 | [error response](/http-api/#error-response) | `CANNOT_MODIFY_SYSTEM_WEBHOOK` when the message type can't be edited |
 | 400 | [error response](/http-api/#error-response) | `THREAD_ARCHIVED` or `THREAD_LOCKED` for the thread |
-| 403 | [error response](/http-api/#error-response) | `MISSING_PERMISSIONS` when another author posted the message |
-| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the message isn't in the webhook's channel or the `thread_id` thread |
+| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the message isn't in the webhook's channel or the `thread_id` thread, or another author posted it |
 
 Fluxer sends [Message Update](/gateway/events/#message-update).
 
@@ -446,8 +445,7 @@ Deletes a message the webhook posted.
 | Status | Body | Condition |
 | --- | --- | --- |
 | 204 | empty | The message was deleted |
-| 403 | [error response](/http-api/#error-response) | `MISSING_PERMISSIONS` when another author posted the message |
-| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the message isn't in the webhook's channel or the `thread_id` thread |
+| 404 | [error response](/http-api/#error-response) | `UNKNOWN_MESSAGE` when the message isn't in the webhook's channel or the `thread_id` thread, or another author posted it |
 
 Fluxer sends [Message Delete](/gateway/events/#message-delete).
 

@@ -16,14 +16,12 @@ interface NagbarSettings {
 	premiumOnboardingDismissed: boolean;
 	giftInventoryDismissed: boolean;
 	desktopDownloadDismissed: boolean;
-	androidAppDismissed: boolean;
-	iosAppDismissed: boolean;
+	mobileAppDismissed: boolean;
 	pendingBulkDeletionDismissed: Record<string, boolean>;
 	invitesDisabledDismissed: Record<string, boolean>;
 	guildMfaRequirementDismissed: Record<string, boolean>;
 	priceAnnouncementDismissed: Record<string, boolean>;
 	legacyPriceOptInDismissed: Record<string, boolean>;
-	guildMembershipCtaDismissed: boolean;
 	visionaryMfaDismissed: boolean;
 	forceConnectionNotice: boolean;
 	forceEmailVerification: boolean;
@@ -37,7 +35,6 @@ interface NagbarSettings {
 	forceGiftInventory: boolean;
 	forceDesktopDownload: boolean;
 	forceMobileApp: boolean;
-	forceGuildMembershipCta: boolean;
 	forceVisionaryMfa: boolean;
 	forceTermsAcceptance: boolean;
 	forceCorruptedInstallation: boolean;
@@ -57,7 +54,6 @@ interface NagbarSettings {
 	forceHideGiftInventory: boolean;
 	forceHideDesktopDownload: boolean;
 	forceHideMobileApp: boolean;
-	forceHideGuildMembershipCta: boolean;
 	forceHideVisionaryMfa: boolean;
 	forceHideTermsAcceptance: boolean;
 	forceHideCorruptedInstallation: boolean;
@@ -86,14 +82,12 @@ export class Nagbar implements NagbarSettings {
 	premiumOnboardingDismissed = false;
 	giftInventoryDismissed = false;
 	desktopDownloadDismissed = false;
-	androidAppDismissed = false;
-	iosAppDismissed = false;
+	mobileAppDismissed = false;
 	pendingBulkDeletionDismissed: Record<string, boolean> = {};
 	invitesDisabledDismissed: Record<string, boolean> = {};
 	guildMfaRequirementDismissed: Record<string, boolean> = {};
 	priceAnnouncementDismissed: Record<string, boolean> = {};
 	legacyPriceOptInDismissed: Record<string, boolean> = {};
-	guildMembershipCtaDismissed = false;
 	visionaryMfaDismissed = false;
 	buildEnvironmentDismissedThisSession = false;
 	scheduledMaintenanceDismissalVersion = 0;
@@ -109,7 +103,6 @@ export class Nagbar implements NagbarSettings {
 	forceGiftInventory = false;
 	forceDesktopDownload = false;
 	forceMobileApp = false;
-	forceGuildMembershipCta = false;
 	forceVisionaryMfa = false;
 	forceTermsAcceptance = false;
 	forceCorruptedInstallation = false;
@@ -129,7 +122,6 @@ export class Nagbar implements NagbarSettings {
 	forceHideGiftInventory = false;
 	forceHideDesktopDownload = false;
 	forceHideMobileApp = false;
-	forceHideGuildMembershipCta = false;
 	forceHideVisionaryMfa = false;
 	forceHideTermsAcceptance = false;
 	forceHideCorruptedInstallation = false;
@@ -158,14 +150,12 @@ export class Nagbar implements NagbarSettings {
 				'premiumOnboardingDismissed',
 				'giftInventoryDismissed',
 				'desktopDownloadDismissed',
-				'androidAppDismissed',
-				'iosAppDismissed',
+				'mobileAppDismissed',
 				'pendingBulkDeletionDismissed',
 				'invitesDisabledDismissed',
 				'guildMfaRequirementDismissed',
 				'priceAnnouncementDismissed',
 				'legacyPriceOptInDismissed',
-				'guildMembershipCtaDismissed',
 				'visionaryMfaDismissed',
 			],
 			toMessage: (s) => ({
@@ -178,9 +168,9 @@ export class Nagbar implements NagbarSettings {
 				premiumOnboarding: s.premiumOnboardingDismissed,
 				giftInventory: s.giftInventoryDismissed,
 				desktopDownload: s.desktopDownloadDismissed,
-				androidApp: s.androidAppDismissed,
-				iosApp: s.iosAppDismissed,
-				guildMembershipCta: s.guildMembershipCtaDismissed,
+				mobileApp: s.mobileAppDismissed,
+				iosApp: s.mobileAppDismissed,
+				androidApp: s.mobileAppDismissed,
 				visionaryMfa: s.visionaryMfaDismissed,
 				pendingBulkDeletion: {...s.pendingBulkDeletionDismissed},
 				invitesDisabled: {...s.invitesDisabledDismissed},
@@ -198,9 +188,7 @@ export class Nagbar implements NagbarSettings {
 				s.premiumOnboardingDismissed = m.premiumOnboarding;
 				s.giftInventoryDismissed = m.giftInventory;
 				s.desktopDownloadDismissed = m.desktopDownload;
-				s.androidAppDismissed = m.androidApp;
-				s.iosAppDismissed = m.iosApp;
-				s.guildMembershipCtaDismissed = m.guildMembershipCta;
+				s.mobileAppDismissed = m.mobileApp || m.iosApp || m.androidApp;
 				s.visionaryMfaDismissed = m.visionaryMfa;
 				s.pendingBulkDeletionDismissed = {...m.pendingBulkDeletion};
 				s.invitesDisabledDismissed = {...m.invitesDisabled};
@@ -293,14 +281,12 @@ export class Nagbar implements NagbarSettings {
 		this.premiumOnboardingDismissed = false;
 		this.giftInventoryDismissed = false;
 		this.desktopDownloadDismissed = false;
-		this.androidAppDismissed = false;
-		this.iosAppDismissed = false;
+		this.mobileAppDismissed = false;
 		this.pendingBulkDeletionDismissed = {};
 		this.invitesDisabledDismissed = {};
 		this.guildMfaRequirementDismissed = {};
 		this.priceAnnouncementDismissed = {};
 		this.legacyPriceOptInDismissed = {};
-		this.guildMembershipCtaDismissed = false;
 		this.visionaryMfaDismissed = false;
 		this.buildEnvironmentDismissedThisSession = false;
 		this.unclaimedAccountDismissedThisSession = false;
@@ -315,7 +301,6 @@ export class Nagbar implements NagbarSettings {
 		this.forceGiftInventory = false;
 		this.forceDesktopDownload = false;
 		this.forceMobileApp = false;
-		this.forceGuildMembershipCta = false;
 		this.forceVisionaryMfa = false;
 		this.forceTermsAcceptance = false;
 		this.forceCorruptedInstallation = false;
@@ -335,7 +320,6 @@ export class Nagbar implements NagbarSettings {
 		this.forceHideGiftInventory = false;
 		this.forceHideDesktopDownload = false;
 		this.forceHideMobileApp = false;
-		this.forceHideGuildMembershipCta = false;
 		this.forceHideVisionaryMfa = false;
 		this.forceHideTermsAcceptance = false;
 		this.forceHideCorruptedInstallation = false;

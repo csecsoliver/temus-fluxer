@@ -2,12 +2,13 @@
 
 import * as VoiceCallLayoutCommands from '@app/features/voice/commands/VoiceCallLayoutCommands';
 import {getStreamKey, parseStreamKey} from '@app/features/voice/components/StreamKeys';
+import {setActiveFluxerVoiceWatchedStreamKeys} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceRoomRegistry';
+import {showFluxerVoiceStreamWatchRefusal} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceStreamWatchNotice';
 import {
 	syncLocalVoiceStateWithServer,
 	syncVoiceEngineV2WatchedStreamKeys,
 } from '@app/features/voice/engine/VoiceMediaEngineBridge';
 import {
-	normalizeVoiceMediaGraphViewerStreamKeys,
 	selectVoiceMediaGraphDeferredStopKeys,
 	selectVoiceMediaGraphViewerStreamKeys,
 	type VoiceMediaGraphSnapshot,
@@ -20,6 +21,7 @@ import {ScreenShareWatchFailures} from '@app/features/voice/state/ScreenShareWat
 import VoiceCallLayout from '@app/features/voice/state/VoiceCallLayout';
 import {parseVoiceParticipantIdentity} from '@app/features/voice/utils/VoiceParticipantIdentity';
 import {ME} from '@fluxer/constants/src/AppConstants';
+import type {FluxerVoiceStreamWatchEndReason} from '@fluxer/voice_client/room';
 
 interface StopWatchingStreamKeyOptions {
 	guildId?: string | null;
@@ -85,6 +87,11 @@ function clearPinnedScreenShareIfMatches(
 	VoiceCallLayoutCommands.setPinnedParticipant(null);
 }
 
+function writeViewerStreamKeys(keys: ReadonlyArray<string>): void {
+	LocalVoiceState.updateViewerStreamKeys([...keys]);
+	syncVoiceEngineV2WatchedStreamKeys([...keys]);
+}
+
 function arrayDifference(left: ReadonlyArray<string>, right: ReadonlyArray<string>): Array<string> {
 	const rightSet = new Set(right);
 	return left.filter((key) => !rightSet.has(key));
@@ -111,28 +118,30 @@ function dispatchWatchIntentEvent(event: VoiceMediaGraphWatchIntentEvent): void 
 	}
 }
 
-function hydrateGraphWatchIntentFromLocalProjection(): void {
-	const graphKeys = selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot());
-	if (graphKeys.length > 0) return;
-	const localKeys = normalizeVoiceMediaGraphViewerStreamKeys(LocalVoiceState.getViewerStreamKeys());
-	if (localKeys.length === 0) return;
-	dispatchWatchIntentEvent({type: 'watchIntent.replace', keys: localKeys});
+export function getWatchedStreamKeys(): Array<string> {
+	return [...selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot())];
+}
+
+function projectWatchedStreamKeys(keys: Array<string>, changed: boolean): void {
+	if (changed && setActiveFluxerVoiceWatchedStreamKeys(keys)) return;
+	if (changed) LocalVoiceState.updateViewerStreamKeys(keys);
+	syncVoiceEngineV2WatchedStreamKeys(keys);
+}
+
+export function reconcileWatchedStreamSubscriptions(): void {
+	syncVoiceEngineV2WatchedStreamKeys(getWatchedStreamKeys());
 }
 
 function transitionWatchState(event: VoiceMediaGraphWatchIntentEvent): WatchTransitionResult {
 	const previousProjectionKeys = LocalVoiceState.getViewerStreamKeys();
-	hydrateGraphWatchIntentFromLocalProjection();
-	const previousNormalizedKeys = [...selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot())];
+	const previousNormalizedKeys = getWatchedStreamKeys();
 	dispatchWatchIntentEvent(event);
 	const graphSnapshot = voiceMediaGraphStore.getGraphSnapshot();
 	const keys = [...selectVoiceMediaGraphViewerStreamKeys(graphSnapshot)];
 	lastProjectedGraphKeys = keys;
 	const membershipChanged = !streamKeyArraysEqual(previousNormalizedKeys, keys);
 	const changed = !streamKeyArraysEqual(previousProjectionKeys, keys);
-	if (changed) {
-		LocalVoiceState.updateViewerStreamKeys(keys);
-		syncVoiceEngineV2WatchedStreamKeys(keys);
-	}
+	projectWatchedStreamKeys(keys, changed);
 	const deferredStopKeys = selectVoiceMediaGraphDeferredStopKeys(graphSnapshot);
 	pruneDeferredStopOptions(deferredStopKeys);
 	return {
@@ -154,10 +163,7 @@ function finalizeExternalWatchIntentChange(
 	graphSnapshot: VoiceMediaGraphSnapshot,
 ): void {
 	const changed = !streamKeyArraysEqual(previousProjectionKeys, keys);
-	if (changed) {
-		LocalVoiceState.updateViewerStreamKeys(keys);
-		syncVoiceEngineV2WatchedStreamKeys(keys);
-	}
+	projectWatchedStreamKeys(keys, changed);
 	let shouldSyncServer = false;
 	for (const streamKey of arrayDifference(keys, previousProjectionKeys)) {
 		ScreenShareWatchFailures.markWatchStarted(streamKey);
@@ -266,8 +272,7 @@ export function pruneInactiveWatchedStreamsForChannel({
 	isStreamActive,
 }: PruneInactiveWatchedStreamsOptions): Array<string> {
 	const normalizedGuildId = normalizeStreamGuildId(guildId);
-	hydrateGraphWatchIntentFromLocalProjection();
-	const current = selectVoiceMediaGraphViewerStreamKeys(voiceMediaGraphStore.getGraphSnapshot());
+	const current = getWatchedStreamKeys();
 	if (current.length === 0) return [];
 	const removed: Array<string> = [];
 	for (const streamKey of current) {
@@ -289,3 +294,13 @@ export function pruneInactiveWatchedStreamsForChannel({
 }
 
 voiceMediaGraphStore.subscribe(projectWatchIntentFromGraphTransition);
+
+export const fluxerVoiceStreamWatchLivePath = {
+	keys: (): ReadonlyArray<string> => LocalVoiceState.getViewerStreamKeys(),
+	write: writeViewerStreamKeys,
+	end: (key: string, reason: FluxerVoiceStreamWatchEndReason): void => {
+		const parsed = parseStreamKey(key);
+		stopWatchingStreamKey(key, {guildId: parsed?.guildId ?? null, channelId: parsed?.channelId ?? null});
+		showFluxerVoiceStreamWatchRefusal(reason);
+	},
+};

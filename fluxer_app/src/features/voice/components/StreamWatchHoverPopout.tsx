@@ -5,26 +5,32 @@ import {useMergeRefs} from '@app/features/app/hooks/useMergeRefs';
 import {WATCH_STREAM_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
 import Permission from '@app/features/permissions/state/Permission';
-import {usePortalHost} from '@app/features/ui/overlay/PortalHostContext';
+import {resolveDocumentPortalRoot, usePortalHost} from '@app/features/ui/overlay/PortalHostContext';
 import MobileLayout from '@app/features/ui/state/MobileLayout';
 import {OVERLAY_STACK_BASE_Z_INDEX} from '@app/features/ui/state/OverlayStack';
+import {appZoomSafePolygon} from '@app/features/ui/utils/AppZoomSafePolygon';
+import {appZoomPx} from '@app/features/ui/utils/AppZoomUtils';
 import * as VoiceStreamWatchCommands from '@app/features/voice/commands/VoiceStreamWatchCommands';
 import {parseStreamKey} from '@app/features/voice/components/StreamKeys';
+import {selectStreamWatchHoverActions} from '@app/features/voice/components/StreamWatchHoverActions';
 import {StreamWatchHoverCard} from '@app/features/voice/components/StreamWatchHoverCard';
 import {useStreamPreview} from '@app/features/voice/components/useStreamPreview';
 import {useStreamWatchState} from '@app/features/voice/components/useStreamWatchState';
 import VoiceRuntime, {useVoiceRuntimeVersion} from '@app/features/voice/engine/VoiceRuntime';
 import {usePendingVoiceConnection} from '@app/features/voice/hooks/usePendingVoiceConnection';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
 import {canViewStreamPreview} from '@app/features/voice/utils/StreamPreviewPermissionUtils';
 import {buildVoiceParticipantIdentity} from '@app/features/voice/utils/VoiceParticipantIdentity';
-import {WATCHING_STREAM_DESCRIPTOR} from '@app/features/voice/utils/VoiceSharedMessageDescriptors';
+import {
+	ADD_STREAM_TOOLTIP_DESCRIPTOR,
+	WATCHING_STREAM_DESCRIPTOR,
+} from '@app/features/voice/utils/VoiceSharedMessageDescriptors';
 import type {Placement} from '@floating-ui/react';
 import {
 	autoUpdate,
 	FloatingPortal,
 	flip,
 	offset,
-	safePolygon,
 	shift,
 	useFloating,
 	useFocus,
@@ -79,7 +85,14 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 	const isMobileLayout = MobileLayout.isMobileLayout();
 	const isPopoutEnabled = useMemo(() => enabled && !isMobileLayout, [enabled, isMobileLayout]);
 	const [isOpen, setIsOpen] = useState(false);
-	const floatingMiddleware = useMemo(() => [offset(16), flip(), shift({padding: 8})], []);
+	const floatingMiddleware = useMemo(
+		() => [
+			offset(({elements}) => appZoomPx(16, elements.floating.ownerDocument)),
+			flip(),
+			shift(({elements}) => ({padding: appZoomPx(8, elements.floating.ownerDocument)})),
+		],
+		[],
+	);
 	const floatingOptions = useMemo(
 		() => ({
 			open: isOpen,
@@ -90,20 +103,22 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 		}),
 		[floatingMiddleware, isOpen, setIsOpen],
 	);
-	const {x, y, refs, strategy, context} = useFloating(floatingOptions);
+	const {x, y, refs, strategy, context, elements} = useFloating(floatingOptions);
+	const triggerDocument = elements.domReference?.ownerDocument ?? document;
 	useEffect(() => {
 		if (!isPopoutEnabled && isOpen) {
 			setIsOpen(false);
 		}
 	}, [isPopoutEnabled, isOpen]);
 	const hoverDelay = useMemo(() => ({open: 200, close: 150}), []);
-	const hoverSafePolygon = useMemo(() => safePolygon({buffer: 4, requireIntent: false}), []);
+	const hoverSafePolygon = useMemo(() => appZoomSafePolygon(4), []);
 	const hoverOptions = useMemo(
-		() => ({delay: hoverDelay, handleClose: hoverSafePolygon}),
-		[hoverDelay, hoverSafePolygon],
+		() => ({enabled: isPopoutEnabled, delay: hoverDelay, handleClose: hoverSafePolygon}),
+		[isPopoutEnabled, hoverDelay, hoverSafePolygon],
 	);
 	const hover = useHover(context, hoverOptions);
-	const focus = useFocus(context);
+	const focusProps = useMemo(() => ({enabled: isPopoutEnabled}), [isPopoutEnabled]);
+	const focus = useFocus(context, focusProps);
 	const interactions = useMemo(() => [hover, focus], [focus, hover]);
 	const {getReferenceProps, getFloatingProps} = useInteractions(interactions);
 	const canFetchStreamPreview = canViewStreamPreview({
@@ -116,7 +131,7 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 		() => isOpen && isPopoutEnabled && canFetchStreamPreview,
 		[isOpen, isPopoutEnabled, canFetchStreamPreview],
 	);
-	const {previewUrl, isPreviewLoading} = useStreamPreview(isPreviewActive, streamKey);
+	const {previewUrl, isPreviewLoading, isPreviewLocked} = useStreamPreview(isPreviewActive, streamKey);
 	useVoiceRuntimeVersion();
 	const streamWatchStateArgs = useMemo(
 		() => ({
@@ -126,7 +141,13 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 		}),
 		[streamKey, guildId, channelId],
 	);
-	const {isWatching, isPendingJoin, canWatch, startWatching} = useStreamWatchState(streamWatchStateArgs);
+	const {isConnectedToChannel, isWatching, isPendingJoin, canWatch, watchedStreamCount, startWatching, addStream} =
+		useStreamWatchState(streamWatchStateArgs);
+	const prewarmOnOpen = isOpen && canWatch && channelId != null && VoiceRuntime.channelId !== channelId;
+	useEffect(() => {
+		if (!prewarmOnOpen || !channelId) return;
+		VoiceRuntime.prewarmVoiceTarget('streamHoverCard', guildId ?? null, channelId);
+	}, [prewarmOnOpen, guildId, channelId]);
 	const streamWatchTarget = useMemo(() => {
 		const parsed = parseStreamKey(streamKey);
 		const connectionId = parsed?.connectionId;
@@ -167,11 +188,21 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 		if (isWatching) return i18n._(WATCHING_STREAM_DESCRIPTOR);
 		return i18n._(WATCH_STREAM_DESCRIPTOR);
 	}, [isOwnLocalStream, isWatching, i18n.locale]);
-	const watchDisabled = useMemo(
-		() => isOwnLocalStream || !canWatch || isPendingJoin || isWatching,
-		[isOwnLocalStream, canWatch, isPendingJoin, isWatching],
-	);
-	const fallbackProps = useMemo(() => ({...rest}), [rest]);
+	const fluxerVoice = isFluxerVoiceSwitchOn();
+	const hoverActions = selectStreamWatchHoverActions({
+		isOwnLocalStream,
+		isConnectedToChannel,
+		isWatching,
+		watchedStreamCount,
+		canWatch,
+		isPendingJoin,
+	});
+	const watchDisabled = hoverActions.watchDisabled;
+	const canAddStream = fluxerVoice
+		? hoverActions.canAddStream
+		: !isOwnLocalStream && !isWatching && !isPendingJoin && watchedStreamCount > 0;
+	const fallbackRef = fluxerVoice ? child.props.ref : mergedRef;
+	const fallbackProps = useMemo(() => ({...rest, ref: fallbackRef}), [rest, fallbackRef]);
 	const {
 		onMouseEnter: onRestMouseEnter,
 		onMouseLeave: onRestMouseLeave,
@@ -310,11 +341,21 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 					channelId,
 					userId: streamWatchTarget.userId,
 					connectionId: streamWatchTarget.connectionId,
+					inputTimeStamp: event.timeStamp,
 				},
 				{startWatching, markPending: markWatchNavigationPending},
 			);
 		},
 		[startWatching, watchDisabled, streamWatchTarget, streamKey, guildId, channelId, markWatchNavigationPending],
+	);
+	const addStreamTooltipText = i18n._(ADD_STREAM_TOOLTIP_DESCRIPTOR, {count: watchedStreamCount});
+	const handleAddStream = useCallback(
+		(event: SyntheticEvent) => {
+			event.stopPropagation();
+			if (!canAddStream) return;
+			addStream();
+		},
+		[addStream, canAddStream],
 	);
 	const handlePreviewClick = useCallback(
 		(event: MouseEvent<Element>) => {
@@ -337,7 +378,10 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 	return (
 		<>
 			{cloneElement(child, referenceProps)}
-			<FloatingPortal root={portalRoot ?? undefined} data-flx="voice.stream-watch-hover-popout.floating-portal">
+			<FloatingPortal
+				root={fluxerVoice ? resolveDocumentPortalRoot(portalRoot, triggerDocument) : (portalRoot ?? undefined)}
+				data-flx="voice.stream-watch-hover-popout.floating-portal"
+			>
 				<AnimatePresence data-flx="voice.stream-watch-hover-popout.animate-presence">
 					{isOpen && (
 						<motion.div
@@ -353,12 +397,16 @@ export const StreamWatchHoverPopout = observer(function StreamWatchHoverPopout({
 								variant="list"
 								previewUrl={previewUrl}
 								isPreviewLoading={isPreviewLoading}
+								isPreviewLocked={isPreviewLocked}
 								watchLabel={watchLabel}
 								watchDisabled={watchDisabled}
 								isWatching={isWatching}
 								isSubmitting={isPendingJoin}
 								onWatch={handleWatch}
 								onPreviewClick={handlePreviewClick}
+								canAddStream={canAddStream}
+								addStreamTooltipText={addStreamTooltipText}
+								onAddStream={handleAddStream}
 								showProtip={!isWatching}
 								data-flx="voice.stream-watch-hover-popout.stream-watch-hover-card"
 							/>

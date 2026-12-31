@@ -6,6 +6,7 @@ import type {VoiceNoiseSuppressionBackend} from '@app/features/voice/utils/noise
 import type {VoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import type {I18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
+import {useEffect, useRef, useState} from 'react';
 
 export const logger = new Logger('VoiceConnectionStatus');
 
@@ -31,108 +32,32 @@ const AUDIO_PROCESSING_CUSTOM_NO_SUPPRESSION_DESCRIPTOR = msg({
 	message: 'Audio processing (custom, no suppression)',
 	comment: 'Tooltip in the voice status popout. Describes the custom mic processing profile with no noise suppression.',
 });
+const PROCESSING_DIRECT_INPUT_DETAIL_DESCRIPTOR = msg({
+	message: 'Direct input, raw',
+	comment: 'Shown under the Audio processing row in the voice connection details popout for the studio profile.',
+});
+const PROCESSING_FOCUSED_VOICE_DETAIL_DESCRIPTOR = msg({
+	message: 'Focused voice',
+	comment: 'Shown under the Audio processing row in the voice connection details popout for the focused voice profile.',
+});
+const PROCESSING_CUSTOM_ENHANCED_DETAIL_DESCRIPTOR = msg({
+	message: 'Custom, enhanced noise suppression',
+	comment:
+		'Shown under the Audio processing row in the voice connection details popout for the custom profile with enhanced noise suppression.',
+});
+const PROCESSING_CUSTOM_DETAIL_DESCRIPTOR = msg({
+	message: 'Custom, standard noise suppression',
+	comment:
+		'Shown under the Audio processing row in the voice connection details popout for the custom profile with the browser built-in noise suppression.',
+});
+const PROCESSING_CUSTOM_NO_SUPPRESSION_DETAIL_DESCRIPTOR = msg({
+	message: 'Custom, no noise suppression',
+	comment:
+		'Shown under the Audio processing row in the voice connection details popout for the custom profile without noise suppression.',
+});
 export const LATENCY_GRAPH_DESCRIPTOR = msg({
 	message: 'Latency graph',
 	comment: 'Aria label for the latency graph chart in the voice connection status popout.',
-});
-export const DEVICE_DESCRIPTOR = msg({
-	message: 'Device:',
-	comment: 'Field label in the voice connection status popout. Shows the connected voice region / device.',
-});
-export const CURRENT_PING_DESCRIPTOR = msg({
-	message: 'Current ping:',
-	comment: 'Field label in the voice connection status popout. Shows the latest RTT in ms.',
-});
-export const MEASURING_DESCRIPTOR = msg({
-	message: 'Measuring…',
-	comment:
-		'Placeholder shown while voice latency is still being sampled. Trailing ellipsis indicates ongoing measurement.',
-});
-export const AVERAGE_PING_DESCRIPTOR = msg({
-	message: 'Average ping:',
-	comment: 'Field label in the voice connection status popout. Shows the average RTT in ms over the recent window.',
-});
-export const ENDPOINT_DESCRIPTOR = msg({
-	message: 'Endpoint:',
-	comment: 'Field label in the voice connection status popout. Shows the voice server endpoint hostname.',
-});
-export const COPY_ENDPOINT_DESCRIPTOR = msg({
-	message: 'Copy endpoint',
-	comment: 'Tooltip / button label that copies the voice endpoint hostname to the clipboard.',
-});
-export const SESSION_DESCRIPTOR = msg({
-	message: 'Session',
-	comment: 'Section heading in the voice connection status popout for current call/session debug stats.',
-});
-export const BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Bandwidth',
-	comment: 'Section heading in the voice connection status popout for current media bitrate usage.',
-});
-export const NETWORK_DESCRIPTOR = msg({
-	message: 'Network',
-	comment: 'Section heading in the voice connection status popout for WebRTC network quality stats.',
-});
-export const DURATION_DESCRIPTOR = msg({
-	message: 'Duration:',
-	comment:
-		'Field label in the voice connection status popout. Shows how long the current voice session has been connected.',
-});
-export const PARTICIPANTS_DESCRIPTOR = msg({
-	message: 'Participants:',
-	comment: 'Field label in the voice connection status popout. Shows the current LiveKit participant count.',
-});
-export const SEND_BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Send:',
-	comment: 'Field label in the voice connection status popout. Shows total current outbound media bitrate.',
-});
-export const RECEIVE_BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Receive:',
-	comment: 'Field label in the voice connection status popout. Shows total current inbound media bitrate.',
-});
-export const AUDIO_SEND_BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Audio send:',
-	comment: 'Field label in the voice connection status popout. Shows current outbound audio bitrate.',
-});
-export const AUDIO_RECEIVE_BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Audio receive:',
-	comment: 'Field label in the voice connection status popout. Shows current inbound audio bitrate.',
-});
-export const VIDEO_SEND_BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Video send:',
-	comment: 'Field label in the voice connection status popout. Shows current outbound video bitrate.',
-});
-export const VIDEO_RECEIVE_BANDWIDTH_DESCRIPTOR = msg({
-	message: 'Video receive:',
-	comment: 'Field label in the voice connection status popout. Shows current inbound video bitrate.',
-});
-export const AUDIO_PACKET_LOSS_DESCRIPTOR = msg({
-	message: 'Audio packet loss:',
-	comment: 'Field label in the voice connection status popout. Shows received audio packet loss percentage.',
-});
-export const VIDEO_PACKET_LOSS_DESCRIPTOR = msg({
-	message: 'Video packet loss:',
-	comment: 'Field label in the voice connection status popout. Shows received video packet loss percentage.',
-});
-export const JITTER_DESCRIPTOR = msg({
-	message: 'Jitter:',
-	comment: 'Field label in the voice connection status popout. Shows audio jitter in milliseconds.',
-});
-export const OUTGOING_CAPACITY_DESCRIPTOR = msg({
-	message: 'Outgoing capacity:',
-	comment: 'Field label in the voice connection status popout. Shows WebRTC estimated available outgoing bandwidth.',
-});
-export const INCOMING_CAPACITY_DESCRIPTOR = msg({
-	message: 'Incoming capacity:',
-	comment: 'Field label in the voice connection status popout. Shows WebRTC estimated available incoming bandwidth.',
-});
-export const PUBLISHER_TRANSPORT_DESCRIPTOR = msg({
-	message: 'Publisher transport:',
-	comment: 'Field label in the voice connection status popout. Shows technical WebRTC publisher ICE transport details.',
-});
-export const SUBSCRIBER_TRANSPORT_DESCRIPTOR = msg({
-	message: 'Subscriber transport:',
-	comment:
-		'Field label in the voice connection status popout. Shows technical WebRTC subscriber ICE transport details.',
 });
 
 function formatNumber(locale: string, value: number, maximumFractionDigits: number): string {
@@ -158,25 +83,11 @@ function formatUnit(
 	}
 }
 
-export function formatBitrateKbps(kbps: number, locale: string): string {
-	const normalizedKbps = Number.isFinite(kbps) && kbps > 0 ? kbps : 0;
-	if (normalizedKbps >= 1000) {
-		return formatUnit(locale, normalizedKbps / 1000, 'megabit-per-second', 'Mb/s', 1);
-	}
-	return formatUnit(locale, normalizedKbps, 'kilobit-per-second', 'kb/s', 0);
-}
-
-export function formatBitrateBps(bitsPerSecond: number | null | undefined, locale: string): string | null {
-	if (typeof bitsPerSecond !== 'number' || !Number.isFinite(bitsPerSecond) || bitsPerSecond <= 0) {
-		return null;
-	}
-	return formatBitrateKbps(bitsPerSecond / 1000, locale);
-}
-
 export function formatPacketLossPercent(packetLoss: number, locale: string): string {
 	const normalizedPacketLoss = Number.isFinite(packetLoss) && packetLoss > 0 ? packetLoss : 0;
 	return getCachedNumberFormat(locale, {
 		style: 'percent',
+		minimumFractionDigits: 1,
 		maximumFractionDigits: 1,
 	}).format(normalizedPacketLoss / 100);
 }
@@ -204,6 +115,104 @@ export function getAudioProcessingTooltip(
 	return i18n._(AUDIO_PROCESSING_CUSTOM_DESCRIPTOR);
 }
 
+export function getAudioProcessingDetail(
+	i18n: I18n,
+	mode: VoiceProcessingMode,
+	backend: VoiceNoiseSuppressionBackend,
+): string {
+	if (mode === 'studio') return i18n._(PROCESSING_DIRECT_INPUT_DETAIL_DESCRIPTOR);
+	if (mode === 'voice') return i18n._(PROCESSING_FOCUSED_VOICE_DETAIL_DESCRIPTOR);
+	if (ENHANCED_NOISE_SUPPRESSION_BACKENDS.has(backend)) return i18n._(PROCESSING_CUSTOM_ENHANCED_DETAIL_DESCRIPTOR);
+	if (backend === 'none') return i18n._(PROCESSING_CUSTOM_NO_SUPPRESSION_DETAIL_DESCRIPTOR);
+	return i18n._(PROCESSING_CUSTOM_DETAIL_DESCRIPTOR);
+}
+
 export function isAudioProcessingActive(mode: VoiceProcessingMode, backend: VoiceNoiseSuppressionBackend): boolean {
 	return mode === 'voice' || (mode === 'custom' && backend !== 'none');
+}
+
+export interface CrossfadeLayer<T> {
+	readonly key: string;
+	readonly value: T;
+	readonly active: boolean;
+}
+
+const CROSSFADE_LAYER_LIMIT = 3;
+const LABEL_DWELL_MS = 180;
+const CROSSFADE_PRUNE_MS = 320;
+
+function useWakeAt(at: number | null): void {
+	const [, wake] = useState(0);
+	useEffect(() => {
+		if (at === null) return;
+		let timer = 0;
+		const arm = () => {
+			timer = window.setTimeout(
+				() => {
+					if (performance.now() < at) arm();
+					else wake((tick) => tick + 1);
+				},
+				Math.max(0, at - performance.now()),
+			);
+		};
+		arm();
+		return () => window.clearTimeout(timer);
+	}, [at]);
+}
+
+interface DwellShown<T> {
+	readonly key: string;
+	readonly value: T;
+	readonly at: number;
+}
+
+export interface DwellClock<T> {
+	shown: DwellShown<T> | null;
+}
+
+export function createDwellClock<T>(): DwellClock<T> {
+	return {shown: null};
+}
+
+export function useDwellValue<T>(
+	key: string,
+	value: T,
+	sharedClock?: DwellClock<T>,
+): {readonly key: string; readonly value: T} {
+	const ownClockRef = useRef<DwellClock<T>>({shown: null});
+	const clock = sharedClock ?? ownClockRef.current;
+	const localRef = useRef<{readonly key: string; readonly value: T} | null>(null);
+	const now = performance.now();
+	const shown = clock.shown;
+	if (shown === null) clock.shown = {key, value, at: Number.NEGATIVE_INFINITY};
+	else if (key === shown.key) clock.shown = {key, value, at: shown.at};
+	else if (now >= shown.at + LABEL_DWELL_MS) clock.shown = {key, value, at: now};
+	const current = clock.shown ?? {key, value, at: now};
+	if (current.key === key) localRef.current = {key, value};
+	else if (localRef.current?.key !== current.key) localRef.current = {key: current.key, value: current.value};
+	useWakeAt(key === current.key ? null : current.at + LABEL_DWELL_MS);
+	return localRef.current ?? {key, value};
+}
+
+export function useCrossfadeLayers<T>(key: string, value: T): ReadonlyArray<CrossfadeLayer<T>> {
+	const shownKey = useDwellValue(key, key).key;
+	const layersRef = useRef<ReadonlyArray<{readonly key: string; readonly value: T}>>([]);
+	const pruneRef = useRef({key: shownKey, at: 0});
+	const now = performance.now();
+	if (pruneRef.current.key !== shownKey) pruneRef.current = {key: shownKey, at: now + CROSSFADE_PRUNE_MS};
+	const known = layersRef.current.some((layer) => layer.key === shownKey);
+	let layers = layersRef.current;
+	if (!known) {
+		layers = [...layers, {key: shownKey, value}];
+	} else if (shownKey === key) {
+		layers = layers.map((layer) => (layer.key === key ? {key, value} : layer));
+	}
+	if (layers.length > 1 && now >= pruneRef.current.at) layers = layers.filter((layer) => layer.key === shownKey);
+	while (layers.length > CROSSFADE_LAYER_LIMIT) {
+		const dropAt = layers.findIndex((layer) => layer.key !== shownKey);
+		layers = layers.filter((_, index) => index !== dropAt);
+	}
+	layersRef.current = layers;
+	useWakeAt(layers.length > 1 ? pruneRef.current.at : null);
+	return layers.map((layer) => ({...layer, active: layer.key === shownKey}));
 }

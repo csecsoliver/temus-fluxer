@@ -63,6 +63,11 @@
     ]
   },
   {
+    "key": "accounts.minimum_age",
+    "type": "integer",
+    "help": "Lowest age to have an account in any region. Regions with a higher minimum keep theirs"
+  },
+  {
     "key": "accounts.unclaimed_account_cleanup.inactive_days",
     "type": "integer",
     "help": "Days without use before such an account is deleted"
@@ -140,7 +145,7 @@
   {
     "key": "app_public.branding.premium_product_name",
     "type": "string",
-    "help": "Name of the paid tier in the apps, which is Plutonium while unset",
+    "help": "Name of the paid tier in the apps, which is Premium while unset",
     "nullable": true
   },
   {
@@ -235,6 +240,12 @@
     "help": "The captcha gets twice as hard for each batch of this many accounts created from a display name in the past hour"
   },
   {
+    "key": "billing.adaptive_pricing",
+    "type": "boolean",
+    "help": "Whether Stripe may show prices converted to the buyer's local currency. When unset, your Stripe account setting applies",
+    "nullable": true
+  },
+  {
     "key": "billing.automatic_tax",
     "type": "boolean",
     "help": "Whether Stripe works out and adds tax at checkout",
@@ -244,6 +255,12 @@
     "key": "billing.billing_emails",
     "type": "boolean",
     "help": "Whether your instance sends its own billing emails, such as receipts, renewal reminders and refund notices",
+    "nullable": true
+  },
+  {
+    "key": "billing.checkout_notices",
+    "type": "json",
+    "help": "Short text shown above the pay button, by two-letter country code or * for every country. Add .subscription or .payment to a key to show it only for subscriptions or one-time purchases",
     "nullable": true
   },
   {
@@ -265,15 +282,39 @@
     "nullable": true
   },
   {
+    "key": "billing.gift_max_quantity",
+    "type": "integer",
+    "help": "Most gifts of one length a buyer can get in one checkout, from 1 to 99. 1 hides the quantity choice",
+    "nullable": true
+  },
+  {
     "key": "billing.legacy_prices",
     "type": "json",
     "help": "Older Stripe price IDs whose subscriptions keep renewing, by slot such as monthly_GBP",
     "nullable": true
   },
   {
+    "key": "billing.lifetime_gift_codes",
+    "type": "boolean",
+    "help": "Whether staff can create gift codes that give the paid tier for life",
+    "nullable": true
+  },
+  {
+    "key": "billing.payment_methods",
+    "type": "json",
+    "help": "Stripe payment method types for subscription checkout by currency, such as {\"BRL\":[\"pix\"]}. Currencies without an entry use the methods Stripe picks",
+    "nullable": true
+  },
+  {
     "key": "billing.prices",
     "type": "json",
-    "help": "Stripe price IDs by currency for the monthly and yearly plans and the one-month and one-year gifts",
+    "help": "Stripe price IDs by currency for the monthly and yearly plans and the one-month, six-month and one-year gifts",
+    "nullable": true
+  },
+  {
+    "key": "billing.seller_line",
+    "type": "string",
+    "help": "Seller details shown in billing emails and next to the purchase button, such as your company name and number",
     "nullable": true
   },
   {
@@ -335,7 +376,7 @@
   {
     "key": "domain_migration.enabled",
     "type": "boolean",
-    "help": "Whether fluxer.com moves people from its old web app domain to the new one, which does nothing on a self-hosted instance"
+    "help": "Whether people move from the old web app origins in FLUXER_LEGACY_WEB_ORIGINS to the new ones, which does nothing while that setting is empty"
   },
   {
     "key": "domain_migration.excluded_user_ids",
@@ -386,6 +427,138 @@
     "key": "experiment_delivery.poll_jitter_percent",
     "type": "integer",
     "help": "Most that each app shifts a check earlier or later, as a percentage of the poll interval"
+  },
+  {
+    "key": "fluxer_voice.desktop_native.enabled",
+    "type": "boolean",
+    "help": "Whether the desktop app can use its native voice engine on the Fluxer voice server"
+  },
+  {
+    "key": "fluxer_voice.desktop_native.forced_user_ids",
+    "type": "list",
+    "help": "Users whose desktop app always uses the native voice engine on a listed platform"
+  },
+  {
+    "key": "fluxer_voice.desktop_native.platforms",
+    "type": "list",
+    "help": "The desktop platforms that can use the native voice engine"
+  },
+  {
+    "key": "fluxer_voice.desktop_native.user_basis_points",
+    "type": "integer",
+    "help": "The share of other users, in basis points from 0 to 10000, whose desktop app uses the native voice engine"
+  },
+  {
+    "key": "fluxer_voice.desktop_native.user_salt",
+    "type": "string",
+    "help": "The salt that places each user in or out of the native voice engine share, where a new salt picks a new set of users"
+  },
+  {
+    "key": "fluxer_voice.direct_attempts_max",
+    "type": "integer",
+    "help": "How many failed direct path attempts, from 1 to 5, one call may make before it stays on the voice server"
+  },
+  {
+    "key": "fluxer_voice.direct_enabled",
+    "type": "boolean",
+    "help": "Kill switch for direct media on the Fluxer voice server. When on, a call with exactly two people on the desktop app who both agreed to peer-to-peer sends its media directly between them, still end-to-end encrypted, and moves back to the voice server without anyone doing anything when a third person joins, the direct path fails or the server moves the call. A call with someone on the web stays on the voice server and shows that it does. Turning it off moves every direct call back to the voice server at once and disconnects members of channels pinned to peer-to-peer. Needs scope_p2p, and the peer-to-peer experiment assignment still applies"
+  },
+  {
+    "key": "fluxer_voice.direct_mesh",
+    "type": "boolean",
+    "help": "Whether voice channels pinned to peer-to-peer in guilds on the Fluxer voice server connect every member directly to every other member, up to the peer-to-peer participant cap, with only signalling and encryption keys going through the voice server. People on the web are refused with a request to join from the desktop app. Needs direct_enabled, and the peer-to-peer experiment assignment still applies"
+  },
+  {
+    "key": "fluxer_voice.direct_probe_ms",
+    "type": "integer",
+    "help": "How long, in milliseconds from 3000 to 20000, a direct path may take to connect before the call stays on the voice server"
+  },
+  {
+    "key": "fluxer_voice.direct_relay_only",
+    "type": "boolean",
+    "help": "Whether every direct path uses only the relay (TURN) server, so neither person learns the IP address of the other. People can also turn this on for themselves in their privacy settings"
+  },
+  {
+    "key": "fluxer_voice.enabled",
+    "type": "boolean",
+    "help": "Whether new calls can start on the Fluxer voice server, where a call already on it stays there until everyone has left"
+  },
+  {
+    "key": "fluxer_voice.excluded_guild_ids",
+    "type": "list",
+    "help": "Guilds that never start on the Fluxer voice server through forced_guild_ids, even when listed there"
+  },
+  {
+    "key": "fluxer_voice.excluded_user_ids",
+    "type": "list",
+    "help": "Users who never count as forced users, even when listed in forced_user_ids"
+  },
+  {
+    "key": "fluxer_voice.forced_guild_ids",
+    "type": "list",
+    "help": "Guilds whose voice channels start on the Fluxer voice server while scope_guild_voice is on"
+  },
+  {
+    "key": "fluxer_voice.forced_user_basis_points",
+    "type": "integer",
+    "help": "The share of other users, in basis points from 0 to 10000, who count as forced users"
+  },
+  {
+    "key": "fluxer_voice.forced_user_ids",
+    "type": "list",
+    "help": "Users who always count as forced users"
+  },
+  {
+    "key": "fluxer_voice.room_connections_max",
+    "type": "integer",
+    "help": "The most connections in one room on the Fluxer voice server, or null for no limit beyond what its voice servers report",
+    "nullable": true
+  },
+  {
+    "key": "fluxer_voice.room_users_max",
+    "type": "integer",
+    "help": "The most users in one room on the Fluxer voice server, or null for no limit beyond what its voice servers report",
+    "nullable": true
+  },
+  {
+    "key": "fluxer_voice.scope_dm",
+    "type": "boolean",
+    "help": "Whether a direct message call starts on the Fluxer voice server when both people are forced users and the caller has a capable app"
+  },
+  {
+    "key": "fluxer_voice.scope_group_dm",
+    "type": "boolean",
+    "help": "Whether a group direct message call starts on the Fluxer voice server when every member is a forced user and the caller has a capable app"
+  },
+  {
+    "key": "fluxer_voice.scope_guild_voice",
+    "type": "boolean",
+    "help": "Whether voice channels in the guilds of forced_guild_ids start on the Fluxer voice server"
+  },
+  {
+    "key": "fluxer_voice.scope_guild_voice_by_user",
+    "type": "boolean",
+    "help": "Whether a guild voice channel starts on the Fluxer voice server when a forced user with a capable app is the first to join"
+  },
+  {
+    "key": "fluxer_voice.scope_p2p",
+    "type": "boolean",
+    "help": "Whether a call that asks for peer-to-peer follows the other scopes and can start on the Fluxer voice server, end-to-end encrypted, where off keeps it on the older peer-to-peer path. With direct_enabled, two people on the desktop app who agreed to peer-to-peer then send their media directly to each other. A call with someone on the web always stays on the voice server, because browsers cannot open a direct path. The peer-to-peer experiment assignment still applies"
+  },
+  {
+    "key": "fluxer_voice.soundboard_enabled",
+    "type": "boolean",
+    "help": "Whether the guild soundboard and join sounds are on inside the Fluxer voice server rollout: for guilds with the FLUXER_VOICE feature or in forced_guild_ids while scope_guild_voice is on, for forced users while a user scope is on, and for calls on the Fluxer voice server. Needs enabled. Everywhere else soundboards are hidden and refused, stored sounds are kept, and the old entrance sounds stay"
+  },
+  {
+    "key": "fluxer_voice.stage_link_share",
+    "type": "number",
+    "help": "The share of a voice server egress budget, from 0.01 to 1, that its links to child servers of a stage may use, where a lower share spreads a large stage audience over more servers"
+  },
+  {
+    "key": "fluxer_voice.user_salt",
+    "type": "string",
+    "help": "The salt that places each user in or out of the forced user share, where a new salt picks a new set of users"
   },
   {
     "key": "gateway_rollout.gateway_dispatch_relay_max_queue",
@@ -728,6 +901,26 @@
     "help": "Name of the community created when this change turns on single_community_enabled, or the product name when left out"
   },
   {
+    "key": "public_stats.enabled",
+    "type": "boolean",
+    "help": "Whether the instance shares its user count and history at /.well-known/fluxer-stats. The current user count is always shared while this is on"
+  },
+  {
+    "key": "public_stats.granularities",
+    "type": "list",
+    "help": "Which series are shared, from minute, hour, day and month"
+  },
+  {
+    "key": "public_stats.signups",
+    "type": "boolean",
+    "help": "Whether series rows include how many accounts were created in each bucket and the running total"
+  },
+  {
+    "key": "public_stats.user_history",
+    "type": "boolean",
+    "help": "Whether series rows include the user count at the end of each bucket and its change"
+  },
+  {
     "key": "push_relay.relay_consent_accepted",
     "type": "boolean",
     "help": "Whether you accept the push relay privacy notice, which the Fluxer mobile apps need to get notifications from your instance"
@@ -751,6 +944,42 @@
       "approval",
       "closed"
     ]
+  },
+  {
+    "key": "registration.pending_approval_message",
+    "type": "string",
+    "help": "Plain text on one line, up to 500 characters, that people see when their new account waits for an admin to approve it, or empty for the default text",
+    "nullable": true
+  },
+  {
+    "key": "self_assignable_roles.enabled",
+    "type": "boolean",
+    "help": "Whether self-assignable roles can be set up at all. While false, nobody can set them up, even in SELF_ASSIGNABLE_ROLES guilds"
+  },
+  {
+    "key": "self_assignable_roles.excluded_user_ids",
+    "type": "list",
+    "help": "People who can never set up self-assignable roles, checked before the included list"
+  },
+  {
+    "key": "self_assignable_roles.included_guild_ids",
+    "type": "list",
+    "help": "Guilds whose members can always set up self-assignable roles"
+  },
+  {
+    "key": "self_assignable_roles.included_user_ids",
+    "type": "list",
+    "help": "People who can always set up self-assignable roles"
+  },
+  {
+    "key": "self_assignable_roles.user_basis_points",
+    "type": "integer",
+    "help": "Share of people who can set up self-assignable roles, in basis points where 10000 is everyone"
+  },
+  {
+    "key": "self_assignable_roles.user_salt",
+    "type": "string",
+    "help": "Text mixed into the rollout pick, where a new value picks a different set of people"
   },
   {
     "key": "sso.allowed_domains",
@@ -833,6 +1062,21 @@
     "nullable": true
   },
   {
+    "key": "sso.session_lifetime_days",
+    "type": "integer",
+    "help": "Days before a single sign-on session ends, counted as the lifetime mode says, and unused when it is never"
+  },
+  {
+    "key": "sso.session_lifetime_mode",
+    "type": "string",
+    "help": "When single sign-on sessions end: after the set number of days without use, that many days after sign-in, or never",
+    "options": [
+      "inactivity",
+      "fixed",
+      "never"
+    ]
+  },
+  {
     "key": "sso.token_url",
     "type": "string",
     "help": "Provider endpoint that Fluxer gets tokens from, or empty to look it up from the issuer",
@@ -848,6 +1092,106 @@
     "key": "sso.username_from_provider",
     "type": "boolean",
     "help": "On username instances, each SSO sign-in sets the username from the provider and people can't change it in Fluxer"
+  },
+  {
+    "key": "stage_channels.audience_list_ms",
+    "type": "integer",
+    "help": "Interval between audience list updates to one subscriber"
+  },
+  {
+    "key": "stage_channels.auto_close_ms",
+    "type": "integer",
+    "help": "Time without speakers or moderators after which a stage ends on its own"
+  },
+  {
+    "key": "stage_channels.confirm_flush_ms",
+    "type": "integer",
+    "help": "Interval between listener join and leave confirmation flushes"
+  },
+  {
+    "key": "stage_channels.counts_large_ms",
+    "type": "integer",
+    "help": "Interval between stage count updates in large guilds"
+  },
+  {
+    "key": "stage_channels.counts_ms",
+    "type": "integer",
+    "help": "Interval between stage count updates in small guilds"
+  },
+  {
+    "key": "stage_channels.guild_audience_max",
+    "type": "integer",
+    "help": "Most listeners across all stages of one guild"
+  },
+  {
+    "key": "stage_channels.join_hold_ms",
+    "type": "integer",
+    "help": "Longest time a listener join waits on the server before the client is told to try again"
+  },
+  {
+    "key": "stage_channels.join_rate",
+    "type": "integer",
+    "help": "Listener joins admitted per second per stage"
+  },
+  {
+    "key": "stage_channels.max_participants",
+    "type": "integer",
+    "help": "Most participants one stage can have, used when the channel user limit is 0"
+  },
+  {
+    "key": "stage_channels.max_speakers",
+    "type": "integer",
+    "help": "Most speakers one stage can have, open invites included"
+  },
+  {
+    "key": "stage_channels.moderator_coalesce_ms",
+    "type": "integer",
+    "help": "Window that coalesces raised hand and invite updates sent to moderators"
+  },
+  {
+    "key": "stage_channels.moderator_grace_ms",
+    "type": "integer",
+    "help": "Time after the last moderator leaves a live stage before it ends on its own"
+  },
+  {
+    "key": "stage_channels.origin_audience",
+    "type": "integer",
+    "help": "Listeners placed in the origin room before shard rooms are used"
+  },
+  {
+    "key": "stage_channels.persist_flush_ms",
+    "type": "integer",
+    "help": "Interval between listener voice state persistence flushes"
+  },
+  {
+    "key": "stage_channels.request_queue_max",
+    "type": "integer",
+    "help": "Most raised hands one stage can have"
+  },
+  {
+    "key": "stage_channels.shard_join_rate",
+    "type": "integer",
+    "help": "Listener joins admitted per second per shard room"
+  },
+  {
+    "key": "stage_channels.shard_size",
+    "type": "integer",
+    "help": "Listeners per shard room"
+  },
+  {
+    "key": "stage_channels.token_batch_ms",
+    "type": "integer",
+    "help": "Longest wait before a listener token batch is sent"
+  },
+  {
+    "key": "stage_channels.token_batch_size",
+    "type": "integer",
+    "help": "Most listener joins in one token batch"
+  },
+  {
+    "key": "stage_channels.watch_coalesce_ms",
+    "type": "integer",
+    "help": "Window that coalesces speaker voice state updates to stage watchers in large guilds"
   },
   {
     "key": "voice_p2p.enabled",

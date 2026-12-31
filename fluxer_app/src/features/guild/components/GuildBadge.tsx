@@ -7,6 +7,7 @@ import GuildBadgeDefinitions from '@app/features/guild/state/GuildBadgeDefinitio
 import {DISCOVERABLE_COMMUNITY_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {handleExternalLinkAuxClick} from '@app/features/messaging/utils/ExternalLinkUtils';
 import {openInAppOrExternalUrl} from '@app/features/messaging/utils/InAppLinkUtils';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {DiscoverableBadgeIcon} from '@app/features/ui/components/icons/DiscoverableBadgeIcon';
 import {PartneredBadgeIcon} from '@app/features/ui/components/icons/PartneredBadgeIcon';
@@ -21,13 +22,14 @@ import {
 import type {BuiltInGuildBadgeKind} from '@fluxer/constants/src/BadgeConstants';
 import {GuildFeatures} from '@fluxer/constants/src/GuildConstants';
 import type {InstanceGuildBadge} from '@fluxer/instance_bootstrap/src/Types';
+import type {I18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
-import {useEffect, useState} from 'react';
+import {Fragment, useEffect, useState} from 'react';
 
 const VERIFIED_PARTNERED_COMMUNITY_DESCRIPTOR = msg({
-	message: 'Verified & partnered community',
+	message: 'Verified and partnered community',
 	comment: 'Label in the community badge.',
 });
 const PARTNERED_COMMUNITY_DESCRIPTOR = msg({
@@ -53,6 +55,7 @@ interface GuildBadgeProps {
 	readonly showTooltip?: boolean;
 	readonly forceDarkTheme?: boolean;
 	readonly onLightSurface?: boolean;
+	readonly separateSeals?: boolean;
 }
 
 function hasFeature(features: ReadonlySet<string> | ReadonlyArray<string>, feature: string): boolean {
@@ -144,6 +147,7 @@ function CustomGuildBadge({
 			alt={badge.name}
 			width={size}
 			height={size}
+			style={{width: remFromPx(size), height: remFromPx(size)}}
 			className={styles.customBadge}
 			data-flx="guild.guild-badge.custom-badge-image"
 		/>
@@ -188,7 +192,7 @@ function CustomGuildBadge({
 					</span>
 				);
 	return (
-		<Tooltip text={tooltip} position={tooltipPosition} data-flx="guild.guild-badge.custom-badge-tooltip">
+		<Tooltip text={tooltip} position={tooltipPosition} openOnTap data-flx="guild.guild-badge.custom-badge-tooltip">
 			{content}
 		</Tooltip>
 	);
@@ -201,6 +205,57 @@ type BuiltInGuildBadgeProps = Required<
 	readonly size: number;
 };
 
+interface BuiltInSeal {
+	readonly kind: BuiltInGuildBadgeKind;
+	readonly tooltipText: string;
+}
+
+function resolveBuiltInSeals(
+	i18n: I18n,
+	isVerified: boolean,
+	isPartnered: boolean,
+	isDiscoverable: boolean,
+	separateSeals: boolean,
+): ReadonlyArray<BuiltInSeal> {
+	if (isPartnered && isVerified && separateSeals) {
+		return [
+			{kind: 'verified', tooltipText: i18n._(VERIFIED_COMMUNITY_DESCRIPTOR)},
+			{kind: 'partnered', tooltipText: i18n._(PARTNERED_COMMUNITY_DESCRIPTOR)},
+		];
+	}
+	if (isPartnered) {
+		return [
+			{
+				kind: 'partnered',
+				tooltipText: i18n._(isVerified ? VERIFIED_PARTNERED_COMMUNITY_DESCRIPTOR : PARTNERED_COMMUNITY_DESCRIPTOR),
+			},
+		];
+	}
+	if (isVerified) return [{kind: 'verified', tooltipText: i18n._(VERIFIED_COMMUNITY_DESCRIPTOR)}];
+	if (isDiscoverable) return [{kind: 'discoverable', tooltipText: i18n._(DISCOVERABLE_COMMUNITY_DESCRIPTOR)}];
+	return [];
+}
+
+function BuiltInSealIcon({
+	kind,
+	size,
+	className,
+}: {
+	readonly kind: BuiltInGuildBadgeKind;
+	readonly size: number;
+	readonly className: string;
+}) {
+	if (kind === 'partnered') {
+		return <PartneredBadgeIcon size={size} className={className} data-flx="guild.guild-badge.partnered-badge-icon" />;
+	}
+	if (kind === 'verified') {
+		return <VerifiedBadgeIcon size={size} className={className} data-flx="guild.guild-badge.verified-badge-icon" />;
+	}
+	return (
+		<DiscoverableBadgeIcon size={size} className={className} data-flx="guild.guild-badge.discoverable-badge-icon" />
+	);
+}
+
 const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 	features,
 	variant,
@@ -209,6 +264,7 @@ const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 	showTooltip,
 	forceDarkTheme,
 	onLightSurface,
+	separateSeals,
 }: BuiltInGuildBadgeProps) {
 	const {i18n} = useLingui();
 	const hidden = RuntimeConfig.hiddenBuiltInGuildBadges;
@@ -218,7 +274,8 @@ const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 		hasFeature(features, GuildFeatures.DISCOVERABLE) &&
 		RuntimeConfig.discoveryAvailable &&
 		!hidden.includes('discoverable');
-	if (!isVerified && !isPartnered && !isDiscoverable) {
+	const seals = resolveBuiltInSeals(i18n, isVerified, isPartnered, isDiscoverable, separateSeals);
+	if (seals.length === 0) {
 		return null;
 	}
 	let badgeClassName: string;
@@ -227,53 +284,45 @@ const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 	} else {
 		badgeClassName = onLightSurface ? styles.badgeOnLightSurface : styles.badge;
 	}
-	let kind: BuiltInGuildBadgeKind = 'discoverable';
-	let tooltipText: string;
-	let icon: React.JSX.Element;
-	if (isPartnered) {
-		kind = 'partnered';
-		tooltipText = isVerified ? i18n._(VERIFIED_PARTNERED_COMMUNITY_DESCRIPTOR) : i18n._(PARTNERED_COMMUNITY_DESCRIPTOR);
-		icon = (
-			<PartneredBadgeIcon size={size} className={badgeClassName} data-flx="guild.guild-badge.partnered-badge-icon" />
+	const rendered = seals.map(({kind, tooltipText}) => {
+		const replacement = RuntimeConfig.builtInGuildBadgeImages[kind];
+		const icon =
+			replacement === null ? (
+				<BuiltInSealIcon
+					kind={kind}
+					size={size}
+					className={badgeClassName}
+					data-flx="guild.guild-badge.rendered.built-in-seal-icon"
+				/>
+			) : (
+				<img
+					src={customBadgeImageUrl(replacement)}
+					alt={tooltipText}
+					width={size}
+					height={size}
+					style={{width: remFromPx(size), height: remFromPx(size)}}
+					className={styles.customBadge}
+					data-flx="guild.guild-badge.replaced-badge-image"
+				/>
+			);
+		if (!showTooltip) {
+			return <Fragment key={kind}>{icon}</Fragment>;
+		}
+		return (
+			<Tooltip key={kind} text={tooltipText} position={tooltipPosition} openOnTap data-flx="guild.guild-badge.tooltip">
+				<span className={styles.badgeWrapper} data-flx="guild.guild-badge.badge-wrapper">
+					{icon}
+				</span>
+			</Tooltip>
 		);
-	} else if (isVerified) {
-		kind = 'verified';
-		tooltipText = i18n._(VERIFIED_COMMUNITY_DESCRIPTOR);
-		icon = (
-			<VerifiedBadgeIcon size={size} className={badgeClassName} data-flx="guild.guild-badge.verified-badge-icon" />
-		);
-	} else {
-		tooltipText = i18n._(DISCOVERABLE_COMMUNITY_DESCRIPTOR);
-		icon = (
-			<DiscoverableBadgeIcon
-				size={size}
-				className={badgeClassName}
-				data-flx="guild.guild-badge.discoverable-badge-icon"
-			/>
-		);
-	}
-	const replacement = RuntimeConfig.builtInGuildBadgeImages[kind];
-	if (replacement !== null) {
-		icon = (
-			<img
-				src={customBadgeImageUrl(replacement)}
-				alt={tooltipText}
-				width={size}
-				height={size}
-				className={styles.customBadge}
-				data-flx="guild.guild-badge.replaced-badge-image"
-			/>
-		);
-	}
-	if (!showTooltip) {
-		return icon;
+	});
+	if (rendered.length === 1) {
+		return rendered[0];
 	}
 	return (
-		<Tooltip text={tooltipText} position={tooltipPosition} data-flx="guild.guild-badge.tooltip">
-			<span className={styles.badgeWrapper} data-flx="guild.guild-badge.badge-wrapper">
-				{icon}
-			</span>
-		</Tooltip>
+		<span className={styles.badgeRow} data-flx="guild.guild-badge.seal-row">
+			{rendered}
+		</span>
 	);
 });
 
@@ -288,6 +337,7 @@ export const GuildBadge = observer(function GuildBadge({
 	showTooltip = true,
 	forceDarkTheme = false,
 	onLightSurface = false,
+	separateSeals = false,
 }: GuildBadgeProps) {
 	const size = variant === 'large' ? 24 : 20;
 	const builtIn = (
@@ -299,6 +349,7 @@ export const GuildBadge = observer(function GuildBadge({
 			showTooltip={showTooltip}
 			forceDarkTheme={forceDarkTheme}
 			onLightSurface={onLightSurface}
+			separateSeals={separateSeals}
 			data-flx="guild.guild-badge.built-in-guild-badge"
 		/>
 	);

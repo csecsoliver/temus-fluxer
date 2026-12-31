@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {Routes} from '@app/app/Routes';
-import {readHashParam} from '@app/features/app/hooks/useHashParam';
+import {readHashParam} from '@app/features/app/hooks/useLinkParam';
 import {runtimeInstanceKey} from '@app/features/app/state/InstanceSnapshotStore';
 import {SignInLinkPage} from '@app/features/auth/components/pages/SignInLinkPage';
 import {AuthFloatingBackButton} from '@app/features/auth/flow/AuthFloatingBackButton';
@@ -13,6 +13,7 @@ import {DesktopHandoffMfaStep} from '@app/features/auth/flow/DesktopHandoffMfaSt
 import Authentication, {LoginState} from '@app/features/auth/state/Authentication';
 import {type AuthRuntimeTarget, useAuthRuntimeTarget} from '@app/features/auth/state/AuthRuntimeTarget';
 import {safeRedirectTarget} from '@app/features/auth/utils/SafeRedirect';
+import {isDesktopTabsAddAccountView} from '@app/features/desktop_tabs/state/DesktopTabsMode';
 import {
 	GO_BACK_DESCRIPTOR,
 	REGISTER_DESCRIPTOR,
@@ -20,20 +21,50 @@ import {
 } from '@app/features/i18n/utils/CommonMessageDescriptors';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import {useLocation} from '@app/features/platform/components/router/RouterReact';
-import {hasPurchaseIntent} from '@app/features/premium/state/PurchaseIntent';
+import {
+	type PurchasePlan,
+	peekPurchaseIntent,
+	planForCheckoutProduct,
+} from '@app/features/premium/state/PurchaseIntent';
 import {getPremiumProductName} from '@app/features/premium/utils/PremiumUtils';
 import {SteppedCarousel} from '@app/features/ui/stepped_carousel/SteppedCarousel';
 import {useFluxerDocumentTitle} from '@app/features/window/hooks/useFluxerDocumentTitle';
+import type {MessageDescriptor} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 
-const GET_PREMIUM_HEADING_DESCRIPTOR = msg({
-	message: 'Sign in or create an account to get {premiumProductName}',
+const PURCHASE_HEADING_DESCRIPTORS: Readonly<Record<PurchasePlan, MessageDescriptor>> = {
+	monthly: msg({
+		message: 'Sign in or create an account to get {premiumProductName} monthly',
+		comment:
+			'Heading of the sign-in screen when someone chose the monthly subscription on the website. premiumProductName is the subscription name.',
+	}),
+	yearly: msg({
+		message: 'Sign in or create an account to get {premiumProductName} yearly',
+		comment:
+			'Heading of the sign-in screen when someone chose the yearly subscription on the website. premiumProductName is the subscription name.',
+	}),
+	gift_1_month: msg({
+		message: 'Sign in or create an account to give 1 month of {premiumProductName}',
+		comment:
+			'Heading of the sign-in screen when someone chose to buy a 1 month gift on the website. premiumProductName is the subscription name.',
+	}),
+	gift_1_year: msg({
+		message: 'Sign in or create an account to give 1 year of {premiumProductName}',
+		comment:
+			'Heading of the sign-in screen when someone chose to buy a 1 year gift on the website. premiumProductName is the subscription name.',
+	}),
+};
+
+const CANCEL_ANY_TIME_DESCRIPTOR = msg({
+	message: 'Cancel any time in User settings.',
 	comment:
-		'Heading of the sign-in screen when someone came from a purchase button. premiumProductName is the subscription name.',
+		'Text under the sign-in heading when someone chose a subscription on the website. User settings is the name of the settings screen.',
 });
+
+const CHECKOUT_PATH_PREFIX = Routes.CHECKOUT.replace(':product', '');
 
 const SIGN_IN_LINK_HASH_PARAM = 'sign_in_link';
 
@@ -51,6 +82,17 @@ function resolveLoginRedirectPath(
 	const changedInstance =
 		initialSnapshot != null && snapshot != null && runtimeInstanceKey(initialSnapshot) !== runtimeInstanceKey(snapshot);
 	return changedInstance ? Routes.ME : (safeRedirect ?? Routes.ME);
+}
+
+function resolvePurchasePlan(safeRedirect: string | null): PurchasePlan | null {
+	if (safeRedirect?.startsWith(CHECKOUT_PATH_PREFIX)) {
+		const product = safeRedirect.slice(CHECKOUT_PATH_PREFIX.length).split(/[?#]/, 1)[0];
+		const plan = planForCheckoutProduct(product);
+		if (plan !== null) {
+			return plan;
+		}
+	}
+	return peekPurchaseIntent();
 }
 
 function resolveRegisterSearch(safeRedirect: string | null): Record<string, string> {
@@ -74,24 +116,22 @@ const LoginPage = observer(function LoginPage({onBackActionChange}: LoginPagePro
 	const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
 	const safeRedirect = safeRedirectTarget(params.get('redirect_to'));
 	const isHandoff = isHandoffRequest(params);
+	const purchasePlan = resolvePurchasePlan(safeRedirect);
+	const premiumProductName = getPremiumProductName();
 	return (
 		<AuthLoginLayout
 			redirectPath={resolveLoginRedirectPath(isHandoff, safeRedirect, runtimeTarget)}
 			inviteCode={null}
 			desktopHandoff={isHandoff}
 			excludeCurrentUser={false}
-			extraTopContent={null}
 			forgotPasswordAction={null}
 			showTitle={true}
-			title={
-				hasPurchaseIntent()
-					? i18n._(GET_PREMIUM_HEADING_DESCRIPTOR, {premiumProductName: getPremiumProductName()})
-					: null
-			}
+			title={purchasePlan === null ? null : i18n._(PURCHASE_HEADING_DESCRIPTORS[purchasePlan], {premiumProductName})}
+			subtitle={purchasePlan === 'monthly' || purchasePlan === 'yearly' ? i18n._(CANCEL_ANY_TIME_DESCRIPTOR) : null}
 			onLoginComplete={runtimeTarget.reset}
 			onBackActionChange={onBackActionChange}
 			completeLoginRedirectPath={Routes.ME}
-			startWithAddAccount={false}
+			startWithAddAccount={isDesktopTabsAddAccountView()}
 			runtimeTarget={runtimeTarget}
 			ssoRedirectPath={null}
 			suppressInlineBackButtons={true}
@@ -145,6 +185,7 @@ const LoginPageContainer = observer(() => {
 				step={loginState}
 				steps={LOGIN_PAGE_STEP_ORDER}
 				focusOnStepChange
+				crossfade
 				ariaLabel={i18n._(SIGN_IN_DESCRIPTOR)}
 				data-flx="auth.login-page.container-carousel"
 			>

@@ -10,17 +10,16 @@ import {
 } from '@app/features/auth/AuthMessageDescriptors';
 import * as AuthenticationCommands from '@app/features/auth/commands/AuthenticationCommands';
 import styles from '@app/features/auth/flow/AccountRestrictionScreen.module.css';
+import {AuthActions, AuthStep, authStepStyles} from '@app/features/auth/flow/AuthStep';
 import {useAuthPresentation} from '@app/features/auth/flow/useAuthPresentation';
 import {type StepTitleChangeHandler, useReportStepTitle} from '@app/features/auth/flow/useReportStepTitle';
 import type {AccountRestriction} from '@app/features/auth/state/AccountRestriction';
 import Authentication from '@app/features/auth/state/Authentication';
-import {AuthCardVariant} from '@app/features/auth/state/AuthLayoutContext';
 import {BACK_TO_SIGN_IN_DESCRIPTOR, TRY_AGAIN_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {getLocaleDirection} from '@app/features/i18n/utils/LocaleDirection';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import {useLocation} from '@app/features/platform/components/router/RouterReact';
 import {Button} from '@app/features/ui/button/Button';
-import {isMobileExperienceEnabled} from '@app/features/ui/utils/MobileExperience';
 import {getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
 import {getDateFormatter} from '@fluxer/date_utils/src/DateFormatterCache';
 import type {EnforcementNotice, NetworkBlock} from '@fluxer/schema/src/domains/auth/EnforcementNoticeSchemas';
@@ -54,6 +53,10 @@ const HOW_WE_DECIDED_DESCRIPTOR = msg({
 	message: 'How we decided',
 	comment: 'Heading on the account restriction screen above how the case reached the team and who decided it.',
 });
+const WHAT_YOU_CAN_DO_DESCRIPTOR = msg({
+	message: 'What you can do',
+	comment: 'Heading on the network blocked screen above what the person can do to get access.',
+});
 const HOW_TO_APPEAL_DESCRIPTOR = msg({
 	message: 'How to appeal',
 	comment: 'Heading on the account restriction screen above the appeal instructions.',
@@ -73,6 +76,16 @@ const RULE_DESCRIPTOR = msg({
 const NETWORK_BLOCK_ENDS_DESCRIPTOR = msg({
 	message: 'The block ends on {date}.',
 	comment: 'Line on the network blocked screen for a block with an end. date is a date and time.',
+});
+const LISTED_NETWORK_LEAD_DESCRIPTOR = msg({
+	message: "{productName} doesn't allow sign-ups or sign-ins from this network.",
+	comment:
+		'First sentence of the network blocked screen when the network is on a list of networks the instance does not accept. productName is the app name. Must read the same as the error message for this block.',
+});
+const LISTED_NETWORK_SWITCH_DESCRIPTOR = msg({
+	message: 'To use {productName}, connect from another network.',
+	comment:
+		'Second sentence of the network blocked screen when the network is on a list of networks the instance does not accept. productName is the app name.',
 });
 const MARKDOWN_LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
@@ -188,19 +201,36 @@ function Lines({
 	));
 }
 
-function ScreenRoot({children, footer}: {children: ReactNode; footer: ReactNode}) {
+function ScreenRoot({
+	title,
+	showTitle,
+	children,
+	action,
+	'data-flx': dataFlx,
+}: {
+	title: string;
+	showTitle: boolean;
+	children: ReactNode;
+	action: ReactNode;
+	'data-flx': string;
+}) {
 	const {i18n} = useLingui();
 	return (
-		<div
-			className={clsx(styles.container, styles.selectable, isMobileExperienceEnabled() && styles.surface)}
-			dir={getLocaleDirection(i18n.locale)}
-			data-flx="auth.flow.account-restriction-screen.root"
+		<AuthStep
+			title={title}
+			showTitle={showTitle}
+			single
+			foot={<AuthActions primary={action} data-flx={`${dataFlx}.actions`} />}
+			data-flx={dataFlx}
 		>
-			{children}
-			<div className={styles.footer} data-flx="auth.flow.account-restriction-screen.footer">
-				{footer}
+			<div
+				className={clsx(styles.container, styles.selectable)}
+				dir={getLocaleDirection(i18n.locale)}
+				data-flx="auth.flow.account-restriction-screen.root"
+			>
+				{children}
 			</div>
-		</div>
+		</AuthStep>
 	);
 }
 
@@ -217,22 +247,15 @@ function NoticeView({
 	const showWhy = notice.rule != null || notice.facts.length > 0 || notice.statement != null;
 	return (
 		<ScreenRoot
-			footer={
-				<Button
-					fitContainer
-					onClick={onBackToSignIn}
-					data-flx="auth.flow.account-restriction-screen.notice.button.back"
-				>
+			title={i18n._(resolveNoticeTitle(notice))}
+			showTitle={showTitle}
+			action={
+				<Button onClick={onBackToSignIn} data-flx="auth.flow.account-restriction-screen.notice.button.back">
 					{i18n._(BACK_TO_SIGN_IN_DESCRIPTOR)}
 				</Button>
 			}
 			data-flx="auth.flow.account-restriction-screen.notice-view.screen-root"
 		>
-			{showTitle ? (
-				<h1 className={styles.title} data-flx="auth.flow.account-restriction-screen.notice.title">
-					{i18n._(resolveNoticeTitle(notice))}
-				</h1>
-			) : null}
 			<Section
 				heading={i18n._(WHAT_HAPPENED_DESCRIPTOR)}
 				data-flx="auth.flow.account-restriction-screen.notice-view.section"
@@ -299,42 +322,103 @@ function NoticeView({
 	);
 }
 
-export function NetworkBlockDetails({block}: {block: NetworkBlock}) {
+function ListedNetworkDetails({block}: {block: NetworkBlock}) {
 	const {i18n} = useLingui();
+	const {appeal_email: email, product_name: productName} = block;
+	return (
+		<>
+			<p className={styles.text} data-flx="auth.flow.account-restriction-screen.listed-network-details.lead">
+				{i18n._(LISTED_NETWORK_LEAD_DESCRIPTOR, {productName})}
+			</p>
+			<p className={styles.text} data-flx="auth.flow.account-restriction-screen.listed-network-details.switch">
+				{i18n._(LISTED_NETWORK_SWITCH_DESCRIPTOR, {productName})}
+			</p>
+			{email == null ? null : (
+				<p className={styles.text} data-flx="auth.flow.account-restriction-screen.listed-network-details.help">
+					<Trans comment="Line on the network blocked screen when the network is on a list of networks the instance does not accept. The link is the support email address.">
+						If you need help, email{' '}
+						<ExternalLink
+							href={mailtoHref(email)}
+							data-flx="auth.flow.account-restriction-screen.listed-network-details.external-link"
+						>
+							{email}
+						</ExternalLink>
+						.
+					</Trans>
+				</p>
+			)}
+		</>
+	);
+}
+
+export function NetworkBlockDetails({block, listed}: {block: NetworkBlock; listed: boolean}) {
+	const {i18n} = useLingui();
+	if (listed) {
+		return (
+			<ListedNetworkDetails
+				block={block}
+				data-flx="auth.flow.account-restriction-screen.network-block-details.listed-network-details"
+			/>
+		);
+	}
 	const {appeal_email: email, ip_address: ip, reason, expires_at: expiresAt, product_name: productName} = block;
 	return (
 		<>
-			<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.lead">
-				{i18n._(reason == null ? NETWORK_BLOCK_LEAD_DESCRIPTOR : NETWORK_BLOCK_LEAD_WITH_REASON_DESCRIPTOR, {
-					productName,
-				})}
-			</p>
-			{reason == null ? null : (
-				<RuleLine rule={reason} data-flx="auth.flow.account-restriction-screen.network-block-details.rule-line" />
-			)}
-			{expiresAt == null ? null : (
-				<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.ends">
-					{i18n._(NETWORK_BLOCK_ENDS_DESCRIPTOR, {
-						date: `${getDateFormatter(getFormattingLocale(), {dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC'}).format(new Date(expiresAt))} UTC`,
+			<Section
+				heading={i18n._(WHAT_HAPPENED_DESCRIPTOR)}
+				data-flx="auth.flow.account-restriction-screen.network-block-details.what-happened"
+			>
+				<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.lead">
+					{i18n._(reason == null ? NETWORK_BLOCK_LEAD_DESCRIPTOR : NETWORK_BLOCK_LEAD_WITH_REASON_DESCRIPTOR, {
+						productName,
 					})}
 				</p>
-			)}
-			<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.shared">
-				{i18n._(SHARED_NETWORK_DESCRIPTOR)}
-			</p>
-			{email == null ? null : (
-				<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.appeal">
-					<Trans comment="Line on the network blocked screen. The link is the contact email address and ip is the blocked IP address.">
-						If you think this block is a mistake, email{' '}
-						<ExternalLink
-							href={mailtoHref(email)}
-							data-flx="auth.flow.account-restriction-screen.network-block-details.external-link"
-						>
-							{email}
-						</ExternalLink>{' '}
-						and include your IP address, {ip}.
-					</Trans>
+				{reason == null ? null : (
+					<RuleLine rule={reason} data-flx="auth.flow.account-restriction-screen.network-block-details.rule-line" />
+				)}
+				{expiresAt == null ? null : (
+					<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.ends">
+						{i18n._(NETWORK_BLOCK_ENDS_DESCRIPTOR, {
+							date: getDateFormatter(getFormattingLocale(), {dateStyle: 'long', timeZone: 'UTC'}).format(
+								new Date(expiresAt),
+							),
+						})}
+					</p>
+				)}
+			</Section>
+			<Section
+				heading={i18n._(WHAT_YOU_CAN_DO_DESCRIPTOR)}
+				data-flx="auth.flow.account-restriction-screen.network-block-details.what-you-can-do"
+			>
+				<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.shared">
+					{i18n._(SHARED_NETWORK_DESCRIPTOR)}
 				</p>
+			</Section>
+			{email == null ? null : (
+				<Section
+					heading={i18n._(HOW_TO_APPEAL_DESCRIPTOR)}
+					data-flx="auth.flow.account-restriction-screen.network-block-details.how-to-appeal"
+				>
+					<p className={styles.text} data-flx="auth.flow.account-restriction-screen.network-block-details.appeal">
+						<Trans comment="Line on the network blocked screen. The link is the contact email address and ip is the blocked IP address.">
+							If you think this block is a mistake, email{' '}
+							<ExternalLink
+								href={mailtoHref(email)}
+								data-flx="auth.flow.account-restriction-screen.network-block-details.external-link"
+							>
+								{email}
+							</ExternalLink>{' '}
+							and include your IP address,{' '}
+							<span
+								className={authStepStyles.nowrap}
+								data-flx="auth.flow.account-restriction-screen.network-block-details.span"
+							>
+								{ip}
+							</span>
+							.
+						</Trans>
+					</p>
+				</Section>
 			)}
 		</>
 	);
@@ -354,7 +438,7 @@ export function AccountRestrictionScreen({
 	onStepTitleChange = null,
 }: AccountRestrictionScreenProps) {
 	const {i18n} = useLingui();
-	useAuthPresentation({variant: AuthCardVariant.STANDARD});
+	useAuthPresentation({});
 	useReportStepTitle(
 		onStepTitleChange,
 		i18n._(restriction.type === 'notice' ? resolveNoticeTitle(restriction.notice) : NETWORK_BLOCKED_DESCRIPTOR),
@@ -372,24 +456,18 @@ export function AccountRestrictionScreen({
 	}
 	return (
 		<ScreenRoot
-			footer={
-				<Button
-					fitContainer
-					onClick={onTryAgain}
-					data-flx="auth.flow.account-restriction-screen.network-blocked.button"
-				>
+			title={i18n._(NETWORK_BLOCKED_DESCRIPTOR)}
+			showTitle={showTitle}
+			action={
+				<Button onClick={onTryAgain} data-flx="auth.flow.account-restriction-screen.network-blocked.button">
 					{i18n._(TRY_AGAIN_DESCRIPTOR)}
 				</Button>
 			}
 			data-flx="auth.flow.account-restriction-screen.network-blocked"
 		>
-			{showTitle ? (
-				<h1 className={styles.title} data-flx="auth.flow.account-restriction-screen.network-blocked.title">
-					{i18n._(NETWORK_BLOCKED_DESCRIPTOR)}
-				</h1>
-			) : null}
 			<NetworkBlockDetails
 				block={restriction.block}
+				listed={restriction.listed}
 				data-flx="auth.flow.account-restriction-screen.network-block-details"
 			/>
 		</ScreenRoot>

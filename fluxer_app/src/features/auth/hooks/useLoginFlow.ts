@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {Routes} from '@app/app/Routes';
-import {resolveDomainMigrationSide} from '@app/features/app/domain_migration/DomainMigrationCore';
+import {readDomainMigrationSide} from '@app/features/app/domain_migration/DomainMigrationBrowser';
 import {type RuntimeConfigSnapshot, runtimeInstanceKey} from '@app/features/app/state/InstanceSnapshotStore';
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {resolveSnapshotInstanceDomain} from '@app/features/auth/AccountDisplayUtils';
 import * as AuthenticationCommands from '@app/features/auth/commands/AuthenticationCommands';
+import {useAuthRateLimit} from '@app/features/auth/flow/AuthFormStatus';
 import {
 	CONNECTING_TO_INSTANCE_DESCRIPTOR,
 	INSTANCE_CONNECT_FAILED_DESCRIPTOR,
 } from '@app/features/auth/flow/instance_selector/InstanceDiscoveryFailure';
 import {getAuthErrorMessage, useAuthForm} from '@app/features/auth/hooks/useAuthForm';
+import {resolvePasskeyMoveRelyingParties} from '@app/features/auth/PasskeyAvailability';
 import {
 	isPasskeyCeremonyDismissed,
 	runPasskeyBridgeNativeLogin,
@@ -35,8 +37,12 @@ import {
 	type MfaChallenge,
 	toLoginSuccessPayload,
 } from '@app/features/auth/state/AuthFlow';
-import {loginIdentifierField} from '@app/features/auth/utils/AccountSignInIdentifier';
-import {describePasskeyError, describePasskeyPromptEnded} from '@app/features/auth/utils/PasskeyErrorMessages';
+import {loginHandleHasTag, loginIdentifierField} from '@app/features/auth/utils/AccountSignInIdentifier';
+import {
+	describePasskeyError,
+	describePasskeyPhoneOptionMissing,
+	describePasskeyPromptEnded,
+} from '@app/features/auth/utils/PasskeyErrorMessages';
 import {isPasskeyCeremonyAborted} from '@app/features/auth/utils/PasskeyFailure';
 import * as WebAuthnUtils from '@app/features/auth/utils/WebAuthnUtils';
 import {
@@ -51,8 +57,6 @@ import {Platform} from '@app/features/platform/types/Platform';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import {isDesktop} from '@app/features/ui/utils/NativeUtils';
-import {PASSKEY_MIGRATION_RP_ID} from '@fluxer/constants/src/PasskeyConstants';
-import {isOfficialInstanceHost} from '@fluxer/instance_bootstrap/src/OfficialInstance';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
 import {browserSupportsWebAuthn} from '@simplewebauthn/browser';
@@ -61,8 +65,6 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 const logger = Logger.create('useLoginFlow');
 
 const LOGIN_CONNECTING_STATUS_DELAY_MS = 1500;
-
-const PASSKEY_LEGACY_RP_ID = 'fluxer.app';
 
 const PASSKEY_UNAVAILABLE_DESCRIPTOR = msg({
 	message: 'Passkey sign-in is unavailable here.',
@@ -141,22 +143,23 @@ async function performDiscoverablePasskeyCeremony(runtimeSnapshot: RuntimeConfig
 	return {options, credential};
 }
 
-async function performOfficialAwarePasskeyCeremony(runtimeSnapshot: RuntimeConfigSnapshot) {
-	if (!Platform.isElectron || !isOfficialInstanceHost(runtimeSnapshot.webAppEndpoint)) {
+async function performMoveAwarePasskeyCeremony(runtimeSnapshot: RuntimeConfigSnapshot) {
+	const relyingParties = resolvePasskeyMoveRelyingParties(runtimeSnapshot);
+	if (!Platform.isElectron || relyingParties === null) {
 		return performDiscoverablePasskeyCeremony(runtimeSnapshot);
 	}
 	try {
-		return await performDiscoverablePasskeyCeremony(runtimeSnapshot, PASSKEY_MIGRATION_RP_ID);
+		return await performDiscoverablePasskeyCeremony(runtimeSnapshot, relyingParties.migrationRpId);
 	} catch (error) {
 		if (!(error instanceof Error) || error.name !== 'NotAllowedError') {
 			throw error;
 		}
-		return performDiscoverablePasskeyCeremony(runtimeSnapshot, PASSKEY_LEGACY_RP_ID);
+		return performDiscoverablePasskeyCeremony(runtimeSnapshot, relyingParties.legacyRpId);
 	}
 }
 
 function resolveLegacyPasskeyHost(): string | null {
-	const side = resolveDomainMigrationSide(window.location.origin);
+	const side = readDomainMigrationSide();
 	return side?.role === 'target' ? new URL(side.source).host : null;
 }
 
@@ -226,6 +229,7 @@ export function useLoginFormController({
 	}, []);
 	useEffect(() => clearConnectingStatus, [clearConnectingStatus]);
 	const identifierField = loginIdentifierField(runtimeSnapshot);
+	const identifierHasTag = loginHandleHasTag(runtimeSnapshot);
 	const {form, isLoading, fieldErrors, error} = useAuthForm({
 		initialValues: {[identifierField]: '', password: ''},
 		onSubmit: async (values) => {
@@ -273,7 +277,7 @@ export function useLoginFormController({
 					ToastCommands.error(i18n._(PASSKEY_UNAVAILABLE_DESCRIPTOR));
 					return;
 				}
-				const ceremony = await performOfficialAwarePasskeyCeremony(requestRuntimeSnapshot).catch((error: unknown) => {
+				const ceremony = await performMoveAwarePasskeyCeremony(requestRuntimeSnapshot).catch((error: unknown) => {
 					if (migrationOrigin && isPasskeyCeremonyDismissed(error)) {
 						return null;
 					}
@@ -315,6 +319,10 @@ export function useLoginFormController({
 			if (isPasskeyCeremonyAborted(err)) {
 				return;
 			}
+			if (err instanceof Error && err.name === 'NotAllowedError' && !(await WebAuthnUtils.supportsPhonePasskeys())) {
+				ToastCommands.error(describePasskeyPhoneOptionMissing(i18n));
+				return;
+			}
 			ToastCommands.error(describePasskeyError(i18n, err, null) ?? i18n._(COULDN_T_VERIFY_WITH_PASSKEY_DESCRIPTOR));
 		} finally {
 			if (!navigating) {
@@ -343,6 +351,7 @@ export function useLoginFormController({
 	return {
 		form,
 		identifierField,
+		identifierHasTag,
 		isLoading,
 		fieldErrors,
 		error,
@@ -455,20 +464,28 @@ export function useMfaController({ticket, methods, inviteCode, onLoginSuccess}: 
 	const {i18n} = useLingui();
 	const [isWebAuthnLoading, setIsWebAuthnLoading] = useState(false);
 	const preferLegacyRef = useRef(false);
-	const {form, isLoading, fieldErrors} = useAuthForm({
+	const rateLimit = useAuthRateLimit();
+	const {form, isLoading, fieldErrors, error} = useAuthForm({
 		initialValues: {code: ''},
+		rateLimitAsFormError: true,
 		onSubmit: async (values) => {
 			if (!methods.totp && !methods.backupCodes) {
 				return;
 			}
 			const normalizedCode = values.code.replace(/[\s-]/g, '');
-			const response = await loginWithMfaCode({
-				code: normalizedCode,
-				ticket,
-				inviteCode,
-				runtimeSnapshot: currentMfaRuntimeSnapshot(),
-			});
-			await onLoginSuccess?.(response);
+			try {
+				const response = await loginWithMfaCode({
+					code: normalizedCode,
+					ticket,
+					inviteCode,
+					runtimeSnapshot: currentMfaRuntimeSnapshot(),
+				});
+				await onLoginSuccess?.(response);
+			} catch (caught) {
+				if (rateLimit.absorb(caught)) return false;
+				throw caught;
+			}
+			return undefined;
 		},
 		firstFieldName: 'code',
 		redirectPath: undefined,
@@ -538,8 +555,10 @@ export function useMfaController({ticket, methods, inviteCode, onLoginSuccess}: 
 		form,
 		isLoading,
 		fieldErrors,
+		error,
 		handleWebAuthn,
 		isWebAuthnLoading,
 		supports,
+		rateLimit,
 	};
 }

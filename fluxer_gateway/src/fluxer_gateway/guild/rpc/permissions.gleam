@@ -15,6 +15,7 @@ import fluxer_gateway/guild/rpc/infra
 import fluxer_gateway/guild/rpc/params.{type Params} as rpc_params
 import fluxer_gateway/perms
 import fluxer_gateway/perms/query as perms_query
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -83,15 +84,13 @@ fn live_view_attempt(
 ) -> Result(a, e) {
   use view <- result.try(infra.view(guild) |> result.map_error(view_error))
   let reply = answer(view)
-  case read_model.is_live(view), left <= 1 {
-    True, _ -> reply
-    False, True ->
-      case read_model.is_owned(view) {
-        True -> reply
-        False -> Error(stale)
-      }
-    False, False ->
-      live_view_attempt(guild, stale, view_error, answer, left - 1)
+  use <- bool.guard(read_model.is_live(view), reply)
+  use <- bool.lazy_guard(left > 1, fn() {
+    live_view_attempt(guild, stale, view_error, answer, left - 1)
+  })
+  case read_model.is_owned(view) {
+    True -> reply
+    False -> Error(stale)
   }
 }
 

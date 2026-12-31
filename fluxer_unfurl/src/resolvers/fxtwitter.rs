@@ -2,23 +2,26 @@
 
 use super::default_helpers::format_timestamp;
 use super::{ResolveContext, Resolver, ResolverResult};
+use crate::html_parser::PageMetadata;
 use crate::http_fetch;
+use crate::media_proxy::EMBED_MEDIA_FLAG_IS_ANIMATED;
 use crate::text_limits;
 use crate::types::{EmbedAuthor, EmbedFooter, EmbedMedia, MessageEmbed};
+use fluxer_markdown_parser::escape_markdown;
+use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::LazyLock;
 use std::time::Duration;
 use url::Url;
 
 const FXTWITTER_COLOR: u32 = 0x6364FF;
-const FXTWITTER_FOOTER_TEXT: &str = "FxTwitter";
-const FXTWITTER_FOOTER_ICON: &str = "https://assets.fxembed.com/logos/fxtwitter64.png";
 const FXTWITTER_API_BASE: &str = "https://api.fxtwitter.com";
 const API_MAX_BYTES: usize = 512 * 1024;
 const API_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_GALLERY_IMAGES: usize = 10;
+const MAX_GALLERY_IMAGES: usize = 20;
 
 const FXTWITTER_HOSTS: &[&str] = &["fxtwitter.com", "fixupx.com", "twittpr.com", "xfixup.com"];
 const DIRECT_MEDIA_EXTENSIONS: &[&str] = &["mp4", "png", "jpg", "jpeg", "gif", "gifv"];
@@ -29,6 +32,38 @@ const EMOJI_LIKE: &str = "\u{2764}\u{FE0F}";
 const EMOJI_VIEWS: &str = "\u{1F441}\u{FE0F}";
 const STAT_SEP: &str = "\u{2002}";
 const QUOTE_EMPTY_LINE: &str = "> \u{FE00}";
+
+static FXSTATUS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^https?://[A-Za-z0-9-]+\.[A-Za-z0-9]+/[A-Za-z0-9_]{3,15}/status/[0-9]{1,20}($|[/?#])",
+    )
+    .unwrap()
+});
+
+pub(super) async fn resolve_mirror(
+    ctx: &ResolveContext<'_>,
+    page: &PageMetadata,
+) -> Option<ResolverResult> {
+    let url = page
+        .canonical_url
+        .as_deref()
+        .and_then(|value| Url::parse(value).ok())?;
+    if !url
+        .host_str()
+        .is_some_and(|host| matches!(host, "x.com" | "twitter.com"))
+        || !FXSTATUS_REGEX.is_match(ctx.original_url.as_ref())
+    {
+        return None;
+    }
+
+    let request = parse_status_request(&ctx.original_url)?;
+    let branding = build_api_branding(&ctx.original_url, Some(page));
+
+    resolve_status(ctx, &request, &branding)
+        .await
+        .ok()
+        .filter(|result| !result.embeds.is_empty())
+}
 
 pub struct FxTwitterResolver;
 
@@ -45,7 +80,8 @@ impl Resolver for FxTwitterResolver {
             let Some(request) = parse_status_request(&ctx.original_url) else {
                 return Ok(ResolverResult { embeds: vec![] });
             };
-            resolve_status(ctx, &request).await
+            let branding = build_api_branding(&ctx.original_url, None);
+            resolve_status(ctx, &request, &branding).await
         })
     }
 }
@@ -70,6 +106,11 @@ fn fxtwitter_host_prefixes(host: Option<&str>) -> Option<Vec<String>> {
             .map(str::to_owned)
             .collect(),
     )
+}
+
+struct Branding {
+    text: String,
+    icon_url: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -162,6 +203,41 @@ fn parse_status_request(url: &Url) -> Option<FxStatusRequest> {
         direct_media_name: query_name.or(parsed_id.direct_media_name),
         flags,
     })
+}
+
+fn build_api_branding(url: &Url, page: Option<&PageMetadata>) -> Branding {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let is = |domains: &[&str]| domains.contains(&host.as_str());
+
+    let default = Branding {
+        text: "FxTwitter".to_owned(),
+        icon_url: "https://assets.fxembed.com/logos/fxtwitter64.png".to_owned(),
+    };
+
+    if is(&["fixupx.com", "xfixup.com"]) {
+        return Branding {
+            text: "FixupX".to_owned(),
+            icon_url: "https://assets.fxembed.com/logos/fixupx64.png".to_owned(),
+        };
+    }
+
+    if is(&["fxtwitter.com", "twittpr.com"]) {
+        return default;
+    }
+
+    let Some(page) = page else {
+        return default;
+    };
+
+    Branding {
+        text: page
+            .og
+            .site_name
+            .as_deref()
+            .unwrap_or(&default.text)
+            .to_owned(),
+        icon_url: page.icon.as_deref().unwrap_or(&default.icon_url).to_owned(),
+    }
 }
 
 fn flags_from_host(url: &Url) -> FxUrlFlags {
@@ -386,6 +462,8 @@ impl FxMosaicPhoto {
 
 #[derive(Debug, Deserialize)]
 struct FxVideo {
+    #[serde(rename = "type")]
+    item_type: Option<String>,
     url: Option<String>,
     thumbnail_url: Option<String>,
     width: Option<u32>,
@@ -406,20 +484,22 @@ enum MediaChoice<'a> {
         width: Option<u32>,
         height: Option<u32>,
         duration: Option<f64>,
+        animated: bool,
     },
 }
 
 async fn resolve_status(
     ctx: &ResolveContext<'_>,
     request: &FxStatusRequest,
+    branding: &Branding,
 ) -> anyhow::Result<ResolverResult> {
     let api_url = fxtwitter_api_url(request);
-    let result =
-        http_fetch::fetch_url(&ctx.http_client, &api_url, API_MAX_BYTES, API_TIMEOUT).await?;
-    if result.status != 200 {
+    let Some(body) =
+        http_fetch::fetch_api_body(&ctx.http_client, &api_url, API_MAX_BYTES, API_TIMEOUT).await?
+    else {
         return Ok(ResolverResult { embeds: vec![] });
-    }
-    let Ok(response) = serde_json::from_slice::<FxResponse>(&result.bytes) else {
+    };
+    let Ok(response) = serde_json::from_slice::<FxResponse>(&body) else {
         return Ok(ResolverResult { embeds: vec![] });
     };
     let Some(tweet) = response.tweet else {
@@ -441,7 +521,7 @@ async fn resolve_status(
         embed.color = Some(FXTWITTER_COLOR);
         embed.description = Some(build_description(&tweet));
         embed.timestamp = tweet.created_timestamp.and_then(format_timestamp);
-        embed.footer = Some(build_fxtwitter_footer(ctx));
+        embed.footer = Some(build_fxtwitter_footer(ctx, branding));
     }
 
     if let Some(author) = tweet.author.as_ref() {
@@ -469,11 +549,11 @@ async fn resolve_status(
     Ok(ResolverResult { embeds })
 }
 
-fn build_fxtwitter_footer(ctx: &ResolveContext<'_>) -> EmbedFooter {
+fn build_fxtwitter_footer(ctx: &ResolveContext<'_>, branding: &Branding) -> EmbedFooter {
     EmbedFooter {
-        text: FXTWITTER_FOOTER_TEXT.to_owned(),
-        icon_url: Some(FXTWITTER_FOOTER_ICON.to_owned()),
-        proxy_icon_url: ctx.media_proxy.external_proxy_url(FXTWITTER_FOOTER_ICON),
+        text: branding.text.to_owned(),
+        icon_url: Some(branding.icon_url.to_owned()),
+        proxy_icon_url: ctx.media_proxy.external_proxy_url(&branding.icon_url),
     }
 }
 
@@ -548,11 +628,20 @@ async fn build_direct_media_embed_for_choice(
             width,
             height,
             duration,
+            animated,
         } => {
-            let (thumbnail, video) =
-                build_video_pair_from_parts(ctx, url, thumbnail_url, width, height, duration).await;
+            let (thumbnail, video) = build_video_pair_from_parts(
+                ctx,
+                url,
+                thumbnail_url,
+                width,
+                height,
+                duration,
+                animated,
+            )
+            .await;
             let video = video?;
-            let mut embed = MessageEmbed::new("video");
+            let mut embed = MessageEmbed::new(if animated { "gifv" } else { "video" });
             embed.url = video.url.clone();
             embed.thumbnail = thumbnail;
             embed.video = Some(video);
@@ -626,9 +715,18 @@ async fn apply_media_choice(
             width,
             height,
             duration,
+            animated,
         } => {
-            let (thumbnail, video_media) =
-                build_video_pair_from_parts(ctx, url, thumbnail_url, width, height, duration).await;
+            let (thumbnail, video_media) = build_video_pair_from_parts(
+                ctx,
+                url,
+                thumbnail_url,
+                width,
+                height,
+                duration,
+                animated,
+            )
+            .await;
             embed.thumbnail = thumbnail;
             embed.video = video_media;
             embed.video.is_some()
@@ -711,13 +809,14 @@ fn video_choice(video: &FxVideo) -> Option<MediaChoice<'_>> {
         width: video.width,
         height: video.height,
         duration: video.duration,
+        animated: is_gif_type(video.item_type.as_deref()),
     })
 }
 
 fn media_item_choice(item: &FxMediaItem) -> Option<MediaChoice<'_>> {
-    let item_type = item.item_type.as_deref().unwrap_or_default();
-    let is_video = item_type == "video"
-        || (item_type == "gif" && (item.thumbnail_url.is_some() || item.duration.is_some()))
+    let animated = is_gif_type(item.item_type.as_deref());
+    let is_video = animated
+        || item.item_type.as_deref() == Some("video")
         || item.thumbnail_url.is_some()
         || item.duration.is_some();
 
@@ -728,6 +827,7 @@ fn media_item_choice(item: &FxMediaItem) -> Option<MediaChoice<'_>> {
             width: item.width,
             height: item.height,
             duration: item.duration,
+            animated,
         });
     }
 
@@ -741,6 +841,10 @@ fn media_item_choice(item: &FxMediaItem) -> Option<MediaChoice<'_>> {
         width: item.width,
         height: item.height,
     })
+}
+
+fn is_gif_type(item_type: Option<&str>) -> bool {
+    item_type == Some("gif")
 }
 
 async fn build_photo_media(ctx: &ResolveContext<'_>, photo: &FxPhoto) -> Option<EmbedMedia> {
@@ -775,6 +879,7 @@ async fn build_video_pair(
         video.width,
         video.height,
         video.duration,
+        is_gif_type(video.item_type.as_deref()),
     )
     .await
 }
@@ -786,6 +891,7 @@ async fn build_video_pair_from_parts(
     width: Option<u32>,
     height: Option<u32>,
     duration: Option<f64>,
+    animated: bool,
 ) -> (Option<EmbedMedia>, Option<EmbedMedia>) {
     let nsfw = crate::media_proxy::MediaProxyClient::nsfw_mode_str(ctx.nsfw_mode);
 
@@ -807,12 +913,18 @@ async fn build_video_pair_from_parts(
     let Ok(meta) = ctx.media_proxy.get_metadata(video_url, nsfw).await else {
         return (thumbnail, None);
     };
+    let base = meta.to_embed_media(video_url);
     let video_media = EmbedMedia {
         proxy_url: ctx.media_proxy.external_proxy_url(video_url),
         width: width.or(meta.width),
         height: height.or(meta.height),
         duration: duration.or(meta.duration).map(|duration| duration as u32),
-        ..meta.to_embed_media(video_url)
+        flags: if animated {
+            base.flags | EMBED_MEDIA_FLAG_IS_ANIMATED
+        } else {
+            base.flags
+        },
+        ..base
     };
     (thumbnail, Some(video_media))
 }
@@ -987,18 +1099,4 @@ fn linkify_url(url: &str) -> String {
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(url);
     format!("[{label}]({url})")
-}
-
-fn escape_markdown(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if matches!(
-            ch,
-            '\\' | '*' | '_' | '~' | '`' | '|' | '>' | '[' | ']' | '(' | ')' | '.'
-        ) {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
 }

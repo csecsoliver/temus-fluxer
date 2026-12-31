@@ -11,7 +11,7 @@ import fluxer_gateway/core/clock
 import fluxer_gateway/core/error.{type Unavailable, Unavailable}
 import fluxer_gateway/core/guild.{
   type JoinReply, type JoinRequest, JoinNotEligible, JoinRequest,
-  JoinUnavailable, NotMember,
+  JoinUnavailable, UnknownGuild,
 } as core_guild
 import fluxer_gateway/core/id.{type GuildId}
 import fluxer_gateway/core/node
@@ -36,6 +36,7 @@ import fluxer_gateway/guild/sessions.{type Sessions} as guild_sessions
 import fluxer_gateway/threads/store.{type Handoff}
 import fluxer_gateway/util/spawn
 import fluxer_gateway/voice/guild_handler.{type GuildVoice}
+import fluxer_gateway/voice/stage/model.{type StageState}
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Subject}
 import gleam/int
@@ -492,22 +493,17 @@ fn classify(state: State) -> Classified {
             ownership.Owned -> {
               let now = ownership.served_epoch(guild)
               case
-                ownership.lapsed(served_epoch(state.served, key, handle), now)
+                ownership.lapsed(served_epoch(state.served, key, handle), now),
+                now
               {
-                True ->
+                True, _ ->
                   Classified(..acc, lapsed: [#(key, handle), ..acc.lapsed])
-                False ->
-                  case now {
-                    Ok(current) ->
-                      Classified(
-                        ..acc,
-                        served: dict.insert(acc.served, key, #(
-                          handle.pid,
-                          current,
-                        )),
-                      )
-                    Error(Nil) -> acc
-                  }
+                False, Ok(current) ->
+                  Classified(
+                    ..acc,
+                    served: dict.insert(acc.served, key, #(handle.pid, current)),
+                  )
+                False, Error(Nil) -> acc
               }
             }
           }
@@ -947,12 +943,12 @@ fn load_and_start(
     Ok(permit) -> {
       let began = clock.monotonic_ms()
       let loaded =
-        fetch.load(guild, clock.deadline_in(fetch.fetch_timeout_ms()))
+        fetch.load_cold(guild, clock.deadline_in(fetch.fetch_timeout_ms()))
       guild_metrics.loaded(result.is_ok(loaded), clock.monotonic_ms() - began)
       let result = case loaded {
         Error(error) -> Error(FetchFailed(error))
         Ok(found) ->
-          spawn_guild(index, guild, found, None, None, rejoining, None)
+          spawn_guild(index, guild, found, None, None, rejoining, None, None)
       }
       start_gate.release_guild_start(permit)
       result
@@ -968,10 +964,19 @@ fn spawn_guild(
   voice: Option(GuildVoice),
   rejoining: List(SessionId),
   arriving: Option(Sessions),
+  stage: Option(StageState),
 ) -> Result(Handle, StartFailure) {
   factory_supervisor.start_child(
     factory_supervisor.get_by_name(factory_name(index)),
-    server.StartArgs(guild:, loaded:, threads:, voice:, rejoining:, arriving:),
+    server.StartArgs(
+      guild:,
+      loaded:,
+      threads:,
+      voice:,
+      rejoining:,
+      arriving:,
+      stage:,
+    ),
   )
   |> result.map(fn(started) { started.data })
   |> result.replace_error(InitFailed)
@@ -1080,6 +1085,7 @@ fn install_arriving(
                   Some(tail.voice),
                   [],
                   Some(option.unwrap(tail.table, guild_sessions.new())),
+                  Some(guild_codec.whole_stage(tail.stage)),
                 )
             }),
           )
@@ -1240,6 +1246,7 @@ fn launch_transfer(
             Some(moved.voice),
             list.map(moved.sessions, fn(ref) { ref.id }),
             None,
+            Some(moved.stage),
           ),
         ),
       )
@@ -1313,7 +1320,7 @@ fn started(
           log_failure(guild, failure)
           decline(origin)
           case is_unknown_guild(failure) {
-            True -> drop_waiters(waiters, retry_after(failure))
+            True -> refuse_unknown(waiters, retry_after(failure))
             False -> fail_waiters(waiters, retry_after(failure))
           }
           state
@@ -1350,11 +1357,11 @@ fn is_unknown_guild(failure: StartFailure) -> Bool {
   }
 }
 
-fn drop_waiters(waiters: List(Waiter), retry: Int) -> Nil {
+fn refuse_unknown(waiters: List(Waiter), retry: Int) -> Nil {
   list.each(list.reverse(waiters), fn(waiter) {
     case waiter {
       WantsJoin(request, reply, _) ->
-        process.send(reply, NotMember(request.attempt))
+        process.send(reply, UnknownGuild(request.attempt))
       _ -> serve(waiter, Error(Unavailable(retry_after_ms: retry)))
     }
   })

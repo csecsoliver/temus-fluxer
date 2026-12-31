@@ -23,6 +23,7 @@ import {
 	ModulePackageInstallerReportType,
 	ModulePackageInstallPhase,
 } from '@electron/main/ModulePackageInstaller';
+import {ModuleRolloutGate} from '@electron/main/ModuleRollout';
 import {
 	MODULE_BOOT_ATTEMPT_ROLLBACK_THRESHOLD,
 	type ModuleLaunchAttempt,
@@ -324,6 +325,7 @@ export class ModuleUpdater {
 	private readonly manifestRepository: ModuleManifestRepository;
 	private readonly planner: ModuleUpdatePlanner;
 	private readonly packageInstaller: ModulePackageInstaller;
+	private readonly rolloutGate: ModuleRolloutGate;
 	private readonly onState: (state: ModuleUpdaterSplashState) => void;
 	private readonly reporter: (report: ModuleUpdaterReport) => void;
 	private readonly sleep: (ms: number) => Promise<void>;
@@ -404,6 +406,7 @@ export class ModuleUpdater {
 			},
 			report: (report) => this.handlePackageInstallerReport(report),
 		});
+		this.rolloutGate = new ModuleRolloutGate(this.store.root, () => this.now());
 		this.floorEnforced = this.platform !== 'linux';
 		this.lastState = {
 			status: ModuleUpdaterStatus.CHECKING,
@@ -751,7 +754,7 @@ export class ModuleUpdater {
 		return result;
 	}
 
-	public async checkForUpdate(): Promise<DesktopUpdateProbe> {
+	public async checkForUpdate({manual = false}: {readonly manual?: boolean} = {}): Promise<DesktopUpdateProbe> {
 		this.store.beginValidationPass();
 		const [manifest, feedLatest] = await Promise.all([
 			this.fetchFreshManifest(ModuleManifestObservationMode.READ_ONLY),
@@ -770,6 +773,9 @@ export class ModuleUpdater {
 				? feedLatest
 				: manifest.shell.latestVersion;
 		const shellLatestVersion = shellLatest.source;
+		if (!manual && !(await this.rolloutGate.admits(manifest))) {
+			return {shellLatestVersion, shellNewer: false, modulesChanged: false};
+		}
 		const shellNewer = compareModuleVersions(shellLatest, this.shellVersion) > 0;
 		return {
 			shellLatestVersion,
@@ -829,20 +835,20 @@ export class ModuleUpdater {
 						staged_at: current != null && sameStagedTarget(current, modules, manifest) ? current.staged_at : this.now(),
 					};
 		if (
-			this.recordedManifestSha256 === observation.manifestSha256 &&
-			(staged == null ? current == null : current != null && sameStagedTarget(current, modules, manifest))
+			this.recordedManifestSha256 !== observation.manifestSha256 ||
+			(staged == null ? current != null : current == null || !sameStagedTarget(current, modules, manifest))
 		) {
-			return current != null;
+			await this.manifestRepository.persist(document);
+			await this.store.recordStaged({
+				staged,
+				etag: document.etag,
+				fetchedAt: new Date(this.now()).toISOString(),
+				manifest: observation,
+				advertised: advertisedModules(manifest),
+			});
+			this.recordedManifestSha256 = observation.manifestSha256;
 		}
-		await this.manifestRepository.persist(document);
-		await this.store.recordStaged({
-			staged,
-			etag: document.etag,
-			fetchedAt: new Date(this.now()).toISOString(),
-			manifest: observation,
-			advertised: advertisedModules(manifest),
-		});
-		this.recordedManifestSha256 = observation.manifestSha256;
+		await this.store.collectGarbage();
 		return this.store.getStaged() != null;
 	}
 
@@ -911,7 +917,7 @@ export class ModuleUpdater {
 		if (!(await this.store.markLaunchAttemptSucceeded(attempt))) {
 			return;
 		}
-		await this.store.collectGarbage({now: this.now()});
+		await this.store.collectGarbage();
 	}
 
 	private async launchIfAtFloor(): Promise<ModuleUpdaterOutcome> {

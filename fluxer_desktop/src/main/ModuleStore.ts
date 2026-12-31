@@ -40,7 +40,6 @@ const MODULE_PACKAGE_FILE_EXTENSION = '.br';
 const MODULE_PARTIAL_PACKAGE_FILE_EXTENSION = '.partial';
 const MODULE_INCOMING_STORE_PREFIX = '.incoming-';
 const MODULE_REPLACED_STORE_PREFIX = '.replaced-';
-const MODULE_PACKAGE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const MODULE_BOOT_ATTEMPT_ROLLBACK_THRESHOLD = 2;
 
 const MODULE_STATE_MAX_BYTES = 4 * 1024 * 1024;
@@ -130,13 +129,6 @@ class ModuleStoreFloorUnsatisfiedError extends ModuleStoreError {
 	public constructor(modules: ReadonlyArray<string>) {
 		super(`refusing to persist a floor that no installed module set satisfies for ${modules.join(', ')}`);
 		this.name = 'ModuleStoreFloorUnsatisfiedError';
-	}
-}
-
-class ModuleStoreGarbageCollectionOrderError extends ModuleStoreError {
-	public constructor() {
-		super('module garbage collection ran before a successful launch');
-		this.name = 'ModuleStoreGarbageCollectionOrderError';
 	}
 }
 
@@ -290,6 +282,15 @@ async function removeTree(target: string): Promise<void> {
 	}
 }
 
+async function tryRemoveTree(target: string): Promise<boolean> {
+	try {
+		await fs.rm(target, removeOptions());
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function renameAside(directory: string, aside: string): Promise<boolean> {
 	try {
 		await renameWithRetry(directory, aside);
@@ -388,15 +389,6 @@ async function makeInstallationDurable(directory: string, stamps: InstalledFileS
 	await fsyncTree(directory);
 	if (stamps != null) {
 		await writeInstalledFileStamps(directory, stamps.manifestSha256, stamps.files);
-	}
-}
-
-async function modifiedAt(target: string): Promise<number | null> {
-	try {
-		const stats = await fs.stat(target);
-		return stats.mtimeMs;
-	} catch {
-		return null;
 	}
 }
 
@@ -1221,6 +1213,7 @@ export class ModuleStore {
 	private convergingShellVersion: string | null = null;
 	private unreadableStatePath: string | null = null;
 	private launchSucceeded = false;
+	private launchedModules: Readonly<Record<string, string>> = {};
 	private activeLaunchAttempt: ModuleLaunchAttempt | null = null;
 	private readonly installCoordinator = new ModuleInstallCoordinator<ModuleInstallation>();
 	private readonly installationsAwaitingCommit = new Set<string>();
@@ -1408,7 +1401,11 @@ export class ModuleStore {
 			if (!cached) {
 				await this.downloadPackage(moduleName, sha256, packagePath, download);
 			}
-			return await this.withStoreTreeLock(() => this.publishInstallation(moduleName, sha256, packagePath, cached));
+			const installation = await this.withStoreTreeLock(() =>
+				this.publishInstallation(moduleName, sha256, packagePath, cached),
+			);
+			await fs.rm(packagePath, {force: true}).catch(() => undefined);
+			return installation;
 		} finally {
 			this.packagesInUse.delete(sha256);
 		}
@@ -1901,6 +1898,7 @@ export class ModuleStore {
 			}
 			this.activeLaunchAttempt = null;
 			this.launchSucceeded = true;
+			this.launchedModules = attempt.committed;
 			void this.settleInstalledModules();
 			return true;
 		});
@@ -1936,40 +1934,43 @@ export class ModuleStore {
 		return index;
 	}
 
-	public async collectGarbage({
-		now = Date.now(),
-	}: {
-		readonly now?: number;
-	} = {}): Promise<ModuleGarbageCollectionResult> {
-		if (!this.launchSucceeded) {
-			throw new ModuleStoreGarbageCollectionOrderError();
-		}
-		const result = await this.withStoreTreeLock(() => this.collectGarbageExclusively(now));
+	public async collectGarbage(): Promise<ModuleGarbageCollectionResult> {
+		const result = await this.withStoreTreeLock(() => this.collectGarbageExclusively());
 		await this.pruneShellRanges();
 		return result;
 	}
 
-	private async collectGarbageExclusively(now: number): Promise<ModuleGarbageCollectionResult> {
+	private async collectGarbageExclusively(): Promise<ModuleGarbageCollectionResult> {
 		const keep = new Set<string>(this.installationsAwaitingCommit);
-		for (const map of [this.state.committed, this.state.previous, this.state.staged?.modules ?? {}]) {
+		for (const map of [
+			this.state.committed,
+			this.state.previous,
+			this.state.staged?.modules ?? {},
+			this.launchedModules,
+			this.activeLaunchAttempt?.committed ?? {},
+		]) {
 			for (const [moduleName, sha256] of Object.entries(map)) {
 				keep.add(`${moduleName}/${sha256}`);
 			}
 		}
 		const removedDirectories = await this.removeUnkeptInstallations(keep);
 		this.validations.clear();
-		const stalePackages = await this.removeStalePackages(now);
-		const staleIncoming = await this.removeStaleIncomingDownloads(now);
+		const stalePackages = await this.removeStalePackages();
+		const staleIncoming = await this.removeStaleIncomingDownloads();
 		return {removedDirectories, removedPackages: [...stalePackages, ...staleIncoming]};
 	}
 
 	private async removeUnkeptInstallations(keep: ReadonlySet<string>): Promise<Array<string>> {
 		const removedDirectories: Array<string> = [];
+		const remove = async (target: string): Promise<void> => {
+			if (await tryRemoveTree(target)) {
+				removedDirectories.push(target);
+			}
+		};
 		for (const entry of await readDirectoryEntries(this.storeRoot)) {
 			const child = path.join(this.storeRoot, entry.name);
 			if (!entry.isDirectory() || !isDesktopModuleName(entry.name)) {
-				await removeTree(child);
-				removedDirectories.push(child);
+				await remove(child);
 				continue;
 			}
 			let retained = 0;
@@ -1979,18 +1980,16 @@ export class ModuleStore {
 					retained += 1;
 					continue;
 				}
-				await removeTree(versionPath);
-				removedDirectories.push(versionPath);
+				await remove(versionPath);
 			}
 			if (retained === 0) {
-				await removeTree(child);
-				removedDirectories.push(child);
+				await remove(child);
 			}
 		}
 		return removedDirectories;
 	}
 
-	private async removeStalePackages(now: number): Promise<Array<string>> {
+	private async removeStalePackages(): Promise<Array<string>> {
 		const removedPackages: Array<string> = [];
 		for (const entry of await readDirectoryEntries(this.downloadRoot)) {
 			if (entry.name === MODULE_DOWNLOAD_INCOMING_DIRECTORY_NAME) {
@@ -2000,24 +1999,17 @@ export class ModuleStore {
 			const packageSha256 = entry.name.slice(0, -MODULE_PACKAGE_FILE_EXTENSION.length);
 			const named =
 				entry.isFile() && entry.name.endsWith(MODULE_PACKAGE_FILE_EXTENSION) && SHA256_PATTERN.test(packageSha256);
-			if (!named) {
-				await removeTree(child);
-				removedPackages.push(child);
+			if (named && this.packagesInUse.has(packageSha256)) {
 				continue;
 			}
-			if (this.packagesInUse.has(packageSha256)) {
-				continue;
-			}
-			const modified = await modifiedAt(child);
-			if (modified != null && now - modified > MODULE_PACKAGE_MAX_AGE_MS) {
-				await removeTree(child);
+			if (await tryRemoveTree(child)) {
 				removedPackages.push(child);
 			}
 		}
 		return removedPackages;
 	}
 
-	private async removeStaleIncomingDownloads(now: number): Promise<Array<string>> {
+	private async removeStaleIncomingDownloads(): Promise<Array<string>> {
 		const removedPackages: Array<string> = [];
 		for (const entry of await readDirectoryEntries(this.incomingDownloadRoot)) {
 			if (
@@ -2027,9 +2019,7 @@ export class ModuleStore {
 				continue;
 			}
 			const child = path.join(this.incomingDownloadRoot, entry.name);
-			const modified = await modifiedAt(child);
-			if (modified != null && now - modified > MODULE_PACKAGE_MAX_AGE_MS) {
-				await removeTree(child);
+			if (await tryRemoveTree(child)) {
 				removedPackages.push(child);
 			}
 		}

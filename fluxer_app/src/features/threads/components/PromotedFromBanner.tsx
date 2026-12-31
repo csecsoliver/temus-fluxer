@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {ChannelIcon} from '@app/features/channel/components/ChannelIcon';
 import welcomeStyles from '@app/features/channel/components/ChannelWelcomeSection.module.css';
 import type {Channel} from '@app/features/channel/models/Channel';
 import Channels from '@app/features/channel/state/Channels';
-import * as ChannelUtils from '@app/features/channel/utils/ChannelUtils';
 import {isolateBidi} from '@app/features/i18n/utils/BidiIsolate';
 import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
 import Permission from '@app/features/permissions/state/Permission';
@@ -201,7 +201,11 @@ export const PromotedChannelWelcomeSection = observer(({channel, 'data-flx': dat
 				className={clsx('pointer-events-none', welcomeStyles.channelIcon)}
 				data-flx="threads.promoted-channel-welcome-section.icon"
 			>
-				{ChannelUtils.getIcon(channel, {className: welcomeStyles.iconSize})}
+				<ChannelIcon
+					channel={channel}
+					className={welcomeStyles.iconSize}
+					data-flx="threads.promoted-channel-welcome-section.channel-icon"
+				/>
 			</div>
 			<h1 className={welcomeStyles.heading} data-flx="threads.promoted-channel-welcome-section.heading">
 				<Trans>Welcome to {channelDisplayName}</Trans>

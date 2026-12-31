@@ -80,6 +80,7 @@ const formatKeyParts = (i18n: I18n, combo: KeyCombo): Array<KeyPart> => {
 	if (combo.alt) {
 		parts.push(mac ? {label: '⌥', isSymbol: true} : {label: i18n._(ALT_DESCRIPTOR)});
 	}
+	for (const code of combo.chord ?? []) parts.push({label: formatPrimaryKeySymbol(i18n, code)});
 	const key = getPrimaryKeyForComboDisplay(combo);
 	if (isPrimaryKeyAlreadyRepresentedByModifier(combo)) {
 		return parts;
@@ -162,11 +163,12 @@ export const KeybindHint = ({action, combo}: KeybindHintProps) => {
 
 export interface TooltipWithKeybindProps {
 	label: string;
+	hint?: string;
 	action?: KeybindCommand;
 	combo?: KeyCombo;
 }
 
-export const TooltipWithKeybind = observer(({label, action, combo}: TooltipWithKeybindProps) => {
+export const TooltipWithKeybind = observer(({label, hint, action, combo}: TooltipWithKeybindProps) => {
 	const resolvedCombo = combo ?? (action ? Keybind.getByAction(action).combo : null);
 	const hasKeybind = resolvedCombo && (resolvedCombo.key || resolvedCombo.code);
 	const shouldShowKeybind = hasKeybind && !Accessibility.hideKeyboardHints;
@@ -177,6 +179,11 @@ export const TooltipWithKeybind = observer(({label, action, combo}: TooltipWithK
 			</span>
 			{shouldShowKeybind && (
 				<KeybindHint combo={resolvedCombo} data-flx="ui.keybind-hint.keybind-hint.tooltip-with-keybind.keybind-hint" />
+			)}
+			{hint && !Accessibility.hideKeyboardHints && (
+				<span className={styles.hint} data-flx="ui.keybind-hint.keybind-hint.tooltip-with-keybind.hint">
+					{hint}
+				</span>
 			)}
 		</div>
 	);

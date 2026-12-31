@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {Routes} from '@app/app/Routes';
+import {activeSnapshotUsesIdentifierFirst} from '@app/app/router/policy/AuthRouteRedirectPolicy';
 import {UserSettingsModal} from '@app/features/app/components/dialogs/LoadableSettingsModals';
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import Authentication from '@app/features/auth/state/Authentication';
@@ -24,6 +25,7 @@ import {
 	type UserSettingsDeepLinkTarget,
 } from '@app/features/user/components/settings_utils/UserSettingsDeepLinks';
 import {ME} from '@fluxer/constants/src/AppConstants';
+import {OFFICIAL_LEGACY_APP_HOSTS} from '@fluxer/instance_bootstrap/src/OfficialInstance';
 import {OFFICIAL_WEB_APP_HOSTS} from '@fluxer/instance_bootstrap/src/OfficialWebAppHosts';
 import {isProbablyAValidSnowflake} from '@fluxer/snowflake/src/SnowflakeUtils';
 import {createElement} from 'react';
@@ -182,7 +184,10 @@ const navigateForTarget = (target: DeepLinkTarget) => {
 		return;
 	}
 	if (target.type === 'invite') {
-		const dest = target.preferLogin ? Routes.inviteLogin(target.code) : Routes.inviteRegister(target.code);
+		const dest =
+			target.preferLogin && !activeSnapshotUsesIdentifierFirst()
+				? Routes.inviteLogin(target.code)
+				: Routes.inviteRegister(target.code);
 		RouterUtils.transitionTo(dest);
 		return;
 	}
@@ -190,7 +195,10 @@ const navigateForTarget = (target: DeepLinkTarget) => {
 		RouterUtils.transitionTo(target.path);
 		return;
 	}
-	const dest = target.preferLogin ? Routes.giftLogin(target.code) : Routes.giftRegister(target.code);
+	const dest =
+		target.preferLogin && !activeSnapshotUsesIdentifierFirst()
+			? Routes.giftLogin(target.code)
+			: Routes.giftRegister(target.code);
 	RouterUtils.transitionTo(dest);
 };
 
@@ -231,7 +239,7 @@ export async function startDeepLinkHandling(): Promise<void> {
 	}
 }
 
-const OFFICIAL_INTERNAL_APP_HOSTS = [...OFFICIAL_WEB_APP_HOSTS, 'fluxer.app', 'canary.fluxer.app'];
+const OFFICIAL_INTERNAL_APP_HOSTS = [...OFFICIAL_WEB_APP_HOSTS, ...OFFICIAL_LEGACY_APP_HOSTS];
 const getNormalizedWebAppHost = (): string => {
 	try {
 		return new URL(RuntimeConfig.webAppBaseUrl).host.toLowerCase();

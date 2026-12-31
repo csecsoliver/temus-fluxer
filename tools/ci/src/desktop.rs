@@ -21,7 +21,9 @@ use crate::release::{
     resolve_commit_sha, validate_desktop_release_descriptor, validate_desktop_release_module_files,
     validate_full_sha,
 };
+use crate::source_maps::upload_sourcemaps;
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -43,7 +45,7 @@ use zip::write::SimpleFileOptions;
 const PACKAGE_ORIGIN_BASE: &str = "https://pkgs.fluxer.com";
 const PACKAGE_ORIGIN_BASE_ENV: &str = "PKGS_DOWNLOAD_BASE_URL";
 const PNPM_VERSION: &str = "12.4.2";
-const RUST_TOOLCHAIN: &str = "1.98.1";
+const RUST_TOOLCHAIN: &str = "1.100.1";
 const LINUX_PIPEWIRE_VERSION: &str = "0.3.65";
 const LINUX_PIPEWIRE_HEADER_DIR: &str = "pipewire-0.3";
 const LINUX_SPA_HEADER_DIR: &str = "spa-0.2";
@@ -97,6 +99,14 @@ const DESKTOP_CONTENT_MODULE_BUILD_VERSION: &str = "0.0.0";
 const DESKTOP_RENDERER_VERSION_FILE_NAME: &str = "version.json";
 const DESKTOP_REQUIRED_MODULES: &[&str] = &[DESKTOP_RENDERER_MODULE];
 const DESKTOP_MODULES_ENV: &str = "FLUXER_MODULES";
+const MSYS2_ROOT_WINDOWS: &str = r"C:\msys64";
+const FLUXER_VOICE_ADDON_LINUX_BUILD_DEPS: &[&str] = &["libasound2-dev", "libva-dev", "libdrm-dev"];
+
+pub(crate) fn ships_fluxer_voice_addon(build_channel: &str) -> bool {
+    build_channel != "stable"
+}
+const MSYS2_VOICE_NATIVE_DEPS_PACKAGES: &[&str] =
+    &["make", "pkgconf", "perl", "diffutils", "tar", "xz", "bzip2"];
 
 #[derive(Debug, Args, Clone)]
 pub struct BuildDesktopArgs {
@@ -115,6 +125,7 @@ enum DesktopStep {
     SetMatrix,
     WindowsPaths,
     SetWorkdirUnix,
+    PrepareMacosRunner,
     EnsurePython3Windows,
     SetupPnpm,
     ResolvePnpmStoreWindows,
@@ -123,11 +134,13 @@ enum DesktopStep {
     InstallSetuptoolsMacos,
     InstallLinuxDeps,
     InstallMsvcArm64Tools,
+    InstallMsys2BuildToolsWindows,
     InstallRustWindowsTargets,
     InstallDependencies,
     UpdateVersion,
     BuildSharedAssets,
     PrepareSharedAssets,
+    UploadSharedAssetSourcemaps,
     RestoreSharedAssets,
     SplitModules,
     PackModules,
@@ -137,6 +150,7 @@ enum DesktopStep {
     BuildElectronMain,
     InstallVelopackCli,
     BuildAppMacos,
+    RemoveSigningKeychain,
     VerifyBundleId,
     BuildAppWindows,
     ValidateWindowsSigningInputs,
@@ -188,7 +202,7 @@ const PLATFORMS: &[Platform] = &[
     Platform {
         platform: "macos",
         arch: MACOS_UNIVERSAL_ARCH,
-        os: "fluxer-desktop-macos-arm64",
+        os: "xcode-27",
         electron_arch: MACOS_UNIVERSAL_ARCH,
     },
     Platform {
@@ -225,9 +239,11 @@ pub async fn run(args: BuildDesktopArgs) -> Result<()> {
             resolve_pnpm_store_step()
         }
         DesktopStep::InstallSetuptoolsWindowsArm64 => install_setuptools_windows_arm64_step(),
+        DesktopStep::PrepareMacosRunner => prepare_macos_runner_step(),
         DesktopStep::InstallSetuptoolsMacos => install_setuptools_macos_step(),
         DesktopStep::InstallLinuxDeps => install_linux_deps_step().await,
         DesktopStep::InstallMsvcArm64Tools => install_msvc_arm64_tools_step(),
+        DesktopStep::InstallMsys2BuildToolsWindows => install_msys2_build_tools_windows_step(),
         DesktopStep::InstallRustWindowsTargets => install_rust_windows_targets_step(),
         DesktopStep::InstallDependencies => {
             run_command(pnpm_command()?.args(["install", "--frozen-lockfile"]))
@@ -240,6 +256,13 @@ pub async fn run(args: BuildDesktopArgs) -> Result<()> {
         ])),
         DesktopStep::BuildSharedAssets => build_shared_assets_step(),
         DesktopStep::PrepareSharedAssets => prepare_shared_assets_step(),
+        DesktopStep::UploadSharedAssetSourcemaps => {
+            upload_sourcemaps(
+                &desktop_renderer_dir().join("assets"),
+                &require_env("BUILD_VERSION")?,
+            )
+            .await
+        }
         DesktopStep::RestoreSharedAssets => restore_shared_assets_step(),
         DesktopStep::SplitModules => split_modules_step(),
         DesktopStep::PackModules => pack_modules_step(),
@@ -249,6 +272,9 @@ pub async fn run(args: BuildDesktopArgs) -> Result<()> {
         DesktopStep::BuildElectronMain => build_electron_main_step(),
         DesktopStep::InstallVelopackCli => install_velopack_cli_step(),
         DesktopStep::BuildAppMacos => build_app_step(DesktopBuildPlatform::Macos),
+        DesktopStep::RemoveSigningKeychain => {
+            remove_signing_keychain(OsStr::new("security"), &signing_keychain_dir())
+        }
         DesktopStep::VerifyBundleId => verify_bundle_id_step(),
         DesktopStep::BuildAppWindows => build_app_step(DesktopBuildPlatform::Windows),
         DesktopStep::ValidateWindowsSigningInputs => validate_windows_signing_inputs_step(),
@@ -395,7 +421,7 @@ fn workdir() -> PathBuf {
         .unwrap_or_else(|_| workspace_dir())
 }
 
-fn workdir_path(value: &str) -> PathBuf {
+pub(crate) fn workdir_path(value: &str) -> PathBuf {
     let bytes = value.as_bytes();
     if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return PathBuf::from(format!("{value}\\"));
@@ -644,6 +670,75 @@ fn install_setuptools_windows_arm64_step() -> Result<()> {
     ]))
 }
 
+const MACOS_XCODE: &str = "Xcode_27.2.app";
+const MACOS_MINIMUM_FREE_GIB: u64 = 30;
+
+fn prepare_macos_runner_step() -> Result<()> {
+    ensure!(
+        env_string("RUNNER_ENVIRONMENT").as_deref() == Some("github-hosted"),
+        "This step deletes Xcode versions, so it only runs on a GitHub-hosted runner."
+    );
+    let applications = Path::new("/Applications");
+    let xcode = applications.join(MACOS_XCODE);
+    ensure!(
+        xcode.exists(),
+        "{} is not on this runner image. Update MACOS_XCODE to a version the image has.",
+        xcode.display()
+    );
+    run_command(
+        CommandSpec::new("sudo")
+            .args(["xcode-select", "--switch"])
+            .arg(xcode.as_os_str()),
+    )?;
+    for unused in unused_xcodes(applications, MACOS_XCODE)? {
+        println!("Removing {}", unused.display());
+        run_command(
+            CommandSpec::new("sudo")
+                .args(["rm", "-rf"])
+                .arg(unused.as_os_str()),
+        )?;
+    }
+    run_command(CommandSpec::new("xcodebuild").arg("-version"))?;
+
+    let free = free_gib(&output_text(
+        CommandSpec::new("df").args(["-g", "/System/Volumes/Data"]),
+    )?)?;
+    println!("{free} GiB free");
+    ensure!(
+        free >= MACOS_MINIMUM_FREE_GIB,
+        "The macOS build needs {MACOS_MINIMUM_FREE_GIB} GiB free, but this runner has {free} GiB."
+    );
+    Ok(())
+}
+
+fn unused_xcodes(applications: &Path, keep: &str) -> Result<Vec<PathBuf>> {
+    let mut unused = Vec::new();
+    for entry in fs::read_dir(applications)
+        .with_context(|| format!("Failed to read {}", applications.display()))?
+    {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if entry.file_type()?.is_dir()
+            && name.starts_with("Xcode_")
+            && name.ends_with(".app")
+            && name != keep
+        {
+            unused.push(entry.path());
+        }
+    }
+    unused.sort();
+    Ok(unused)
+}
+
+fn free_gib(df: &str) -> Result<u64> {
+    df.lines()
+        .nth(1)
+        .and_then(|line| line.split_whitespace().nth(3))
+        .and_then(|free| free.parse().ok())
+        .ok_or_else(|| anyhow!("Could not read the free space from df: {df}"))
+}
+
 fn install_setuptools_macos_step() -> Result<()> {
     let brew = if command_succeeds(CommandSpec::new("brew").arg("--version")) {
         PathBuf::from("brew")
@@ -718,6 +813,12 @@ DPkg::Lock::Timeout "120";
         "libpulse-dev",
         "xvfb",
     ])?;
+    let build_channel = env::var("BUILD_CHANNEL").unwrap_or_else(|_| "stable".to_string());
+    if ships_fluxer_voice_addon(&build_channel) {
+        let mut install = vec!["install", "-y", "--no-install-recommends"];
+        install.extend_from_slice(FLUXER_VOICE_ADDON_LINUX_BUILD_DEPS);
+        apt_get(&install)?;
+    }
     install_linux_pipewire_headers().await?;
     install_linux_libfido2().await?;
     run_command(CommandSpec::new("sudo").args(["gem", "install", "--no-document", "fpm"]))
@@ -1175,6 +1276,59 @@ fn apt_get(args: &[&str]) -> Result<()> {
         }
     }
     Err(last_error.unwrap_or_else(|| anyhow!("apt-get failed")))
+}
+
+fn install_msys2_build_tools_windows_step() -> Result<()> {
+    let pacman = Path::new(MSYS2_ROOT_WINDOWS).join(r"usr\bin\pacman.exe");
+    ensure!(
+        pacman.is_file(),
+        "MSYS2 pacman not found at {}",
+        pacman.display()
+    );
+    let [core_upgrade, full_upgrade, install] = msys2_pacman_commands(&pacman);
+    let core = capture(core_upgrade)?;
+    if core.status != 0 {
+        println!(
+            "MSYS2 core upgrade exited with {}, finishing the upgrade in a fresh pacman",
+            core.status
+        );
+    }
+    run_command(full_upgrade)?;
+    run_command(install)
+}
+
+fn msys2_pacman_commands(pacman: &Path) -> [CommandSpec; 3] {
+    let msys = msys2_noglob(env::var_os("MSYS"));
+    let upgrade = || {
+        CommandSpec::new(pacman)
+            .args([
+                "--sync",
+                "--refresh",
+                "--sysupgrade",
+                "--sysupgrade",
+                "--overwrite",
+                "*",
+                "--noconfirm",
+            ])
+            .env("MSYS", msys.clone())
+    };
+    [
+        upgrade(),
+        upgrade(),
+        CommandSpec::new(pacman)
+            .args(["--sync", "--needed", "--noconfirm"])
+            .args(MSYS2_VOICE_NATIVE_DEPS_PACKAGES.iter().copied())
+            .env("MSYS", msys.clone()),
+    ]
+}
+
+fn msys2_noglob(current: Option<OsString>) -> OsString {
+    let mut value = current.unwrap_or_default();
+    if !value.is_empty() {
+        value.push(" ");
+    }
+    value.push("noglob");
+    value
 }
 
 fn install_msvc_arm64_tools_step() -> Result<()> {
@@ -2526,31 +2680,135 @@ fn validate_macos_signing_env() -> Result<PathBuf> {
         missing.join(" ")
     );
 
-    let keychain = require_home()?.join("Library/Keychains/fluxer-build.keychain-db");
+    let certificate = require_env("CSC_LINK").context("CSC_LINK maps to APPLE_CERTIFICATE")?;
+    let certificate_password = require_env("CSC_KEY_PASSWORD")
+        .context("CSC_KEY_PASSWORD maps to APPLE_CERTIFICATE_PASSWORD")?;
+    create_signing_keychain(
+        OsStr::new("security"),
+        &signing_keychain_dir(),
+        &certificate,
+        &certificate_password,
+    )
+}
+
+const SIGNING_KEYCHAIN: &str = "signing.keychain-db";
+
+fn signing_keychain_dir() -> PathBuf {
+    runner_temp().join("fluxer-signing")
+}
+
+fn run_security(security: &OsStr, args: &[&str]) -> Result<String> {
+    let output = CommandSpec::new(security)
+        .args(args)
+        .env_remove("CSC_LINK")
+        .env_remove("CSC_KEY_PASSWORD")
+        .to_command()
+        .output()
+        .context("Failed to run security")?;
     ensure!(
-        keychain.exists(),
-        "Signing keychain {} not found on runner host. Run the runner's keychain bootstrap to import the Developer ID cert.",
-        keychain.display()
+        output.status.success(),
+        "security {} failed with exit code {}: {}",
+        args[0],
+        output.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&output.stderr).trim()
     );
-    run_command(CommandSpec::new("security").args([
-        "unlock-keychain",
-        "-p",
-        "",
-        keychain.to_string_lossy().as_ref(),
-    ]))?;
-    let identities = output_text(CommandSpec::new("security").args([
-        "find-identity",
-        "-v",
-        "-p",
-        "codesigning",
-        keychain.to_string_lossy().as_ref(),
-    ]))?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn create_signing_keychain(
+    security: &OsStr,
+    dir: &Path,
+    certificate: &str,
+    certificate_password: &str,
+) -> Result<PathBuf> {
+    let certificate = STANDARD
+        .decode(certificate.split_whitespace().collect::<String>())
+        .map_err(|_| anyhow!("APPLE_CERTIFICATE must be a base64-encoded .p12 file"))?;
+    let mut password = [0; 32];
+    File::open("/dev/urandom")
+        .and_then(|mut random| random.read_exact(&mut password))
+        .context("Failed to make a keychain password")?;
+    let password = hex::encode(password);
+
+    remove_signing_keychain(security, dir)?;
+    fs::create_dir(dir).with_context(|| format!("Failed to create {}", dir.display()))?;
+    #[cfg(unix)]
+    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .with_context(|| format!("Failed to restrict {}", dir.display()))?;
+
+    let keychain = dir.join(SIGNING_KEYCHAIN);
+    let keychain_arg = keychain.to_string_lossy();
+    let certificate_path = dir.join("certificate.p12");
+    fs::write(&certificate_path, certificate)
+        .with_context(|| format!("Failed to write {}", certificate_path.display()))?;
+    run_security(
+        security,
+        &["create-keychain", "-p", &password, &keychain_arg],
+    )?;
+    run_security(security, &["set-keychain-settings", &keychain_arg])?;
+    run_security(
+        security,
+        &["unlock-keychain", "-p", &password, &keychain_arg],
+    )?;
+    run_security(
+        security,
+        &[
+            "import",
+            &certificate_path.to_string_lossy(),
+            "-f",
+            "pkcs12",
+            "-k",
+            &keychain_arg,
+            "-P",
+            certificate_password,
+            "-T",
+            "/usr/bin/codesign",
+        ],
+    )?;
+    remove_file_if_exists(&certificate_path)?;
+    run_security(
+        security,
+        &[
+            "set-key-partition-list",
+            "-S",
+            "apple-tool:,apple:",
+            "-s",
+            "-k",
+            &password,
+            &keychain_arg,
+        ],
+    )?;
+
+    let listed = run_security(security, &["list-keychains", "-d", "user"])?;
+    let mut search = vec!["list-keychains", "-d", "user", "-s", &keychain_arg];
+    search.extend(
+        listed
+            .lines()
+            .map(|line| line.trim().trim_matches('"'))
+            .filter(|path| !path.is_empty() && *path != keychain_arg),
+    );
+    run_security(security, &search)?;
+
+    let identities = run_security(
+        security,
+        &["find-identity", "-v", "-p", "codesigning", &keychain_arg],
+    )?;
     ensure!(
         identities.contains("Developer ID Application"),
-        "No valid Developer ID Application identity in {}.",
-        keychain.display()
+        "APPLE_CERTIFICATE holds no valid Developer ID Application identity."
     );
     Ok(keychain)
+}
+
+fn remove_signing_keychain(security: &OsStr, dir: &Path) -> Result<()> {
+    let keychain = dir.join(SIGNING_KEYCHAIN);
+    let deleted = if keychain.exists() {
+        run_security(security, &["delete-keychain", &keychain.to_string_lossy()]).map(drop)
+    } else {
+        Ok(())
+    };
+    remove_dir_if_exists(dir)?;
+    deleted
 }
 
 fn is_transient_failure(log: &str, patterns: &[&str]) -> bool {
@@ -2671,7 +2929,9 @@ fn verify_bundle_id_step() -> Result<()> {
         "Unexpected provisioning profile app id: {profile_app_id}"
     );
 
-    for (rel, expected_macho_arch) in macos_native_runtime_targets(&electron_arch) {
+    for (rel, expected_macho_arch) in
+        macos_native_runtime_targets(&electron_arch, ships_fluxer_voice_addon(&build_channel))
+    {
         let native_file = app
             .join("Contents")
             .join("Resources")
@@ -2708,10 +2968,13 @@ fn verify_bundle_id_step() -> Result<()> {
     ]))
 }
 
-fn macos_native_runtime_targets(electron_arch: &str) -> Vec<(String, &'static str)> {
+fn macos_native_runtime_targets(
+    electron_arch: &str,
+    voice_addon: bool,
+) -> Vec<(String, &'static str)> {
     if electron_arch == MACOS_UNIVERSAL_ARCH {
-        let mut targets = macos_native_runtime_targets("arm64");
-        targets.extend(macos_native_runtime_targets("x64"));
+        let mut targets = macos_native_runtime_targets("arm64", voice_addon);
+        targets.extend(macos_native_runtime_targets("x64", voice_addon));
         return targets;
     }
     let expected_macho_arch = if electron_arch == "arm64" {
@@ -2731,6 +2994,7 @@ fn macos_native_runtime_targets(electron_arch: &str) -> Vec<(String, &'static st
         "@fluxer/gateway-socket/gateway-socket",
     ]
     .into_iter()
+    .chain(voice_addon.then_some("@fluxer/fluxer-voice/fluxer-voice"))
     .map(|prefix| {
         (
             format!("{prefix}.darwin-{electron_arch}.node"),
@@ -3369,7 +3633,7 @@ const WINDOWS_NATIVE_ADDON_STEMS: &[&str] = &[
     "platform-info",
 ];
 
-fn expected_windows_pe_inventory(arch: &str, main_exe: &str) -> Vec<String> {
+fn expected_windows_pe_inventory(arch: &str, main_exe: &str, voice_addon: bool) -> Vec<String> {
     let tag = format!("win32-{arch}-msvc");
     let mut names = vec![
         main_exe.to_string(),
@@ -3379,6 +3643,7 @@ fn expected_windows_pe_inventory(arch: &str, main_exe: &str) -> Vec<String> {
     names.extend(
         WINDOWS_NATIVE_ADDON_STEMS
             .iter()
+            .chain(voice_addon.then_some(&"fluxer-voice"))
             .map(|stem| format!("{stem}.{tag}.node")),
     );
     names.sort();
@@ -3539,13 +3804,14 @@ fn assert_expected_windows_pe_inventory(
     files: &[PathBuf],
     arch: &str,
     main_exe: &str,
+    voice_addon: bool,
 ) -> Result<()> {
     let present = files
         .iter()
         .filter_map(|path| path.file_name().and_then(OsStr::to_str))
         .map(percent_decode_archive_name)
         .collect::<BTreeSet<_>>();
-    let expected = expected_windows_pe_inventory(arch, main_exe);
+    let expected = expected_windows_pe_inventory(arch, main_exe, voice_addon);
     let missing = expected
         .iter()
         .filter(|name| !present.contains(*name))
@@ -3569,7 +3835,7 @@ fn assert_expected_windows_pe_inventory(
         forbidden.len(),
         forbidden.join("\n")
     );
-    let contradictory = contradictory_optional_windows_pe_inventory(arch, main_exe);
+    let contradictory = contradictory_optional_windows_pe_inventory(arch, main_exe, voice_addon);
     ensure!(
         contradictory.is_empty(),
         "KNOWN_OPTIONAL_WINDOWS_PE_INVENTORY lists {} binary/binaries that {arch} also requires, so the inventory contradicts itself:\n{}",
@@ -3831,8 +4097,12 @@ fn windows_native_pe_arch(name: &str) -> Option<&'static str> {
     None
 }
 
-fn contradictory_optional_windows_pe_inventory(arch: &str, main_exe: &str) -> Vec<String> {
-    let expected = expected_windows_pe_inventory(arch, main_exe);
+fn contradictory_optional_windows_pe_inventory(
+    arch: &str,
+    main_exe: &str,
+    voice_addon: bool,
+) -> Vec<String> {
+    let expected = expected_windows_pe_inventory(arch, main_exe, voice_addon);
     KNOWN_OPTIONAL_WINDOWS_PE_INVENTORY
         .iter()
         .filter(|name| expected.iter().any(|value| value == *name))
@@ -4189,7 +4459,13 @@ fn verify_windows_unpacked_signatures_step() -> Result<()> {
     let files = collect_pe_files(&pack_dir)?;
     assert_windows_package_file_policy(&pack_dir, &arch)?;
     assert_windows_native_pe_machines(&pack_dir, &files, &arch, &config.main_exe)?;
-    assert_expected_windows_pe_inventory(&pack_dir, &files, &arch, &config.main_exe)?;
+    assert_expected_windows_pe_inventory(
+        &pack_dir,
+        &files,
+        &arch,
+        &config.main_exe,
+        ships_fluxer_voice_addon(&build_channel),
+    )?;
     ensure!(
         files.iter().any(|file| extension_is(file, "node")),
         "No .node addon was detected as a PE file under {}; the exe,dll,node signing filter would have been a silent no-op.",
@@ -4335,7 +4611,13 @@ fn verify_windows_signed_artifacts_step() -> Result<()> {
     let nupkg_files = collect_pe_files(&lib_app)?;
     assert_windows_package_file_policy(&lib_app, &arch)?;
     assert_windows_native_pe_machines(&lib_app, &nupkg_files, &arch, &config.main_exe)?;
-    assert_expected_windows_pe_inventory(&lib_app, &nupkg_files, &arch, &config.main_exe)?;
+    assert_expected_windows_pe_inventory(
+        &lib_app,
+        &nupkg_files,
+        &arch,
+        &config.main_exe,
+        ships_fluxer_voice_addon(&build_channel),
+    )?;
     verify_windows_pe_signatures(&signtool, "nupkg lib/app", &lib_app, &nupkg_files)?;
 
     let portable_root = root.join("p");
@@ -4343,7 +4625,13 @@ fn verify_windows_signed_artifacts_step() -> Result<()> {
     let portable_files = collect_pe_files(&portable_root)?;
     assert_windows_package_file_policy(&portable_root, &arch)?;
     assert_windows_native_pe_machines(&portable_root, &portable_files, &arch, &config.main_exe)?;
-    assert_expected_windows_pe_inventory(&portable_root, &portable_files, &arch, &config.main_exe)?;
+    assert_expected_windows_pe_inventory(
+        &portable_root,
+        &portable_files,
+        &arch,
+        &config.main_exe,
+        ships_fluxer_voice_addon(&build_channel),
+    )?;
     verify_windows_pe_signatures(&signtool, "portable zip", &portable_root, &portable_files)?;
 
     let staged_installers = collect_pe_files(&config.output_dir)?;
@@ -5907,6 +6195,20 @@ fn package_export_target(manifest: &Value, subpath: &str) -> Option<String> {
     })
 }
 
+fn contract_package_root(
+    read: &dyn Fn(&str) -> Result<Option<String>>,
+    package: &str,
+) -> Result<String> {
+    let package_root = format!("fluxer_common/js/fluxer-{}", package.replace('_', "-"));
+    let legacy_root = format!("packages/{package}");
+    if read(&format!("{package_root}/package.json"))?.is_none()
+        && read(&format!("{legacy_root}/package.json"))?.is_some()
+    {
+        return Ok(legacy_root);
+    }
+    Ok(package_root)
+}
+
 fn resolve_contract_specifier(
     read: &dyn Fn(&str) -> Result<Option<String>>,
     importer: &str,
@@ -5919,7 +6221,7 @@ fn resolve_contract_specifier(
         vec![format!("{DESKTOP_CONTRACT_ELECTRON_ROOT}{rest}")]
     } else if let Some(rest) = specifier.strip_prefix(DESKTOP_CONTRACT_PACKAGE_ALIAS) {
         let (package, subpath) = rest.split_once('/').unwrap_or((rest, ""));
-        let package_root = format!("packages/{package}");
+        let package_root = contract_package_root(read, package)?;
         let exported = read(&format!("{package_root}/package.json"))?
             .map(|manifest| {
                 serde_json::from_str::<Value>(&manifest)
@@ -6181,9 +6483,21 @@ impl DesktopContractWorkspace {
             .with_context(|| format!("Failed to compute the shell contract at {base}"))?;
         let head_read = |path: &str| read_worktree_file(&self.root, path);
         let mut changes = Vec::new();
-        for path in git_text(&["diff", "--name-only", base, &self.head])?.lines() {
-            if changes_shell_contract(path, &base_surface, &self.head_surface, &read, &head_read)? {
-                changes.push(path.to_string());
+        for line in git_text(&["diff", "--name-status", "-M", base, &self.head])?.lines() {
+            let mut fields = line.split('\t');
+            if fields.next() == Some("R100") {
+                continue;
+            }
+            for path in fields {
+                if changes_shell_contract(
+                    path,
+                    &base_surface,
+                    &self.head_surface,
+                    &read,
+                    &head_read,
+                )? {
+                    changes.push(path.to_string());
+                }
             }
         }
         self.changes.insert(base.to_string(), changes.clone());
@@ -7070,27 +7384,27 @@ mod tests {
                 "export type * from '@fluxer/desktop_ipc/src/DesktopBridgeTypes';\n",
             ),
             (
-                "packages/desktop_ipc/src/DesktopBridgeTypes.ts",
+                "fluxer_common/js/fluxer-desktop-ipc/src/DesktopBridgeTypes.ts",
                 "export interface A {}\n",
             ),
             (
-                "packages/desktop_ipc/src/ModuleContract.ts",
+                "fluxer_common/js/fluxer-desktop-ipc/src/ModuleContract.ts",
                 "export interface B {}\n",
             ),
             (
-                "packages/record_utils/src/RecordGuards.ts",
+                "fluxer_common/js/fluxer-record-utils/src/RecordGuards.ts",
                 "export const isRecord = 1;\n",
             ),
             (
-                "packages/voice_engine_v2/package.json",
+                "fluxer_common/js/fluxer-voice-engine-v2/package.json",
                 r#"{"name":"@fluxer/voice_engine_v2","exports":{"./bridge":"./src/bridge/index.ts"}}"#,
             ),
             (
-                "packages/voice_engine_v2/src/bridge/index.ts",
+                "fluxer_common/js/fluxer-voice-engine-v2/src/bridge/index.ts",
                 "import type {Frame} from '@fluxer/voice_engine_v2/src/protocol/types';\n",
             ),
             (
-                "packages/voice_engine_v2/src/protocol/types.ts",
+                "fluxer_common/js/fluxer-voice-engine-v2/src/protocol/types.ts",
                 "export interface Frame {}\n",
             ),
             (
@@ -7135,16 +7449,16 @@ mod tests {
             surface.into_iter().collect::<Vec<_>>(),
             vec![
                 "fluxer_app/src/types/electron.d.ts",
+                "fluxer_common/js/fluxer-desktop-ipc/src/DesktopBridgeTypes.ts",
+                "fluxer_common/js/fluxer-desktop-ipc/src/ModuleContract.ts",
+                "fluxer_common/js/fluxer-record-utils/src/RecordGuards.ts",
+                "fluxer_common/js/fluxer-voice-engine-v2/src/bridge/index.ts",
+                "fluxer_common/js/fluxer-voice-engine-v2/src/protocol/types.ts",
                 "fluxer_desktop/src/common/Types.ts",
                 "fluxer_desktop/src/main/LocalAppProtocol.ts",
                 "fluxer_desktop/src/preload/Helper.ts",
                 "fluxer_desktop/src/preload/Lazy.ts",
                 "fluxer_desktop/src/preload/index.ts",
-                "packages/desktop_ipc/src/DesktopBridgeTypes.ts",
-                "packages/desktop_ipc/src/ModuleContract.ts",
-                "packages/record_utils/src/RecordGuards.ts",
-                "packages/voice_engine_v2/src/bridge/index.ts",
-                "packages/voice_engine_v2/src/protocol/types.ts",
             ]
         );
     }
@@ -7276,9 +7590,9 @@ mod tests {
             "fluxer_desktop/src/preload/index.ts",
             "fluxer_desktop/src/preload/LocalAppPreload.ts",
             "fluxer_desktop/src/common/Types.ts",
-            "packages/desktop_ipc/src/ModuleContract.ts",
-            "packages/voice_engine_v2/src/bridge/index.ts",
-            "packages/voice_engine_v2/src/protocol/types.ts",
+            "fluxer_common/js/fluxer-desktop-ipc/src/ModuleContract.ts",
+            "fluxer_common/js/fluxer-voice-engine-v2/src/bridge/index.ts",
+            "fluxer_common/js/fluxer-voice-engine-v2/src/protocol/types.ts",
             "fluxer_app/src/types/electron.d.ts",
         ] {
             assert!(
@@ -7556,13 +7870,13 @@ mod tests {
         ensure_live_shell_carries_contract(&live_shell, &[]).unwrap();
         let error = ensure_live_shell_carries_contract(
             &live_shell,
-            &["packages/desktop_ipc/src/ModuleContract.ts".to_string()],
+            &["fluxer_common/js/fluxer-desktop-ipc/src/ModuleContract.ts".to_string()],
         )
         .unwrap_err()
         .to_string();
         assert!(error.contains("ship a full desktop release"), "{error}");
         assert!(
-            error.contains("packages/desktop_ipc/src/ModuleContract.ts"),
+            error.contains("fluxer_common/js/fluxer-desktop-ipc/src/ModuleContract.ts"),
             "{error}"
         );
     }
@@ -7807,6 +8121,125 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_platform_builds_on_a_github_hosted_runner() {
+        for platform in PLATFORMS {
+            assert!(
+                ["ubuntu-", "windows-", "xcode-"]
+                    .iter()
+                    .any(|image| platform.os.starts_with(image)),
+                "{} builds on {}",
+                platform.platform,
+                platform.os
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_unused_xcode_bundles_are_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in [
+            "Xcode_27.app",
+            "Xcode_27.2.app",
+            "Xcode_27.3_Release_Candidate.app",
+            "Safari.app",
+        ] {
+            fs::create_dir(temp.path().join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink("Xcode_27.app", temp.path().join("Xcode_27.0.app")).unwrap();
+        assert_eq!(
+            unused_xcodes(temp.path(), MACOS_XCODE).unwrap(),
+            [
+                temp.path().join("Xcode_27.3_Release_Candidate.app"),
+                temp.path().join("Xcode_27.app"),
+            ]
+        );
+    }
+
+    #[test]
+    fn free_space_is_read_from_df() {
+        let df = "Filesystem   1G-blocks Used Available Capacity iused ifree %iused  Mounted on\n\
+                  /dev/disk3s5       294  240        41    86%    3M  429M    1%   /System/Volumes/Data\n";
+        assert_eq!(free_gib(df).unwrap(), 41);
+        assert!(free_gib("").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signing_keychain_is_temporary_and_has_a_random_password() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const FAKE_SECURITY: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/log"
+case "$1" in
+create-keychain) : > "$4" ;;
+import)
+    [ "$(cat "$2")" = synthetic ] || exit 1
+    [ -z "$CSC_LINK$CSC_KEY_PASSWORD" ] || exit 1 ;;
+list-keychains) [ "$4" = -s ] || printf '    "%s"\n' "/keychains/login one" ;;
+find-identity) cat "$here/identities" ;;
+delete-keychain) rm "$2" ;;
+esac
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let security = temp.path().join("security");
+        fs::write(&security, FAKE_SECURITY).unwrap();
+        fs::set_permissions(&security, fs::Permissions::from_mode(0o755)).unwrap();
+        let identities = temp.path().join("identities");
+        fs::write(&identities, "1) AB \"Developer ID Application: Example\"").unwrap();
+        let dir = temp.path().join("fluxer-signing");
+        let create =
+            || create_signing_keychain(security.as_os_str(), &dir, "c3lu\ndGhldGlj\n", "p12 pass");
+
+        let mut passwords = BTreeSet::new();
+        for _ in 0..2 {
+            let keychain = create().unwrap();
+            assert_eq!(keychain, dir.join(SIGNING_KEYCHAIN));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            let mode = fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+            let log = fs::read_to_string(temp.path().join("log")).unwrap();
+            let created = log
+                .lines()
+                .rfind(|line| line.starts_with("create-keychain"))
+                .unwrap();
+            let password = created.split(' ').nth(2).unwrap().to_string();
+            assert_eq!(password.len(), 64, "{created}");
+            passwords.insert(password);
+            assert!(log.contains(&format!(
+                "list-keychains -d user -s {} /keychains/login one\n",
+                keychain.display()
+            )));
+        }
+        assert_eq!(passwords.len(), 2);
+
+        remove_signing_keychain(security.as_os_str(), &dir).unwrap();
+        assert!(!dir.exists());
+        remove_signing_keychain(security.as_os_str(), &dir).unwrap();
+        let log = fs::read_to_string(temp.path().join("log")).unwrap();
+        assert_eq!(log.matches("delete-keychain").count(), 2, "{log}");
+
+        fs::write(&identities, "0 valid identities found").unwrap();
+        assert!(create().is_err());
+
+        fs::write(&security, "#!/bin/sh\necho denied >&2\nexit 1\n").unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let error = format!("{:?}", create().unwrap_err());
+        assert!(error.contains("security create-keychain failed"), "{error}");
+        assert!(!error.contains("-p"), "{error}");
+    }
+
+    #[test]
+    fn macos_signing_keychain_is_removed_even_when_the_build_fails() {
+        let build = workflow_job("build");
+        let signed = workflow_step_index(build, "build_app_macos");
+        let removed = workflow_step_index(build, "remove_signing_keychain");
+        assert!(signed < removed);
+        assert!(build[signed..removed].contains("if: always() && matrix.platform == 'macos'\n"));
     }
 
     fn workflow_step_index(body: &str, step: &str) -> usize {
@@ -8110,8 +8543,13 @@ mod tests {
 
     #[test]
     fn shipped_account_switching_addons_are_required_windows_binaries() {
-        for arch in ["x64", "arm64"] {
-            let inventory = expected_windows_pe_inventory(arch, "Fluxer.exe");
+        for (arch, voice_addon) in [
+            ("x64", false),
+            ("x64", true),
+            ("arm64", false),
+            ("arm64", true),
+        ] {
+            let inventory = expected_windows_pe_inventory(arch, "Fluxer.exe", voice_addon);
             for stem in ["app-store", "gateway-socket"] {
                 let expected = format!("{stem}.win32-{arch}-msvc.node");
                 assert!(
@@ -8125,7 +8563,7 @@ mod tests {
     #[test]
     fn shipped_account_switching_addons_are_architecture_verified_on_macos() {
         for arch in ["x64", "arm64"] {
-            let targets = macos_native_runtime_targets(arch);
+            let targets = macos_native_runtime_targets(arch, false);
             for stem in ["app-store", "gateway-socket"] {
                 let expected = format!("@fluxer/{stem}/{stem}.darwin-{arch}.node");
                 assert!(

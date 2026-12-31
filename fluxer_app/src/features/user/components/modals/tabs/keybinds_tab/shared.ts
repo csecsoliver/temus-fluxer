@@ -24,6 +24,7 @@ export const FEATURED_CUSTOM_KEYBIND_ACTIONS: ReadonlyArray<KeybindCommand> = [
 	'voice_toggle_deafen',
 	'voice_toggle_vad',
 	'voice_toggle_camera',
+	'voice_toggle_screen_share',
 	'voice_switch_channel',
 	'nav_history_back',
 	'nav_history_forward',
@@ -57,6 +58,8 @@ const SECTION_DISPLAY_ORDER: Partial<Record<KeybindSection, ReadonlyArray<Keybin
 	],
 	navigation: [
 		'nav_quick_switcher',
+		'nav_section_prev',
+		'nav_section_next',
 		'nav_guild_prev',
 		'nav_guild_next',
 		'nav_channel_prev',
@@ -103,6 +106,7 @@ const SECTION_DISPLAY_ORDER: Partial<Record<KeybindSection, ReadonlyArray<Keybin
 	],
 	accounts: [
 		'system_open_account_switcher',
+		'tabs_toggle_account_bar',
 		'system_switch_account_recent',
 		'system_switch_account_prev',
 		'system_switch_account_next',
@@ -114,6 +118,7 @@ const SECTION_DISPLAY_ORDER: Partial<Record<KeybindSection, ReadonlyArray<Keybin
 const SHORTCUT_MERGE_PAIRS: ReadonlyArray<readonly [KeybindCommand, KeybindCommand]> = [
 	['message_reply_prev', 'message_reply_next'],
 	['message_edit_prev', 'message_edit_next'],
+	['nav_section_prev', 'nav_section_next'],
 	['nav_guild_prev', 'nav_guild_next'],
 	['nav_channel_prev', 'nav_channel_next'],
 	['nav_history_back', 'nav_history_forward'],

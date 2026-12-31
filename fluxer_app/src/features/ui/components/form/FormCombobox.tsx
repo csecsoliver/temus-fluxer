@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {PASSWORD_MANAGER_IGNORE_ATTRIBUTES} from '@app/features/platform/utils/PasswordManagerAutocomplete';
+import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import styles from '@app/features/ui/components/form/FormCombobox.module.css';
 import {Scroller} from '@app/features/ui/components/Scroller';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
+import {useAppZoomPositionerSpacing} from '@app/features/ui/hooks/useAppRemScale';
 import {usePortalHost} from '@app/features/ui/overlay/PortalHostContext';
 import LayerManager from '@app/features/ui/state/LayerManager';
+import {isInsideNonDismissingLayer} from '@app/lib/overlay/DismissGuard';
 import {Combobox as BaseCombobox} from '@base-ui/react/combobox';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
@@ -49,6 +52,7 @@ export interface ComboboxProps<V extends Primitive = string, O extends ComboboxO
 	onChange: (value: V) => void;
 	disabled?: boolean;
 	error?: string;
+	invalid?: boolean;
 	placeholder?: string;
 	id?: string;
 	className?: string;
@@ -66,6 +70,8 @@ export interface ComboboxProps<V extends Primitive = string, O extends ComboboxO
 	menuPlacement?: 'auto' | 'bottom' | 'top';
 	maxMenuHeight?: number | null;
 	menuMinWidth?: number;
+	menuWidth?: 'content' | 'trigger';
+	showFocusRing?: boolean;
 	wrapMenuText?: boolean;
 	renderOption?: (option: O, isSelected: boolean) => React.ReactNode;
 	renderValue?: (option: O | null) => React.ReactNode;
@@ -97,7 +103,10 @@ const OPEN_POPUP_DESCRIPTOR = msg({
 });
 
 const COMBOBOX_DEFAULT_MAX_HEIGHT = 300;
+const COMBOBOX_SIDE_OFFSET_PX = 4;
+const COMBOBOX_COLLISION_PADDING_PX = 12;
 const COMBOBOX_SCROLL_ITEM_THRESHOLD = 15;
+const COMBOBOX_PREFERRED_SPACE_BELOW_PX = 288;
 
 const densityInputGroupClass: Record<NonNullable<ComboboxProps['density']>, string> = {
 	default: styles.inputGroupDefault,
@@ -144,6 +153,7 @@ export const Combobox = observer(function Combobox<
 	onChange,
 	disabled = false,
 	error,
+	invalid = false,
 	placeholder,
 	className,
 	isSearchable = true,
@@ -160,6 +170,8 @@ export const Combobox = observer(function Combobox<
 	menuPlacement: menuPlacementProp = 'auto',
 	maxMenuHeight: maxMenuHeightProp,
 	menuMinWidth,
+	menuWidth = 'content',
+	showFocusRing = true,
 	wrapMenuText,
 	renderOption,
 	renderValue,
@@ -170,12 +182,33 @@ export const Combobox = observer(function Combobox<
 }: ComboboxProps<V, O>) {
 	const {i18n} = useLingui();
 	const portalHost = usePortalHost();
+	const positionerSpacing = useAppZoomPositionerSpacing(
+		COMBOBOX_SIDE_OFFSET_PX,
+		COMBOBOX_COLLISION_PADDING_PX,
+		portalHost?.ownerDocument,
+	);
 	const generatedId = useId();
 	const inputId = id ?? generatedId;
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const controlRef = useRef<HTMLDivElement | null>(null);
+	const popupRef = useRef<HTMLDivElement | null>(null);
 	const [open, setOpen] = useState(false);
 	const [isTyping, setIsTyping] = useState(false);
+	useEffect(() => {
+		if (!open) return;
+		const control = controlRef.current;
+		if (control !== null) {
+			const view = control.ownerDocument.defaultView ?? window;
+			const rect = control.getBoundingClientRect();
+			if (rect.bottom + COMBOBOX_PREFERRED_SPACE_BELOW_PX > view.innerHeight && rect.top > view.innerHeight / 2) {
+				control.scrollIntoView({block: 'center'});
+			}
+		}
+		const frame = window.requestAnimationFrame(() => {
+			popupRef.current?.querySelector<HTMLElement>('[data-selected]')?.scrollIntoView({block: 'center'});
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [open]);
 	useEffect(() => {
 		if (!open) return;
 		const layerKey = `form-combobox-${inputId}`;
@@ -197,15 +230,16 @@ export const Combobox = observer(function Combobox<
 	const comboboxValue = selectedOptions as O | null;
 	const popupMaxHeight = useMemo(() => {
 		if (maxMenuHeightProp === null || options.length < COMBOBOX_SCROLL_ITEM_THRESHOLD) return 'var(--available-height)';
-		return `min(var(--available-height), ${maxMenuHeightProp ?? COMBOBOX_DEFAULT_MAX_HEIGHT}px)`;
+		return `min(var(--available-height), ${remFromPx(maxMenuHeightProp ?? COMBOBOX_DEFAULT_MAX_HEIGHT)})`;
 	}, [maxMenuHeightProp, options.length]);
-	const popupMinWidth = menuMinWidth == null ? 'var(--anchor-width)' : `max(var(--anchor-width), ${menuMinWidth}px)`;
+	const popupMinWidth =
+		menuMinWidth == null ? 'var(--anchor-width)' : `max(var(--anchor-width), ${remFromPx(menuMinWidth)})`;
 	const popupStyle = useMemo<React.CSSProperties>(
-		() => ({
-			maxHeight: popupMaxHeight,
-			minWidth: popupMinWidth,
-		}),
-		[popupMaxHeight, popupMinWidth],
+		() =>
+			menuWidth === 'trigger'
+				? {maxHeight: popupMaxHeight, width: 'var(--anchor-width)', minWidth: 0}
+				: {maxHeight: popupMaxHeight, minWidth: popupMinWidth},
+		[menuWidth, popupMaxHeight, popupMinWidth],
 	);
 	const resolveInputValue = useCallback(
 		(inputValue: string): V | undefined => {
@@ -258,6 +292,11 @@ export const Combobox = observer(function Combobox<
 		if (!isSearchable || isTyping) return;
 		inputRef.current?.select();
 	}, [isSearchable, isTyping]);
+	useEffect(() => {
+		if (!open || !isSearchable) return;
+		const frame = window.requestAnimationFrame(selectSelectedLabel);
+		return () => window.cancelAnimationFrame(frame);
+	}, [open, isSearchable]);
 	const handleFocus = useCallback(() => {
 		if (openMenuOnFocus && !disabled) setOpen(true);
 		selectSelectedLabel();
@@ -281,6 +320,10 @@ export const Combobox = observer(function Combobox<
 	const handleOpenChange = useCallback(
 		(nextOpen: boolean, eventDetails: BaseCombobox.Root.ChangeEventDetails) => {
 			if (!nextOpen && !closeMenuOnSelect && eventDetails.reason === 'item-press') {
+				eventDetails.cancel();
+				return;
+			}
+			if (!nextOpen && isInsideNonDismissingLayer(eventDetails.event?.target ?? null)) {
 				eventDetails.cancel();
 				return;
 			}
@@ -321,8 +364,7 @@ export const Combobox = observer(function Combobox<
 		if (renderValue) return renderValue(selectedOption as O | null);
 		return null;
 	}, [i18n.locale, renderValue, selectedOption]);
-	const shouldShowValueOverlay =
-		Boolean(renderedValue) && (!open || !isSearchable || (Boolean(renderValue) && !isTyping));
+	const shouldShowValueOverlay = Boolean(renderedValue) && !(isSearchable && isTyping);
 	const hasSelectedValue = selectedOption != null;
 	const emptyMessage = isLoading ? i18n._(LOADING_DESCRIPTOR) : i18n._(NO_RESULTS_FOUND_DESCRIPTOR);
 	return (
@@ -359,7 +401,7 @@ export const Combobox = observer(function Combobox<
 						focusTarget={inputRef}
 						ringTarget={controlRef}
 						offset={-2}
-						enabled={!disabled}
+						enabled={!disabled && showFocusRing}
 						within={true}
 						data-flx="ui.form.combobox.focus-ring"
 					>
@@ -371,7 +413,7 @@ export const Combobox = observer(function Combobox<
 									densityInputGroupClass[density],
 									state.open && styles.inputGroupOpen,
 									state.disabled && styles.inputGroupDisabled,
-									error && styles.inputGroupError,
+									(error || invalid) && styles.inputGroupError,
 								)
 							}
 							data-flx="ui.form.combobox.input-group"
@@ -393,6 +435,7 @@ export const Combobox = observer(function Combobox<
 								onClick={selectSelectedLabel}
 								onPointerDown={handleInputPointerDown}
 								aria-label={ariaLabel}
+								aria-invalid={error || invalid ? true : undefined}
 								{...PASSWORD_MANAGER_IGNORE_ATTRIBUTES}
 								data-flx="ui.form.combobox.input"
 							/>
@@ -449,8 +492,8 @@ export const Combobox = observer(function Combobox<
 							positionMethod="fixed"
 							side={menuPlacementProp === 'top' ? 'top' : 'bottom'}
 							align="start"
-							sideOffset={4}
-							collisionPadding={12}
+							sideOffset={positionerSpacing.sideOffset}
+							collisionPadding={positionerSpacing.collisionPadding}
 							collisionAvoidance={{
 								side: menuPlacementProp === 'auto' ? 'flip' : 'shift',
 								align: 'shift',
@@ -460,7 +503,8 @@ export const Combobox = observer(function Combobox<
 							data-flx="ui.form.combobox.positioner"
 						>
 							<BaseCombobox.Popup
-								className={clsx(styles.popup, densityPopupClass[density])}
+								ref={popupRef}
+								className={clsx(styles.popup, densityPopupClass[density], !hasSelectedValue && styles.popupNoSelection)}
 								style={popupStyle}
 								data-flx="ui.form.combobox.popup"
 							>

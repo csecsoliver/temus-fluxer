@@ -62,11 +62,6 @@
 	--flag-size: 1.125rem;
 }
 
-.languageOptionMenu .languageMark {
-	height: 1.125rem;
-	width: 1.125rem;
-}
-
 .languageOptionMenu .flagImageText {
 	width: 1.125rem;
 	height: 1.125rem;
@@ -75,6 +70,13 @@
 
 .languageOptionCompact {
 	min-height: 1.5rem;
+	justify-content: flex-start;
+	gap: 0.5rem;
+	text-align: start;
+}
+
+.languageOptionCompact .languageDetails {
+	order: -1;
 }
 
 .languageName {
@@ -106,8 +108,7 @@
 }
 
 .languageOptionSelected .languageName,
-.languageOptionSelected .languageCode,
-.languageOptionSelected .languageMark {
+.languageOptionSelected .languageCode {
 	color: currentColor;
 }
 

@@ -146,6 +146,24 @@ export const INTERFACE_DESCRIPTOR = msg({
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 
+export const APP_FONT_DESCRIPTOR = msg({
+	message: 'App font',
+	comment:
+		'Settings section label for choosing the font used for text across the app. Also used as a search synonym in the settings search bar.',
+});
+
+export const USE_SYSTEM_FONT_DESCRIPTOR = msg({
+	message: 'Use system font',
+	comment:
+		"Switch label in the App font settings section. When on, app text uses the device's own interface font, such as Segoe UI on Windows or San Francisco on macOS.",
+});
+
+export const USES_YOUR_DEVICE_S_INTERFACE_FONT_INSTEAD_OF_FLUXER_SANS_DESCRIPTOR = msg({
+	message: "Uses your device's interface font instead of Fluxer Sans.",
+	comment:
+		'Description under the Use system font switch. Also the settings search description for the App font section. Fluxer Sans is a font name and must not be translated.',
+});
+
 export const STREAMER_MODE_DESCRIPTOR = msg({
 	message: 'Streaming privacy',
 	comment: 'Settings section label. Also used as a search synonym in the settings search bar.',
@@ -299,18 +317,13 @@ export const MIC_TEST_DESCRIPTOR = msg({
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 
-export const ENTRANCE_SOUND_DESCRIPTOR = msg({
+export const JOIN_SOUND_DESCRIPTOR = msg({
 	message: 'Entrance sound',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 
 export const SHOW_FOCUS_RING_ON_CHAT_TEXTAREA_DESCRIPTOR = msg({
 	message: 'Show focus ring on chat text area',
-	comment: 'Settings search entry label. Names the settings search entry in the settings UI.',
-});
-
-export const ESCAPE_KEY_EXITS_KEYBOARD_MODE_DESCRIPTOR = msg({
-	message: 'Escape key exits keyboard mode',
 	comment: 'Settings search entry label. Names the settings search entry in the settings UI.',
 });
 
@@ -375,12 +388,7 @@ export const CONFIRM_BEFORE_JOINING_VOICE_CHANNELS_DESCRIPTOR = msg({
 });
 
 export const AUTOMATICALLY_SEND_GIFS_WHEN_SELECTED_DESCRIPTOR = msg({
-	message: 'Automatically send GIFs when selected',
-	comment: 'Settings search entry label. Names the settings search entry in the settings UI.',
-});
-
-export const SAVE_GIF_FAVORITES_AS_SAVED_MEDIA_DESCRIPTOR = msg({
-	message: 'Save GIF favorites as saved media',
+	message: 'Automatically send GIFs and favorites when selected',
 	comment: 'Settings search entry label. Names the settings search entry in the settings UI.',
 });
 
@@ -485,6 +493,18 @@ export const ALLOW_HEVC_SCREEN_SHARE_DESCRIPTOR = msg({
 	message: 'Allow H.265 (HEVC) for screen sharing',
 	comment:
 		'Settings search entry label for the H.265/HEVC screen-share opt-in. H.265 and HEVC are codec names and should stay literal.',
+});
+
+export const HIGH_PACKET_PRIORITY_DESCRIPTOR = msg({
+	message: 'Quality of Service high packet priority',
+	comment:
+		'Settings label for the desktop voice setting that marks voice and video packets so routers send them first. Quality of Service is a networking term.',
+});
+
+export const HIGH_PACKET_PRIORITY_DESCRIPTION_DESCRIPTOR = msg({
+	message:
+		'Marks voice and video packets so your router sends them first. Some routers and internet providers handle marked packets badly, so turn this off if calls break up.',
+	comment: 'Settings description for the desktop voice setting that marks voice and video packets as high priority.',
 });
 
 export const SHOW_NEW_DEVICE_ALERTS_DESCRIPTOR = msg({
@@ -735,6 +755,11 @@ export const ACTIVITY_SHARING_DESCRIPTOR = msg({
 export const SENSITIVE_CONTENT_2_DESCRIPTOR = msg({
 	message: 'Sensitive content',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+});
+export const VOICE_ENCRYPTION_DESCRIPTOR = msg({
+	message: 'Voice encryption',
+	comment:
+		'Privacy and safety settings: heading of the group with the saved identity switch for end-to-end encrypted voice calls.',
 });
 
 export const DATE_MODE_LABEL_DESCRIPTOR = msg({

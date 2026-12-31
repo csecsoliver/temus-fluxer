@@ -2,8 +2,8 @@
 
 import {randomUUID} from 'node:crypto';
 import {createTestAccount} from '@app/api/auth/tests/AuthTestUtils';
-import {acceptInvite, createChannel, createChannelInvite, createGuild} from '@app/api/channel/tests/ChannelTestUtils';
 import {ThreadPromotionRepository} from '@app/api/channel/repositories/ThreadPromotionRepository';
+import {acceptInvite, createChannel, createChannelInvite, createGuild} from '@app/api/channel/tests/ChannelTestUtils';
 import {threadsRequest} from '@app/api/channel/tests/ThreadTestUtils';
 import {clearChannelThreadsTaintCacheForTesting} from '@app/api/experiment/ChannelThreadsGate';
 import {addMemberRole, createRole} from '@app/api/guild/tests/GuildTestUtils';
@@ -312,7 +312,9 @@ describe('thread promotion routes', () => {
 			expect(await promote(owner.token, thread.id, body).expect(200).execute()).toMatchObject({status: 'promoted'});
 
 			const audit = await threadsRequest<GuildAuditLogListResponse>(harness, owner.token)
-				.get(`/guilds/${guild.id}/audit-logs?action_type=${AuditLogActionType.THREAD_PROMOTE}`).expect(200).execute();
+				.get(`/guilds/${guild.id}/audit-logs?action_type=${AuditLogActionType.THREAD_PROMOTE}`)
+				.expect(200)
+				.execute();
 			expect(audit.audit_log_entries).toHaveLength(1);
 			expect(audit.audit_log_entries[0]).toMatchObject({target_id: thread.id});
 			const auditDispatches = dispatch.mock.calls.filter(([params]) => params.event === 'GUILD_AUDIT_LOG_ENTRY_CREATE');

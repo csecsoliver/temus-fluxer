@@ -18,7 +18,7 @@ People create an account with an email address, a username and a password.
 
 The instance sends email to confirm addresses and reset passwords. Until email works, you can [create a reset link](#lost-passwords) for someone.
 
-## Single sign-on
+## <span id="changing-the-issuer"></span>Single sign-on
 
 People can sign in through your own identity provider, such as Authentik or Keycloak, over OpenID Connect. In the admin panel, open the "Single Sign-On (SSO)" card on the "Instance Config" page, fill in your provider's details, register the "Redirect URI" it shows with your provider and turn on "Enable SSO".
 
@@ -28,7 +28,7 @@ Register Fluxer there as a single-tenant app.
 
 All URLs must use https. To use a provider on your own network, run `rexctl config set sso.allow_private_addresses true` or set `FLUXER_SSO_ALLOW_PRIVATE_ADDRESSES=true`.
 
-When your provider runs on the same machine and the router doesn't loop connections back, the API can't connect to its public hostname, and sign-in fails after 10 to 15 seconds. Send Fluxer's connections for that hostname to this machine. Then set `FLUXER_SSO_ALLOW_PRIVATE_ADDRESSES=true`, so that the API is allowed to connect to that private address on your network.
+When your provider runs on the same machine and the router doesn't loop connections back, the API can't connect to its public hostname, and sign-in fails after 10 to 15 seconds. Send Fluxer's connections for that hostname to this machine. Then set `FLUXER_SSO_ALLOW_PRIVATE_ADDRESSES=true`, so that the API is allowed to connect to that private address on your network. How you send the connections depends on your setup:
 
 - With Docker without rexctl, add `--add-host auth.example.com:host-gateway` to your `docker run` line, or `extra_hosts: ["auth.example.com:host-gateway"]` under the `fluxer` service in `compose.yaml`.
 - With Podman, add `AddHost=auth.example.com:host-gateway` to the `[Container]` section of the Quadlet file, then reload systemd and restart Fluxer.
@@ -43,7 +43,7 @@ In single-community mode, "Community Roles From Groups" maps your provider's gro
 
 Keycloak leaves it out for people in no groups, and Entra for people in too many.
 
-### Settings
+### <span id="more-settings"></span>Settings
 
 You can also set single sign-on in `fluxer.env`, or under `config` in the Helm chart with the client secret in `existingSecret`. A value saved in the admin panel wins over both.
 
@@ -58,10 +58,12 @@ You can also set single sign-on in `fluxer.env`, or under `config` in the Helm c
 | [`FLUXER_SSO_AUTO_PROVISION`](/operator/settings/#fluxer_sso_auto_provision) | "Automatically provision users on first SSO login" |
 | [`FLUXER_SSO_ALLOWED_DOMAINS`](/operator/settings/#fluxer_sso_allowed_domains) | "Allowed Email Domains" |
 | [`FLUXER_SSO_ENFORCED`](/operator/settings/#fluxer_sso_enforced) | "Require SSO" |
+| [`FLUXER_SSO_SESSION_LIFETIME_MODE`](/operator/settings/#fluxer_sso_session_lifetime_mode) | "Sign People Out" |
+| [`FLUXER_SSO_SESSION_LIFETIME_DAYS`](/operator/settings/#fluxer_sso_session_lifetime_days) | "Days" |
 
 ### Require SSO
 
-"Require SSO" turns off passwords, passkeys and local registration for everyone, the admin panel included. People who are already signed in stay signed in. To end their password sessions, use "Terminate All Sessions" on each [account in the admin panel](#removing-someone), or wait until the sessions expire. Turn it on only after an admin has signed in through your provider. While your provider is down, nobody can sign in, so set up a way back in first and test it.
+"Require SSO" turns off passwords, passkeys and local registration for everyone, the admin panel included. People who are already signed in stay signed in. To end their password sessions, use "Terminate All Sessions" on each [account in the admin panel](#removing-someone), or wait until the sessions expire. Turn it on only after an admin has signed in through your provider. While your provider is down, nobody can sign in, so set up one of these ways back in first and test it:
 
 - With rexctl, run `rexctl admins sign-in-link <admin>` for a one-time link, or `rexctl config set sso.enforced false`.
 - Without rexctl, such as on Docker, Kubernetes or an install by hand, keep an Admin API key. Before you turn on "Require SSO", create one under "Admin API Keys" in the admin panel with `instance:config:update`, and store it where you keep other emergency passwords. A key keeps working while SSO is required, and can turn "Require SSO" off with [Update instance configuration](/admin-api/instance/#update-instance-configuration).
@@ -73,6 +75,10 @@ curl -X PATCH https://chat.example.com/api/v1/admin/instance/config \
 ```
 
 Try that command once with `true` and once with `false` while your provider still works.
+
+### How long SSO sessions last
+
+By default, someone who signed in through your provider is signed out after 30 days without using Fluxer, so people who use it every day stay signed in. To sign everyone out a set time after they signed in instead, choose "This many days after sign-in" under "Sign People Out". To keep people signed in until they sign out themselves, choose "Never sign people out". Every choice applies to sessions that already exist. Sessions from passwords and passkeys don't expire this way.
 
 ### Usernames from your provider
 

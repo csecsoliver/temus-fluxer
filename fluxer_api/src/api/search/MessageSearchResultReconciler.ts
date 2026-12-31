@@ -115,6 +115,7 @@ export async function runMessageSearch({
 	userId,
 	viewer,
 	requestCache,
+	includeSaved,
 }: {
 	searchService: IMessageSearchService;
 	messageRepository: MessageLookupRepository;
@@ -125,6 +126,7 @@ export async function runMessageSearch({
 	userId: UserID;
 	viewer: ThreadViewer;
 	requestCache: RequestCache;
+	includeSaved: boolean;
 }): Promise<MessageSearchResultsResponse> {
 	const hitsPerPage = searchParams.hits_per_page ?? 25;
 	const page = searchParams.page ?? 1;
@@ -137,12 +139,13 @@ export async function runMessageSearch({
 		page,
 		cursor: searchParams.cursor,
 	});
-	const mappedResponses = await responseMapper.mapSearchResultToResponses(
-		result.messages,
+	const mappedResponses = await responseMapper.mapSearchResultToResponses({
+		messages: result.messages,
 		userId,
 		viewer,
 		requestCache,
-	);
+		includeSaved,
+	});
 	return {
 		messages: mappedResponses.messages,
 		channels: mappedResponses.channels,

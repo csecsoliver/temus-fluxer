@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -36,15 +37,14 @@ import (
 )
 
 const (
-	ImageRepo            = "ghcr.io/fluxerapp/fluxer"
-	imageRepoEnv         = "REXCTL_IMAGE_REPO"
+	StockRepo            = settings.StockRepository
 	ContainerData        = native.ContainerData
 	containerEnvFile     = ContainerData + "/fluxer.env"
 	containerSecrets     = "secrets.env"
 	containerModes       = "modes.env"
 	containerStampRel    = "VERSION"
 	ContainerStop        = 130 * time.Second
-	ContainerUID         = 65532
+	ContainerUID         = native.ContainerUID
 	restartUnlessStopped = "unless-stopped"
 	restartAlways        = "always"
 	restartNever         = "no"
@@ -58,20 +58,23 @@ const (
 	containerProxy       = 8080
 	previousSuffix       = "-previous"
 	volumeSuffix         = "-data"
+	containerOpenFiles   = 524288
 	configDirName        = "config"
 	proxyContainerTCP    = "tcp"
 )
 
-func imageRepo() string {
-	if v := strings.TrimSpace(os.Getenv(imageRepoEnv)); v != "" {
-		return v
+func ImageRepo(inst *instance.Instance) string {
+	if inst == nil || inst.State == nil {
+		return settings.Repository(nil)
 	}
-	return ImageRepo
+	return settings.Repository(inst.State.Settings)
 }
 
-func ImageRef(version string) string { return imageRepo() + ":" + version }
+func ImageRef(inst *instance.Instance, version string) string {
+	return ImageRepo(inst) + ":" + version
+}
 
-func ImageRepoInUse() string { return imageRepo() }
+func OwnImage(inst *instance.Instance) bool { return !engine.SameRepo(ImageRepo(inst), StockRepo) }
 
 var imageDigest string
 
@@ -79,8 +82,8 @@ var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 var ErrImageDigest = errors.New("runtime: the downloaded image doesn't match the digest built into this rexctl")
 
-func pinnedDigest(version string) string {
-	if version != stack.EmbeddedRelease() || imageRepo() != ImageRepo || !digestPattern.MatchString(imageDigest) {
+func pinnedDigest(inst *instance.Instance, version string) string {
+	if version != stack.EmbeddedRelease() || OwnImage(inst) || !digestPattern.MatchString(imageDigest) {
 		return ""
 	}
 	return imageDigest
@@ -95,8 +98,6 @@ func VolumeName(inst *instance.Instance) string { return inst.Project() + volume
 func composeVolumeLabels(project, volume string) map[string]string {
 	return map[string]string{"com.docker.compose.project": project, "com.docker.compose.volume": volume}
 }
-
-func ConfigDir(inst *instance.Instance) string { return inst.Path(configDirName) }
 
 func ContainerLabel(kind engine.Kind) string {
 	if kind == "" {
@@ -150,11 +151,11 @@ func restartPolicy(inst *instance.Instance) string {
 	return restartUnlessStopped
 }
 
-func ContainerSpec(inst *instance.Instance, version string, env map[string]string) engine.SingleSpec {
+func ContainerSpec(inst *instance.Instance, set *stack.Set, version string, env map[string]string) engine.SingleSpec {
 	s := engine.SingleSpec{
 		Name:        ContainerName(inst),
-		Image:       ImageRef(version),
-		Cmd:         []string{"run", "--config", containerEnvFile},
+		Image:       ImageRef(inst, version),
+		Cmd:         []string{"run", "--config", containerEnvFile, "--caddy-dir", containerCaddyDir},
 		Env:         []string{"FLUXER_BACKUP_ON_UPGRADE=false"},
 		Labels:      map[string]string{LabelManagedBy: ManagedByRexctl, LabelVersion: version},
 		Ports:       ContainerPorts(inst, env),
@@ -167,11 +168,19 @@ func ContainerSpec(inst *instance.Instance, version string, env map[string]strin
 	}
 	if s.Network != "" {
 		s.Address = strings.TrimSpace(inst.State.Settings[settings.NetworkAddress])
+		s.Aliases = settings.Aliases(inst.State.Settings)
+	}
+	if inst.State.Engine.Kind != string(engine.Podman) {
+		s.OpenFiles = containerOpenFiles
 	}
 	if inst.State.BootService == instance.BootServiceOff {
 		s.Restart = restartNever
 	}
 	mountData(inst, &s, DataFolder(inst), ContainerData)
+	if size := strings.TrimSpace(inst.State.Settings[settings.TempMemory]); size != "" && settings.ReleaseReads(set, settings.TempMemory) {
+		id := strconv.Itoa(ContainerUID)
+		s.Tmpfs = map[string]string{ContainerData + "/tmp": "size=" + size + ",mode=0700,uid=" + id + ",gid=" + id}
+	}
 	s.Labels[labelSpec] = specHash(s)
 	return s
 }
@@ -191,8 +200,17 @@ func specHash(s engine.SingleSpec) string {
 	if len(s.ExtraHosts) > 0 {
 		fmt.Fprintf(h, "%q\x00", s.ExtraHosts)
 	}
+	if s.OpenFiles > 0 {
+		fmt.Fprintf(h, "nofile %d\x00", s.OpenFiles)
+	}
+	for _, k := range slices.Sorted(maps.Keys(s.Tmpfs)) {
+		fmt.Fprintf(h, "tmpfs %s=%s\x00", k, s.Tmpfs[k])
+	}
 	if s.Network != "" {
 		fmt.Fprintf(h, "%s\x00%s\x00%t\x00", s.Network, s.Address, s.KeepDefault)
+		if len(s.Aliases) > 0 {
+			fmt.Fprintf(h, "%q\x00", s.Aliases)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
@@ -209,6 +227,7 @@ type containerEngine interface {
 	LocalImage(ctx context.Context, ref string) (string, bool, error)
 	RepoDigestOf(ctx context.Context, ref string) string
 	RepoDigestsOf(ctx context.Context, ref string) []string
+	ForeignPlatform(ctx context.Context, ref string) (string, bool)
 	RemoveImages(ctx context.Context, refs []string) error
 	DialSingle(ctx context.Context, name string, command ...string) (net.Conn, error)
 	ExecSingle(ctx context.Context, name string, o engine.ExecOptions, command ...string) error
@@ -339,7 +358,7 @@ func (r *containerRT) Status(ctx context.Context) (Status, error) {
 	}
 	if v := c.Labels[LabelVersion]; v != "" {
 		st.RunningRelease = v
-	} else if _, tag, ok := strings.Cut(strings.TrimPrefix(c.Image, imageRepo()), ":"); ok && release.Valid(tag) {
+	} else if _, tag, ok := strings.Cut(strings.TrimPrefix(c.Image, ImageRepo(r.inst)), ":"); ok && release.Valid(tag) {
 		st.RunningRelease = tag
 	}
 	ns := r.n.Status(ctx)
@@ -413,23 +432,56 @@ func (r *containerRT) spec(set *stack.Set, version string) (engine.SingleSpec, e
 	if err != nil {
 		return engine.SingleSpec{}, err
 	}
-	return ContainerSpec(r.inst, version, env), nil
+	return ContainerSpec(r.inst, set, version, env), nil
 }
 
-func (r *containerRT) writeHostCopy(envData []byte) error {
-	dir := ConfigDir(r.inst)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func (r *containerRT) keepAdded(ctx context.Context, e containerEngine, set *stack.Set) error {
+	host := hostCopy(r.inst)
+	data, err := os.ReadFile(host)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	_, err := writeChanged(dir+"/fluxer.env", envData)
-	return err
+	if err := r.n.KeepAdded(set, host, data, r.u.Warn); err != nil {
+		return err
+	}
+	inside, err := e.ReadSingleFile(ctx, r.name(), containerEnvFile)
+	switch {
+	case errors.Is(err, engine.ErrNoFile):
+		return nil
+	case err != nil:
+		return err
+	}
+	return r.n.KeepAdded(set, "fluxer.env in the container", inside, r.u.Warn)
 }
 
-func writeChanged(path string, data []byte) (bool, error) {
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return false, nil
+func hostCopy(inst *instance.Instance) string { return inst.Path(configDirName, EnvFileName) }
+
+func HostCopyLeft(inst *instance.Instance) (string, bool) {
+	path := hostCopy(inst)
+	env, err := envfile.LoadRaw(path)
+	return path, err == nil && native.WrittenByRexctl(env) && !composeNamesConfig(inst)
+}
+
+func composeNamesConfig(inst *instance.Instance) bool {
+	for _, name := range []string{ComposeFileName, overrideFileName} {
+		data, err := os.ReadFile(inst.Path(name))
+		if err == nil && bytes.Contains(data, []byte(configDirName)) {
+			return true
+		}
 	}
-	return true, envfile.WriteFileAtomic(path, data, true)
+	return false
+}
+
+func RemoveHostCopy(inst *instance.Instance) error {
+	path, ok := HostCopyLeft(inst)
+	if !ok {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	_ = os.Remove(inst.Path(configDirName))
+	return nil
 }
 
 func (r *containerRT) push(ctx context.Context, e containerEngine, set *stack.Set) (bool, error) {
@@ -437,11 +489,8 @@ func (r *containerRT) push(ctx context.Context, e containerEngine, set *stack.Se
 	if err != nil {
 		return false, err
 	}
-	if err := r.writeHostCopy(envData); err != nil {
-		return false, err
-	}
 	files := append([]engine.File{
-		{Name: "fluxer.env", Data: envData, Mode: 0o600},
+		{Name: EnvFileName, Data: envData, Mode: 0o600},
 		{Name: containerSecrets, Data: secretsData, Mode: 0o600},
 	}, hostFiles(r.inst)...)
 	changed := false
@@ -463,8 +512,12 @@ func (r *containerRT) push(ctx context.Context, e containerEngine, set *stack.Se
 		changed = true
 		break
 	}
+	caddy, err := r.pushCaddy(ctx, e)
+	if err != nil {
+		return false, err
+	}
 	pushed, err := r.pushGeoIP(ctx, e, set)
-	return changed || pushed, err
+	return changed || caddy || pushed, err
 }
 
 func (r *containerRT) pushGeoIP(ctx context.Context, e containerEngine, set *stack.Set) (bool, error) {
@@ -601,6 +654,9 @@ func (r *containerRT) apply(ctx context.Context, mode applyMode) (containerAppli
 		return a, err
 	}
 	r.n.PinEdgeBind()
+	if err := r.keepAdded(ctx, e, set); err != nil {
+		return a, err
+	}
 	if mode != applyCreate {
 		if err := r.dataGone(); err != nil {
 			return a, err
@@ -674,7 +730,13 @@ func (r *containerRT) apply(ctx context.Context, mode applyMode) (containerAppli
 
 func (r *containerRT) save() error {
 	r.inst.State.Stopped = false
-	return saveState(r.inst)
+	if err := saveState(r.inst); err != nil {
+		return err
+	}
+	if err := RemoveHostCopy(r.inst); err != nil {
+		r.u.Warn("rexctl couldn't remove its old copy of fluxer.env, which Fluxer doesn't read.", "Delete "+hostCopy(r.inst)+".")
+	}
+	return nil
 }
 
 func (r *containerRT) Prepare(ctx context.Context) error {
@@ -868,7 +930,7 @@ func (r *containerRT) plan(o UninstallOptions) Removal {
 		rm.Goes, rm.Stays = folderRows(r.inst, o, rm.Goes, rm.Stays)
 	}
 	if !o.KeepData {
-		rm.Goes = append(rm.Goes, ui.KV{Key: "Images", Value: imageRepo() + ", unless another container uses them"})
+		rm.Goes = append(rm.Goes, ui.KV{Key: "Images", Value: ui.JoinAnd(Repos(r.inst)) + ", unless another container uses them"})
 	}
 	rm.Goes, rm.Stays = backupRows(r.inst, o, rm.Goes, rm.Stays)
 	rm.Goes = append(rm.Goes, firewallRows(r.inst)...)
@@ -912,12 +974,8 @@ func (r *containerRT) Uninstall(ctx context.Context, s *ui.Step, o UninstallOpti
 			r.u.Detail("%v", err)
 			left = append(left, "Your data is still in "+DataFolder(r.inst)+".")
 		}
-		if tags, err := e.ImageTags(ctx, imageRepo()); err == nil {
-			for _, tag := range tags {
-				if err := e.RemoveImages(ctx, []string{ImageRef(tag)}); err != nil && !engine.InUse(err) {
-					r.u.Detail("%v", err)
-				}
-			}
+		if err := pruneImages(ctx, e, Repos(r.inst), nil); err != nil {
+			r.u.Detail("%v", err)
 		}
 	}
 	stillThere(s, append(left, closeFirewall(ctx, r.inst)...))

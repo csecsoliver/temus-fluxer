@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+.grid {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--text-primary);
+	user-select: text;
+	min-width: 0;
+}
+
+.large {
+	display: grid;
+	grid-template-columns: repeat(3, max-content);
+	grid-auto-rows: 1.5rem;
+	column-gap: 1rem;
+	font-size: 1rem;
+	line-height: 1.5rem;
+	font-weight: 600;
+}
+
+.compact {
+	display: flex;
+	width: fit-content;
+	max-width: 100%;
+	gap: 0.5em;
+	height: 1rem;
+	font-size: 0.75rem;
+	line-height: 1rem;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.pending {
+	color: var(--text-tertiary);
+	user-select: none;
+}
+
+.group {
+	white-space: nowrap;
+}
+
+.copyIcon {
+	width: 1rem;
+	height: 1rem;
+}
+
+.copiedIcon {
+	color: var(--status-online);
+}

@@ -15,6 +15,7 @@ import {
 	type GuildJoinGate,
 	GuildJoinGates,
 	IdentifierFirstModes,
+	InstanceMinimumAgeLimits,
 	InstantAccountLimits,
 	type InteractionTierMode,
 	InteractionTierModes,
@@ -22,6 +23,7 @@ import {
 	VerificationBases,
 } from '@fluxer/constants/src/AccountConfigConstants';
 import {resolveEffectiveVerificationBasis} from '@fluxer/constants/src/AccountTierRules';
+import {getRegionalMinimumAge} from '@fluxer/constants/src/RegionalMinimumAge';
 import type {AccountsConfig, AuthConfig} from '@fluxer/schema/src/domains/admin/AccountsConfigSchemas';
 
 export interface AccountsConfigDefaults {
@@ -60,11 +62,12 @@ export function abandonedAccountCleanupDefaults(
 export function hostedAccountsDefaults(): AccountsConfigDefaults {
 	return {
 		auth: {
-			identifier_first: IdentifierFirstModes.OFF,
+			identifier_first: IdentifierFirstModes.ON,
 			instant_accounts: {enabled: true, pow_escalation_per_hour: InstantAccountLimits.DEFAULT_POW_ESCALATION_PER_HOUR},
 		},
 		accounts: {
 			date_of_birth: DateOfBirthPolicies.REQUIRE_NEW_ACCOUNTS,
+			minimum_age: InstanceMinimumAgeLimits.MIN,
 			interaction_tier: InteractionTierModes.LEGACY,
 			verification_basis: VerificationBases.AUTO,
 			guild_join_gate: GuildJoinGates.ALWAYS,
@@ -80,11 +83,12 @@ export function selfHostedAccountsDefaults(params: {
 }): AccountsConfigDefaults {
 	return {
 		auth: {
-			identifier_first: IdentifierFirstModes.AUTO,
+			identifier_first: IdentifierFirstModes.ON,
 			instant_accounts: {enabled: false, pow_escalation_per_hour: InstantAccountLimits.DEFAULT_POW_ESCALATION_PER_HOUR},
 		},
 		accounts: {
 			date_of_birth: params.dateOfBirth ?? DateOfBirthPolicies.OFF,
+			minimum_age: InstanceMinimumAgeLimits.MIN,
 			interaction_tier: params.freshInstall ? InteractionTierModes.ENFORCED : InteractionTierModes.LEGACY,
 			verification_basis: VerificationBases.AUTO,
 			guild_join_gate: GuildJoinGates.ALWAYS,
@@ -143,4 +147,8 @@ export function getEffectiveVerificationBasis(): EffectiveVerificationBasis {
 
 export function getDateOfBirthPolicy(): DateOfBirthPolicy {
 	return getCachedAccountsConfig().date_of_birth;
+}
+
+export function getMinimumAge(countryCode: string | null | undefined): number {
+	return Math.max(getRegionalMinimumAge(countryCode), getCachedAccountsConfig().minimum_age);
 }

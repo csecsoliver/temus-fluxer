@@ -2,8 +2,10 @@
 
 import {Routes} from '@app/app/Routes';
 import {isAutoRedirectExemptPath} from '@app/app/router/RouterConstants';
+import {isStandaloneRoutePath} from '@app/app/router/StandaloneRoutes';
 import {KeyboardModeListener} from '@app/features/app/components/layout/KeyboardModeListener';
 import {MobileBottomNav} from '@app/features/app/components/layout/MobileBottomNav';
+import {parseMobilePaneRoute} from '@app/features/app/components/layout/MobileChatPager';
 import {AppSkeleton} from '@app/features/app/components/skeleton/AppSkeleton';
 import {useLoadingSkeletonRetention} from '@app/features/app/hooks/useLoadingSkeletonRetention';
 import {useSkeletonLayoutMemoryCapture} from '@app/features/app/hooks/useSkeletonLayoutMemoryCapture';
@@ -22,6 +24,7 @@ import Authentication from '@app/features/auth/state/Authentication';
 import GatewaySessions from '@app/features/gateway/transport/GatewaySessionPool';
 import {setPathQueryParams} from '@app/features/messaging/utils/MessagingUrlUtils';
 import {useLastLocationPersistence} from '@app/features/navigation/hooks/useLastLocationPersistence';
+import {abandonUnreachableLastLocation} from '@app/features/navigation/utils/ChannelRouteReachability';
 import {getDefaultLandingPath} from '@app/features/navigation/utils/DefaultLandingUtils';
 import {navigateToWithMobileHistory} from '@app/features/navigation/utils/MobileNavigation';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
@@ -37,9 +40,10 @@ import MobileLayout from '@app/features/ui/state/MobileLayout';
 import {isInstalledPwa} from '@app/features/ui/utils/PwaUtils';
 import * as UserProfileCommands from '@app/features/user/commands/UserProfileCommands';
 import Users from '@app/features/user/state/Users';
+import VoiceCallFullscreen from '@app/features/voice/state/VoiceCallFullscreen';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 const SelfHostedSetupWizardGate = createNamedLoadableComponent({
 	displayName: 'SelfHostedSetupWizardGate',
@@ -70,28 +74,7 @@ export const RootComponent: React.FC<{children?: React.ReactNode}> = observer(({
 	const isHandoffArrival = isAccountHandoffArrival(pathname);
 	const isAutoRedirectExemptRoute = isAutoRedirectExemptPath(pathname);
 	const shouldSkipAutoRedirect = isAutoRedirectExemptRoute || (pathname === Routes.LOGIN && isHandoff);
-	const isStandaloneRoute = useMemo(() => {
-		return (
-			isHandoffArrival ||
-			pathname.startsWith(Routes.LOGIN) ||
-			pathname.startsWith(Routes.REGISTER) ||
-			pathname.startsWith(Routes.FORGOT_PASSWORD) ||
-			pathname.startsWith(Routes.RESET_PASSWORD) ||
-			pathname.startsWith(Routes.RECOVER_ACCOUNT) ||
-			pathname.startsWith(Routes.VERIFY_EMAIL) ||
-			pathname.startsWith(Routes.AUTHORIZE_IP) ||
-			pathname.startsWith(Routes.EMAIL_REVERT) ||
-			pathname.startsWith(Routes.OAUTH_AUTHORIZE) ||
-			pathname.startsWith(Routes.SSO_CALLBACK) ||
-			pathname.startsWith(Routes.REPORT) ||
-			pathname.startsWith(Routes.PREMIUM_CALLBACK) ||
-			pathname.startsWith(Routes.CONNECTION_CALLBACK) ||
-			pathname === '/__notfound' ||
-			pathname.startsWith('/invite/') ||
-			pathname.startsWith('/gift/') ||
-			pathname.startsWith('/theme/')
-		);
-	}, [isHandoffArrival, pathname]);
+	const isStandaloneRoute = isHandoffArrival || isStandaloneRoutePath(pathname);
 	const shouldShowSelfHostedSetup = requiresSelfHostedSetup && !isStandaloneRoute;
 	const shouldBypassGateway = requiresSelfHostedSetup || isStandaloneRoute;
 	const authToken = SessionManager.token;
@@ -223,6 +206,10 @@ export const RootComponent: React.FC<{children?: React.ReactNode}> = observer(({
 	useEffect(() => {
 		if (pathname !== Routes.ME) endAccountHandoffArrival();
 	}, [pathname]);
+	useEffect(() => {
+		if (!isAuthenticated || !isLocationStateHydrated || !Initialization.isReady || Accounts.isSwitching) return;
+		abandonUnreachableLastLocation();
+	}, [isAuthenticated, isLocationStateHydrated, Initialization.isReady, Accounts.isSwitching]);
 	useEffect(() => {
 		if (
 			isHandoffArrival ||
@@ -376,12 +363,15 @@ export const RootComponent: React.FC<{children?: React.ReactNode}> = observer(({
 		navigateWithHistoryStack,
 		normalizeInternalUrl,
 	]);
+	const bottomNavUnderChat =
+		mobileLayoutState.enabled && !VoiceCallFullscreen.isActive && parseMobilePaneRoute(pathname)?.chat === true;
 	const showBottomNav =
 		!isHandoffArrival &&
-		shouldShowMobileBottomNav({
-			mobileLayoutEnabled: mobileLayoutState.enabled,
-			pathname,
-		});
+		(bottomNavUnderChat ||
+			shouldShowMobileBottomNav({
+				mobileLayoutEnabled: mobileLayoutState.enabled,
+				pathname,
+			}));
 	if (shouldShowSelfHostedSetup) {
 		return <SelfHostedSetupWizardGate data-flx="app.router.root-component.self-hosted-setup-wizard-gate" />;
 	}
@@ -396,7 +386,11 @@ export const RootComponent: React.FC<{children?: React.ReactNode}> = observer(({
 						children
 					)}
 					{showBottomNav && currentUser && (
-						<MobileBottomNav currentUser={currentUser} data-flx="app.router.root-component.mobile-bottom-nav" />
+						<MobileBottomNav
+							currentUser={currentUser}
+							inert={bottomNavUnderChat}
+							data-flx="app.router.root-component.mobile-bottom-nav"
+						/>
 					)}
 				</>
 			)}

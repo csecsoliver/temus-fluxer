@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import PiP from '@app/features/ui/state/PiP';
+import type {Room} from '@app/features/voice/call/CallModel';
 import {PiPOverlayInner} from '@app/features/voice/components/pip_overlay/PiPOverlayInner';
 import {pipOverlayLogger} from '@app/features/voice/components/pip_overlay/shared';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
-import type {Room} from 'livekit-client';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
 import {observer} from 'mobx-react-lite';
 import {useEffect, useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -18,7 +19,7 @@ export const PiPOverlay = observer(function PiPOverlay() {
 	useEffect(() => {
 		if (room) setActiveRoom(room);
 	}, [room]);
-	const renderRoom = activeRoom;
+	const renderRoom = isFluxerVoiceSwitchOn() ? room : activeRoom;
 	const portalRoot = typeof document === 'undefined' ? null : document.body;
 	let blockReason: 'missing-portal-root' | 'pip-closed' | 'missing-content' | null = null;
 	if (!portalRoot) {
@@ -36,12 +37,9 @@ export const PiPOverlay = observer(function PiPOverlay() {
 			content,
 			hasCurrentRoom: Boolean(room),
 			currentRoomLocalParticipantIdentity: room?.localParticipant.identity ?? null,
-			hasActiveRoom: Boolean(activeRoom),
-			activeRoomLocalParticipantIdentity: activeRoom?.localParticipant.identity ?? null,
-			renderRoomLocalParticipantIdentity: renderRoom?.localParticipant.identity ?? null,
 			hasPortalRoot: Boolean(portalRoot),
 		});
-	}, [activeRoom, blockReason, content, isOpen, portalRoot, renderRoom, room]);
+	}, [blockReason, content, isOpen, portalRoot, renderRoom, room]);
 	if (!portalRoot || !isOpen || !content) return null;
 	return createPortal(
 		<PiPOverlayInner

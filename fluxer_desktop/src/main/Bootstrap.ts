@@ -19,8 +19,9 @@ import {appendWindowsGpuDriverWorkaroundSwitches} from '@electron/main/ChromiumR
 import {isUpdateOnDemandLaunch} from '@electron/main/DesktopDebugInfo';
 import {prewarmSystemCertificateStore} from '@electron/main/DesktopTrustedCertificates';
 import {armDesktopUpdate, checkDesktopUpdateNow} from '@electron/main/DesktopUpdateGate';
-import {armDesktopUpdatePoll, wakeDesktopUpdatePoll} from '@electron/main/DesktopUpdatePoll';
+import {armDesktopUpdatePoll, stopDesktopUpdatePoll, wakeDesktopUpdatePoll} from '@electron/main/DesktopUpdatePoll';
 import {DesktopUpdateRun, type DesktopUpdateTakeover} from '@electron/main/DesktopUpdateRun';
+import {hideDockWhenHeadless} from '@electron/main/HeadlessLaunch';
 import {isDesktopUpdateRequested, shouldDisableModuleUpdatesForLaunch} from '@electron/main/LaunchOptions';
 import {relaunchStableLaunchPath} from '@electron/main/LinuxLaunchPath';
 import {getDesktopLocalAppProtocol} from '@electron/main/LocalAppProtocol';
@@ -52,6 +53,7 @@ import {
 	ModuleUpdaterStatus,
 } from '@electron/main/ModuleUpdater';
 import {armNativeProbeCache} from '@electron/main/NativeProbeCache';
+import {confirmPortableUpdate, discardPortableUpdate} from '@electron/main/PortableUpdate';
 import {applyPreReadyChromiumConfiguration} from '@electron/main/PreReadyChromium';
 import {resolveDesktopPackageOrigin} from '@electron/main/ShellDownloadFormats';
 import {resolveShellUpdatePlan, ShellUpdateCapability} from '@electron/main/ShellUpdateCapability';
@@ -72,6 +74,7 @@ import {
 	type SplashStatus,
 	setSplashState,
 } from '@electron/main/SplashWindow';
+import {isTabsModeRequested} from '@electron/main/TabsMode';
 import {UpdateServerRetry} from '@electron/main/UpdateServerRetry';
 import {createWindow, getMainWindow} from '@electron/main/Window';
 import {repairWindowsShortcuts} from '@electron/main/WindowsShortcuts';
@@ -178,6 +181,11 @@ function reportModuleLaunch(permit: ModuleLaunchPermit, logger: BootstrapLogger)
 	}
 }
 
+function isMainWindowVisible(): boolean {
+	const window = getMainWindow();
+	return window != null && !window.isDestroyed() && window.isVisible();
+}
+
 async function runBootstrap(): Promise<void> {
 	const logger = createChildLogger('Bootstrap');
 	const userDataConfig = configureProcessStorage();
@@ -223,10 +231,13 @@ async function runBootstrap(): Promise<void> {
 	const bootStateReady = whenBootStatePrewarmed(null);
 	const localProtocol = getDesktopLocalAppProtocol();
 	const windowCreated = new Promise<void>((resolve) => onMainWindowCreated(() => resolve()));
+	const tabsMode = mainApp.decideStartupTabsMode(moduleReady, storageReady);
 	const frameAdmission = localProtocol
 		.prepareBootFrame(moduleReady, async (format) => {
+			if (await tabsMode) return;
 			await Promise.all([bootStateReady, storageReady, windowCreated]);
-			void mainApp.prepareStartupBootFrame(format, storageReady).catch((error: unknown) => {
+			const accountKey = mainApp.readStartupBootAccountKey(storageReady);
+			void mainApp.prepareStartupBootFrame(format, accountKey).catch((error: unknown) => {
 				if (!hasQuitStarted()) logger.warn('Failed to prepare the native boot frame', {error});
 			});
 		})
@@ -237,6 +248,8 @@ async function runBootstrap(): Promise<void> {
 	await app.whenReady();
 	const whenReadyMs = process.uptime() * 1000;
 	if (hasQuitStarted()) return;
+	if (userDataConfig.portable) confirmPortableUpdate();
+	hideDockWhenHeadless();
 	mainApp.initializeMainWindowStartup();
 	decryptBootStatePrewarm();
 	prewarmSystemCertificateStore();
@@ -280,8 +293,16 @@ async function runBootstrap(): Promise<void> {
 		})
 		.catch(rejectRendererReady);
 	if (hasQuitStarted()) return;
-	initialWindowDispatched = true;
-	createStartupWindow();
+	if (!isTabsModeRequested()) {
+		initialWindowDispatched = true;
+		createStartupWindow();
+	} else {
+		void tabsMode.then((tabs) => {
+			if (tabs || hasQuitStarted()) return;
+			initialWindowDispatched = true;
+			createStartupWindow();
+		});
+	}
 	resolveStorageReady(mainApp.openStartupAppStorage());
 	void mainApp.startMainApp(moduleReady, storageReady, frameAdmission).then(
 		(bootSession) => {
@@ -383,6 +404,9 @@ async function runModuleBootstrap(
 				} catch (error) {
 					logger.warn('Failed to reclaim abandoned AppImage staging directories', error);
 				}
+			}
+			if (shellUpdatePlan.capability === ShellUpdateCapability.SELF_UPDATE && shellUpdatePlan.updater === 'portable') {
+				discardPortableUpdate(shellUpdatePlan.target);
 			}
 		})().catch((error: unknown) => logger.warn('Failed to reclaim abandoned AppImage updates', error));
 	});
@@ -759,7 +783,7 @@ async function runModuleBootstrap(
 		const desktopUpdate = moduleUpdatesForcedOff
 			? null
 			: new DesktopUpdateRun({
-					probe: () => updater.checkForUpdate(),
+					probe: (manual) => updater.checkForUpdate({manual}),
 					stageModules: () => updater.stageModules(),
 					activateStagedModules: () => updater.activateStagedForReload(),
 					shellUpdatePlan,
@@ -786,6 +810,9 @@ async function runModuleBootstrap(
 		localNetworkHint.disarm();
 		await refreshModuleRoots(permit.launchAttempt.committed);
 		if (hasQuitStarted()) return;
+		void store.collectGarbage().catch((error: unknown) => {
+			logger.warn('Failed to remove old module versions and downloads', error);
+		});
 		if (desktopUpdate != null) {
 			setOnDemandModuleInstaller(
 				createOnDemandModuleInstaller({
@@ -806,14 +833,19 @@ async function runModuleBootstrap(
 				return;
 			}
 			desktopUpdate.markLaunchSettled();
+			if (hasQuitStarted()) {
+				return;
+			}
 			armDesktopUpdatePoll({
 				plan: resolveModulePollPlan(readDevModulePollInterval()),
 				check: () => checkDesktopUpdateNow(),
+				isWindowShown: isMainWindowVisible,
 				logger,
 			});
 			observeRendererLaunchConfirmed(wakeDesktopUpdatePoll);
 		});
 		app.once('before-quit', () => {
+			stopDesktopUpdatePoll();
 			closeSplashWindow();
 		});
 		if (hasQuitStarted()) {

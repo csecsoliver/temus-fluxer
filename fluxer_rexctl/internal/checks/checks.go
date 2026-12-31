@@ -53,6 +53,7 @@ type Env struct {
 	Project   *engine.Project
 	Host      *host.Info
 	Behind    bool
+	Migrating bool
 	Native    bool
 	Name      string
 	Container bool
@@ -72,6 +73,7 @@ type Env struct {
 	ApplySettings func(ctx context.Context, changes map[string]*string) error
 	Resolve       func(ctx context.Context) error
 	OldAuthority  func(ctx context.Context) (was, now string, err error)
+	RefreshVoice  func(ctx context.Context, moved []string)
 
 	phase         Phase
 	prepared      bool
@@ -128,9 +130,11 @@ var order = []string{
 	"ports",
 	"low-ports",
 	"dns",
+	"admin-dns",
 	"env-file",
 	"stack-files",
 	"stack-edits",
+	"image",
 	"pending-change",
 	"upgrade-unfinished",
 	"restore-unfinished",
@@ -161,8 +165,10 @@ var order = []string{
 	"voice-tls",
 	"voice-registration",
 	"voice-webhook",
+	"voice-reach",
 	"voice-keys",
 	"voice-health",
+	"voice-fluxer-only",
 	"client-ip",
 	"sso-provider",
 	"connection-providers",

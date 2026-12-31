@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {createChannelID} from '@app/api/BrandedTypes';
-import {ThreadPromotionRepository, TRANSITION_LOCK_TTL_SECONDS} from '@app/api/channel/repositories/ThreadPromotionRepository';
-import {executeConditional, fetchOne, setCassandraQueryExecutorForTesting} from '@app/api/database/CassandraQueryExecution';
+import {
+	ThreadPromotionRepository,
+	TRANSITION_LOCK_TTL_SECONDS,
+} from '@app/api/channel/repositories/ThreadPromotionRepository';
+import {
+	executeConditional,
+	fetchOne,
+	setCassandraQueryExecutorForTesting,
+} from '@app/api/database/CassandraQueryExecution';
 import {ThreadTransitionLocks} from '@app/api/Tables';
 import {InMemoryCassandraQueryExecutor} from '@app/api/test/InMemoryCassandraQueryExecutor';
 import {ThreadPromotionInProgressError} from '@fluxer/errors/src/domains/channel/ThreadPromotionInProgressError';
@@ -35,14 +42,18 @@ describe('thread transition locks', () => {
 		// Simulate a crashed holder: the lock row exists with the table TTL applied.
 		expect(
 			await executeConditional(
-				ThreadTransitionLocks.insertIfNotExistsWithTtl({thread_id: THREAD, token: 'crashed-holder'}, TRANSITION_LOCK_TTL_SECONDS),
+				ThreadTransitionLocks.insertIfNotExistsWithTtl(
+					{thread_id: THREAD, token: 'crashed-holder'},
+					TRANSITION_LOCK_TTL_SECONDS,
+				),
 			),
 		).toBe(true);
 		expect(ThreadTransitionLocks.defaultTtlSeconds).toBe(TRANSITION_LOCK_TTL_SECONDS);
 
 		// While the lock is live, another operation cannot acquire it.
-		await expect(repository.withTransition(THREAD, async () => 'blocked', false))
-			.rejects.toBeInstanceOf(ThreadPromotionInProgressError);
+		await expect(repository.withTransition(THREAD, async () => 'blocked', false)).rejects.toBeInstanceOf(
+			ThreadPromotionInProgressError,
+		);
 		expect(await fetchOne(FETCH_LOCK.bind({thread_id: THREAD}))).toMatchObject({token: 'crashed-holder'});
 
 		// Once the TTL elapses the row is treated as absent: a subsequent operation acquires the lock,
@@ -51,16 +62,21 @@ describe('thread transition locks', () => {
 		expect(await fetchOne(FETCH_LOCK.bind({thread_id: THREAD}))).toBeNull();
 		// The stale token can no longer delete the row (the condition fails on the absent/expired row).
 		expect(
-			await executeConditional(ThreadTransitionLocks.conditionalDeleteByPk({thread_id: THREAD}, {token: 'crashed-holder'})),
+			await executeConditional(
+				ThreadTransitionLocks.conditionalDeleteByPk({thread_id: THREAD}, {token: 'crashed-holder'}),
+			),
 		).toBe(false);
 		expect(await repository.withTransition(THREAD, async () => 'recovered')).toBe('recovered');
 		expect(await fetchOne(FETCH_LOCK.bind({thread_id: THREAD}))).toBeNull();
 	});
 
 	it('applies the table default TTL to plain insert-if-not-exists lock rows', async () => {
-		expect(await executeConditional(ThreadTransitionLocks.insertIfNotExists({thread_id: THREAD, token: 'holder'}))).toBe(true);
-		await expect(repository.withTransition(THREAD, async () => 'blocked', false))
-			.rejects.toBeInstanceOf(ThreadPromotionInProgressError);
+		expect(
+			await executeConditional(ThreadTransitionLocks.insertIfNotExists({thread_id: THREAD, token: 'holder'})),
+		).toBe(true);
+		await expect(repository.withTransition(THREAD, async () => 'blocked', false)).rejects.toBeInstanceOf(
+			ThreadPromotionInProgressError,
+		);
 		executor.advanceClockForTesting((TRANSITION_LOCK_TTL_SECONDS + 1) * 1000);
 		expect(await repository.withTransition(THREAD, async () => 'recovered')).toBe('recovered');
 	});

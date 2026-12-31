@@ -22,21 +22,20 @@ const TITLE_DESCRIPTOR = msg({
 const INTRO_DESCRIPTOR = msg({
 	message: '{productName} is now at {host}. Install it from there, then sign in with this app.',
 	comment:
-		'Intro in the modal that explains how to install the app from its new domain. productName is the app name. host is the new domain, for example fluxer.com.',
+		'Intro in the modal that explains how to install the app from its new domain. productName is the app name. host is the new domain.',
 });
 const INSTALL_INTRO_DESCRIPTOR = msg({
 	message: '{productName} is now at {host}. Install it from there.',
 	comment:
-		'Intro in the modal that explains how to install the app from its new domain when the account already moved. productName is the app name. host is the new domain, for example fluxer.com.',
+		'Intro in the modal that explains how to install the app from its new domain when the account already moved. productName is the app name. host is the new domain.',
 });
 const OPEN_IN_SAFARI_STEP_DESCRIPTOR = msg({
 	message: 'Open {host} in Safari.',
-	comment:
-		'First install step on Apple devices. host is the new domain, for example fluxer.com. Safari is the browser.',
+	comment: 'First install step on Apple devices. host is the new domain. Safari is the browser.',
 });
 const OPEN_IN_BROWSER_STEP_DESCRIPTOR = msg({
 	message: 'Open {host} in your browser.',
-	comment: 'First install step on other devices. host is the new domain, for example fluxer.com.',
+	comment: 'First install step on other devices. host is the new domain.',
 });
 const ADD_TO_HOME_SCREEN_STEP_DESCRIPTOR = msg({
 	message: 'Tap Share, then Add to Home Screen.',
@@ -54,9 +53,9 @@ const INSTALL_FROM_BROWSER_STEP_DESCRIPTOR = msg({
 });
 const SIGN_IN_STEP_DESCRIPTOR = msg({
 	message:
-		'Open the new app and choose Sign in with your old {productName} app. Then choose Link a new device here and enter the code it shows.',
+		'Open the new app and choose Other ways to sign in, then Sign in from another device. Then choose Link a new device here and enter the code it shows.',
 	comment:
-		'Third install step. "Sign in with your old {productName} app" and "Link a new device" are button labels and must match their translations. productName is the app name.',
+		'Third install step. "Other ways to sign in", "Sign in from another device" and "Link a new device" are button labels and must match their translations.',
 });
 
 const OPEN_SIGNED_IN_STEP_DESCRIPTOR = msg({

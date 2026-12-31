@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::default_helpers::{
-    MediaWikiArticle, build_image_candidates, fetch_mediawiki_article, fetch_oembed_data,
-    parse_hex_color, resolve_media_url,
+    MAX_GALLERY_IMAGES, MediaWikiArticle, build_image_candidates, fetch_mediawiki_article,
+    fetch_oembed_data, merge_same_pictures, parse_hex_color, resolve_media_url,
 };
 use super::media::{
     build_direct_media_embed, media_kind_from_content_type, media_kind_from_response,
@@ -20,8 +20,6 @@ use crate::types::{EmbedAuthor, EmbedMedia, EmbedProvider, MessageEmbed};
 use std::future::Future;
 use std::pin::Pin;
 use url::Url;
-
-const MAX_GALLERY_IMAGES: usize = 10;
 
 const PLAYER_HOSTS: [&str; 12] = [
     "youtube.com",
@@ -57,6 +55,7 @@ async fn resolve_html(ctx: &ResolveContext<'_>) -> anyhow::Result<ResolverResult
     let result = http_fetch::fetch_url_maybe_body(
         &ctx.http_client,
         ctx.url.as_str(),
+        ctx.allowed_hosts,
         http_fetch::DEFAULT_HTML_MAX_BYTES,
         http_fetch::DEFAULT_TIMEOUT,
         |head| {
@@ -106,7 +105,9 @@ async fn resolve_html(ctx: &ResolveContext<'_>) -> anyhow::Result<ResolverResult
         http_client: ctx.http_client.clone(),
         nsfw_mode: ctx.nsfw_mode,
         media_proxy: ctx.media_proxy,
+        allowed_hosts: ctx.allowed_hosts,
         self_hosted: ctx.self_hosted,
+        hosted_media_base: ctx.hosted_media_base.clone(),
         youtube_api_key: ctx.youtube_api_key.clone(),
         klipy_api_key: ctx.klipy_api_key.clone(),
         activity_pub_signer: ctx.activity_pub_signer.clone(),
@@ -130,6 +131,10 @@ async fn resolve_html(ctx: &ResolveContext<'_>) -> anyhow::Result<ResolverResult
         && !embeds.is_empty()
     {
         return Ok(ResolverResult { embeds });
+    }
+
+    if let Some(result) = super::fxtwitter::resolve_mirror(ctx, &page).await {
+        return Ok(result);
     }
 
     let mediawiki_article = fetch_mediawiki_article(&final_ctx, &page).await;
@@ -156,10 +161,15 @@ async fn resolve_html(ctx: &ResolveContext<'_>) -> anyhow::Result<ResolverResult
         })
         .flatten()
         .filter(|url| is_allowlisted_player_url(url));
-    let open_graph_video_url = og
+    let open_graph_video_is_video = og
         .og_type
         .as_deref()
         .is_some_and(|og_type| og_type.starts_with("video."))
+        || og
+            .video_type
+            .as_deref()
+            .is_some_and(|video_type| video_type.to_ascii_lowercase().starts_with("video/"));
+    let open_graph_video_url = open_graph_video_is_video
         .then(|| {
             og.video_primary
                 .as_deref()
@@ -397,10 +407,7 @@ async fn resolve_image_media(
     oembed: Option<&oembed::OEmbedResponse>,
 ) -> Vec<EmbedMedia> {
     let mut resolved = Vec::new();
-    for candidate in build_image_candidates(&ctx.url, og, oembed)
-        .into_iter()
-        .take(MAX_GALLERY_IMAGES)
-    {
+    for candidate in build_image_candidates(&ctx.url, og, oembed) {
         if let Some(media) = resolve_media_with_metadata_and_size(
             ctx,
             &candidate.url,
@@ -413,7 +420,7 @@ async fn resolve_image_media(
             resolved.push(media);
         }
     }
-    resolved
+    merge_same_pictures(resolved)
 }
 
 fn player_embed_media(url: String) -> EmbedMedia {

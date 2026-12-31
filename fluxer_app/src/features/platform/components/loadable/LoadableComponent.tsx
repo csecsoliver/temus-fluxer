@@ -8,6 +8,7 @@ import {
 	isLazyModuleLoadError,
 	loadLazyModule,
 } from '@app/features/platform/utils/LazyModuleLoader';
+import {Tooltip} from '@app/features/ui/tooltip/Tooltip';
 import {msg} from '@lingui/core/macro';
 import {Trans, useLingui} from '@lingui/react/macro';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react';
@@ -32,7 +33,7 @@ export type LoadableComponent<Props extends object> = ComponentType<Props> & {
 interface CreateLoadableComponentOptions<Props extends object> {
 	displayName: string;
 	load: () => Promise<LoadableModule<Props>>;
-	LoadingComponent?: ComponentType;
+	LoadingComponent?: ComponentType<Props>;
 	ErrorComponent?: ComponentType<LoadableErrorProps>;
 }
 
@@ -65,7 +66,7 @@ const INLINE_LOAD_ERROR_DESCRIPTOR = msg({
 	comment: 'Tooltip on the compact retry control shown where a lazily loaded component failed to load.',
 });
 
-function NullLoadingComponent(): null {
+function NullLoadingComponent(_props: object): null {
 	return null;
 }
 
@@ -83,20 +84,24 @@ function LoadableInlineLoadError({error, retry}: LoadableErrorProps): React.JSX.
 	const {i18n} = useLingui();
 	const {canReload, handleReload} = useLazyModuleRecovery(error, retry);
 	return (
-		<button
-			type="button"
-			className={styles.inline}
-			title={i18n._(INLINE_LOAD_ERROR_DESCRIPTOR)}
-			onClick={canReload ? handleReload : retry}
-			data-flx="platform.loadable.loadable-component.loadable-inline-load-error.inline.reload.button"
+		<Tooltip
+			text={i18n._(INLINE_LOAD_ERROR_DESCRIPTOR)}
+			data-flx="platform.loadable.loadable-component.loadable-inline-load-error.tooltip"
 		>
-			<ArrowClockwiseIcon
-				className={styles.inlineIcon}
-				weight="bold"
-				data-flx="platform.loadable.loadable-component.loadable-inline-load-error.inline-icon"
-			/>
-			<Trans>Retry</Trans>
-		</button>
+			<button
+				type="button"
+				className={styles.inline}
+				onClick={canReload ? handleReload : retry}
+				data-flx="platform.loadable.loadable-component.loadable-inline-load-error.inline.reload.button"
+			>
+				<ArrowClockwiseIcon
+					className={styles.inlineIcon}
+					weight="bold"
+					data-flx="platform.loadable.loadable-component.loadable-inline-load-error.inline-icon"
+				/>
+				<Trans>Retry</Trans>
+			</button>
+		</Tooltip>
 	);
 }
 
@@ -202,7 +207,7 @@ function createLoadableComponent<Props extends object>({
 				/>
 			);
 		}
-		return <LoadingComponent data-flx="platform.loadable.loadable-component.loading-component" />;
+		return <LoadingComponent data-flx="platform.loadable.loadable-component.loading-component" {...props} />;
 	};
 
 	Loadable.displayName = displayName;

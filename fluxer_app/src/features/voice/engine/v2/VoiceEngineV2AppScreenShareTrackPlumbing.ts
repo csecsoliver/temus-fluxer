@@ -2,6 +2,18 @@
 
 import assert from 'node:assert/strict';
 import {
+	type LocalAudioTrack,
+	type LocalParticipant,
+	type LocalVideoTrack,
+	ParticipantEvent,
+	type Track as SdkTrack,
+	Track,
+	TrackEvent,
+	type TrackSender,
+	type VideoCodec,
+} from '@app/features/voice/call/CallModel';
+import {
+	applyNativeScreenShareTarget,
 	applyScreenShareContentHint,
 	enforceScreenShareSenderParameters,
 	getScreenShareBackupSenders,
@@ -11,16 +23,6 @@ import {
 import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
 import {prepareHighFidelityScreenShareAudioTrack} from '@app/features/voice/utils/AudioPublishOptions';
 import type {ScreenShareContentSource} from '@app/features/voice/utils/CodecCapabilityDetector';
-import {
-	type LocalAudioTrack,
-	type LocalParticipant,
-	type LocalVideoTrack,
-	ParticipantEvent,
-	type Track as SdkTrack,
-	Track,
-	TrackEvent,
-	type VideoCodec,
-} from 'livekit-client';
 
 function isVideoCodecValue(value: unknown): value is VideoCodec {
 	return value === 'av1' || value === 'h265' || value === 'h264' || value === 'vp9' || value === 'vp8';
@@ -156,6 +158,7 @@ export class VoiceEngineV2AppScreenShareTrackPlumbing {
 	async enforceTrackSenderParameters(track: LocalVideoTrack, publishedCodec: VideoCodec | undefined): Promise<boolean> {
 		const target = ActiveScreenShareSource.getTarget();
 		if (target === null) return false;
+		applyNativeScreenShareTarget(track, target);
 		let applied = track.sender
 			? (await enforceScreenShareSenderParameters(track.sender, target, {publishedCodec})).applied
 			: false;
@@ -171,7 +174,7 @@ export class VoiceEngineV2AppScreenShareTrackPlumbing {
 	}
 
 	private async enforceBackupSenderParameters(
-		sender: RTCRtpSender,
+		sender: TrackSender,
 		codecOverride: VideoCodec | undefined,
 		publishedCodec: VideoCodec | undefined,
 	): Promise<void> {
@@ -200,7 +203,7 @@ export class VoiceEngineV2AppScreenShareTrackPlumbing {
 				logger.warn('Failed to reapply screen share sender parameters after track restart', {error});
 			});
 		};
-		const onLocalSenderCreated = (sender: RTCRtpSender, senderTrack: SdkTrack, codec?: VideoCodec): void => {
+		const onLocalSenderCreated = (sender: TrackSender, senderTrack: SdkTrack, codec?: VideoCodec): void => {
 			if (senderTrack !== track || sender === track.sender) return;
 			void this.enforceBackupSenderParameters(sender, codec, publishedCodec).catch((error) => {
 				logger.warn('Failed to apply screen share sender parameters to a backup sender', {error, codec});

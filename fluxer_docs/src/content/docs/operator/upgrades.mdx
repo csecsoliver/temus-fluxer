@@ -18,7 +18,7 @@ When Fluxer starts a newer release on older data, it first backs up the database
 
 ## Knowing when a release is out
 
-Fluxer doesn't look for new releases by itself. When you [turn the check on](#turning-the-check-on), it looks once a day and tells you in these places when one is out.
+Fluxer doesn't look for new releases by itself. When you [turn the check on](#turning-the-check-on), it looks once a day and tells you in these places when one is out:
 
 - The admin panel shows a line at the top of the Users page. Its Updates page, under Configuration, has the version, the day it came out and the upgrade command for this instance with the new version already filled in.
 - The log shows the upgrade command once.
@@ -103,7 +103,9 @@ The image tag follows the chart version, so a newer chart upgrades Fluxer. It ta
 rexctl upgrade
 ```
 
-rexctl upgrades itself and Fluxer, takes a full backup first, and goes back to the release you had if the new one doesn't start. On Linux, `rexctl auto-upgrade on` upgrades every day or once a week, at about 04:00 unless you pass `--at`, and sends a notice after each upgrade when you set an address with `--notify`.
+rexctl upgrades itself and Fluxer, takes a full backup first, and goes back to the release you had if the new one doesn't start. `rexctl upgrade --check` shows whether the next release changes the database and what the backup before it holds.
+
+With many uploads, `rexctl upgrade --backup without-uploads` or `rexctl auto-upgrade on --backup without-uploads` leaves them out of that backup, so it is smaller and quicker. An upgrade doesn't change uploads, so the backup still takes you back. Uploads stay where they are when you go back, and files deleted after the backup stay deleted. When a release changes how uploads are stored, the backup holds them anyway. On Linux, `rexctl auto-upgrade on` upgrades every day or once a week, at about 04:00 unless you pass `--at`, and sends a notice after each upgrade when you set an address with `--notify`.
 
 </TabItem>
 </Tabs>
@@ -181,11 +183,13 @@ Before a restore, rexctl backs up the instance as it is now and prints the comma
 
 The compose file and `docker run` use the tag you give them, and nothing upgrades Fluxer behind your back. With rexctl on Linux, `rexctl auto-upgrade on` upgrades every day or once a week, at about 04:00 unless you pass `--at`, with the same backup and go-back as `rexctl upgrade`. rexctl doesn't offer automatic upgrades on Docker Desktop.
 
+When the instance runs [your own build](/operator/build-from-source/#run-your-own-build), each run looks for your image of the new release first. Until you build it, the run stops before it changes anything and the old release keeps running.
+
 Each run asks `fluxer.dev` for the newest release itself. It doesn't need `FLUXER_UPDATE_CHECK`, and turning on automatic upgrades doesn't turn the check on.
 
 We don't recommend tools that pull a new image by themselves, such as Watchtower or Podman's auto-update. Fluxer still backs up first, but going back needs a manual restore.
 
-## Turning the check on
+## <span id="turning-the-check-off"></span>Turning the check on
 
 The release check is off unless you turn it on. Once it's on, Fluxer asks https://fluxer.dev/releases.json for the list of releases once a day and compares it with its own version on your machine. Every instance that asks gets exactly the same list back.
 
@@ -201,6 +205,25 @@ The request is a plain GET with the user agent `Fluxer`. It has no instance ID, 
 - `FLUXER_UPDATE_CHECK_URL` points the check at a copy of the list you host yourself.
 - `fluxerd version --check` asks each time you run it, even with the check off.
 - A list Fluxer saved before you turned the check off stays in the admin panel and `rexctl status` until you upgrade past it.
+
+## Entrance sounds after the soundboard upgrade
+
+The soundboard stays off until you set `soundboard_enabled` in the Fluxer voice configuration. While it is off, [entrance sounds](/http-api/entrance-sounds/) work as before and nothing here needs to run. Run the command below before you turn the soundboard on.
+
+Turning the soundboard on turns the entrance sounds people uploaded before it into [legacy sounds](/http-api/soundboard/#legacy-sounds). Each one keeps working as its owner's entrance sound once you run the command below. It copies each clip to where the soundboard reads it and moves each person's entrance sound choices into their guild settings. It never changes an entrance sound someone has already picked, so you can run it again safely.
+
+Run it with `--dry-run` first, which prints the same report and changes nothing.
+
+| How Fluxer runs | Command |
+| --- | --- |
+| Compose file | `docker compose exec fluxer /opt/fluxer/current/bin/node /opt/fluxer/current/api/dist/MigrateEntrypoint.js soundboard-legacy --dry-run` |
+| `docker run` | `docker exec fluxer /opt/fluxer/current/bin/node /opt/fluxer/current/api/dist/MigrateEntrypoint.js soundboard-legacy --dry-run` |
+| Podman | `podman exec fluxer /opt/fluxer/current/bin/node /opt/fluxer/current/api/dist/MigrateEntrypoint.js soundboard-legacy --dry-run` |
+| Kubernetes | `kubectl -n fluxer exec fluxer-0 -- /opt/fluxer/current/bin/node /opt/fluxer/current/api/dist/MigrateEntrypoint.js soundboard-legacy --dry-run` |
+
+Then run the same command without `--dry-run`. The command prints a JSON report. It exits with 0 when every clip was copied and checked, and with 3 when a clip is missing or its copy has the wrong size. The `mismatches` list in the report shows those clips. Choices for direct messages are dropped, because entrance sounds play only in community voice channels.
+
+Once that run exits with 0, add `--cleanup` to delete the old copies of the clips. It checks every copy again first. When any copy is missing or has the wrong size it exits with 3, lists those clips under `mismatches` and deletes nothing, so run the command without `--cleanup` again before you retry. `--cleanup --dry-run` reports how many old clips it would delete.
 
 ## PostgreSQL upgrades
 

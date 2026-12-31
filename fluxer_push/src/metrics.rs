@@ -18,16 +18,18 @@ pub enum JobKind {
     Message,
     Clear,
     Ring,
+    RingCancel,
 }
 
 impl JobKind {
-    pub const ALL: [Self; 3] = [Self::Message, Self::Clear, Self::Ring];
+    pub const ALL: [Self; 4] = [Self::Message, Self::Clear, Self::Ring, Self::RingCancel];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Message => "message",
             Self::Clear => "clear",
             Self::Ring => "ring",
+            Self::RingCancel => "ring_cancel",
         }
     }
 }
@@ -87,14 +89,16 @@ pub enum SendResult {
     TokenInvalid,
     Permanent,
     Transient,
+    Deferred,
 }
 
 impl SendResult {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Accepted,
         Self::TokenInvalid,
         Self::Permanent,
         Self::Transient,
+        Self::Deferred,
     ];
 
     pub fn label(self) -> &'static str {
@@ -103,6 +107,7 @@ impl SendResult {
             Self::TokenInvalid => "token_invalid",
             Self::Permanent => "permanent",
             Self::Transient => "transient",
+            Self::Deferred => "deferred",
         }
     }
 }

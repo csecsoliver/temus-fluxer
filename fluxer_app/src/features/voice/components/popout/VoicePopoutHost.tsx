@@ -5,12 +5,16 @@ import {createNamedLoadableComponent} from '@app/features/platform/components/lo
 import {PopoutWindow} from '@app/features/ui/popout_window/PopoutWindow';
 import styles from '@app/features/voice/components/popout/VoicePopoutHost.module.css';
 import {VoicePopoutScopeContext} from '@app/features/voice/components/popout/VoicePopoutScopeContext';
+import {StageSidePanel} from '@app/features/voice/components/stage/StageSidePanel';
 import {useVoiceEngineConnectionState} from '@app/features/voice/components/useVoiceEngineConnectionState';
 import {VoiceCallView} from '@app/features/voice/components/VoiceCallView';
+import voiceCallStyles from '@app/features/voice/components/VoiceCallView.module.css';
+import {withVoiceRoomScope} from '@app/features/voice/components/VoiceRoomScope';
 import {
 	asVoiceEngineConnectionState,
 	VoiceEngineConnectionState,
 } from '@app/features/voice/engine/VoiceConnectionStateMachine';
+import {isFluxerVoiceUiIn} from '@app/features/voice/state/FluxerVoiceUi';
 import PopoutWindowManager, {
 	isVoicePopoutAlwaysOnTopSupported,
 	VOICE_CALL_POPOUT_DEFAULT_HEIGHT,
@@ -21,8 +25,10 @@ import PopoutWindowManager, {
 	type VoicePopoutDescriptor,
 	type VoiceTilePopoutDescriptor,
 } from '@app/features/voice/state/PopoutWindowManager';
+import StagePanel from '@app/features/voice/state/StagePanel';
 import {VOICE_CALL_DESCRIPTOR} from '@app/features/voice/utils/VoiceMessageDescriptors';
 import {useLingui} from '@lingui/react/macro';
+import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
 import {useCallback, useEffect} from 'react';
@@ -44,9 +50,18 @@ const VoiceCallPopoutContent = observer(function VoiceCallPopoutContent({
 		PopoutWindowManager.close(descriptor.key, descriptor.generation);
 	}, [channel, descriptor.generation, descriptor.key]);
 	if (!channel) return null;
+	const stagePanel = channel.isStage() ? StagePanel.get(channel.id) : null;
 	return (
 		<div className={styles.callContent} data-flx="voice.voice-popout-host.call-content">
-			<VoiceCallView channel={channel} inPopout data-flx="voice.voice-popout-host.voice-call-view" />
+			<div
+				className={clsx(styles.callMain, isFluxerVoiceUiIn(channel.id) && voiceCallStyles.popoutCallContainer)}
+				data-flx="voice.voice-popout-host.call-main"
+			>
+				<VoiceCallView channel={channel} inPopout data-flx="voice.voice-popout-host.voice-call-view" />
+			</div>
+			{stagePanel && (
+				<StageSidePanel channel={channel} kind={stagePanel} data-flx="voice.voice-popout-host.stage-side-panel" />
+			)}
 		</div>
 	);
 });
@@ -112,7 +127,7 @@ const VoicePopoutWindowRenderer = observer(function VoicePopoutWindowRenderer({
 	);
 });
 
-export const VoicePopoutHost: React.FC = observer(function VoicePopoutHost() {
+const VoicePopoutHostUnscoped: React.FC = observer(function VoicePopoutHost() {
 	const connectionState = asVoiceEngineConnectionState(useVoiceEngineConnectionState());
 	const hasOpenPopouts = PopoutWindowManager.openPopoutCount > 0;
 	const hasConnectionBoundPopouts = PopoutWindowManager.openPopouts.some(
@@ -136,3 +151,5 @@ export const VoicePopoutHost: React.FC = observer(function VoicePopoutHost() {
 		</>
 	);
 });
+
+export const VoicePopoutHost: React.FC = withVoiceRoomScope(VoicePopoutHostUnscoped);

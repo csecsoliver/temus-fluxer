@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type {Track} from '@app/features/voice/call/CallModel';
 import {
 	isScreenShareAudioPublicationLike,
 	type VoiceTrackPublicationSourceLike,
 	VoiceTrackSource,
 } from '@app/features/voice/engine/VoiceTrackSource';
-import type {VoiceNoiseSuppressionBackend} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionBackends';
+import type {NoiseSuppressionState} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionRuntime';
 import type {AppMetricsSnapshot, DesktopInfo, GpuInfo} from '@app/types/electron.d';
+import type {FluxerVoiceStatsBlock} from '@fluxer/voice_client/room';
 import {
 	selectVoiceEngineV2StatsPresentationProjection,
 	type VoiceEngineV2StatsPresentationProjection,
@@ -23,7 +25,6 @@ import type {
 	VoiceEngineV2TransportInfo,
 	VoiceEngineV2VoiceStats,
 } from '@fluxer/voice_engine_v2/src/protocol/types';
-import type {Track} from 'livekit-client';
 
 export interface ScreenShareAudioPublicationDiagnostic {
 	trackSid: string | null;
@@ -67,6 +68,7 @@ export interface StatsForNerdsData {
 	remoteScreenShare: VoiceEngineV2PerTrackStats | null;
 	remoteAudio: VoiceEngineV2PerTrackStats | null;
 	remoteScreenShareAudio: VoiceEngineV2PerTrackStats | null;
+	connectionStats: FluxerVoiceStatsBlock | null;
 	connection: {
 		voiceServerEndpoint: string;
 		reconnectionCount: number;
@@ -74,11 +76,10 @@ export interface StatsForNerdsData {
 	audio: {
 		echoCancellation: boolean;
 		autoGainControl: boolean;
-		noiseSuppressionBackend: VoiceNoiseSuppressionBackend;
-		requestedNoiseSuppressionBackend: VoiceNoiseSuppressionBackend;
+		noiseSuppressionMode: NoiseSuppressionState['mode'];
+		noiseSuppressionFallback: NoiseSuppressionState['fallback'];
 		browserNoiseSuppression: boolean;
 		voiceInputGraphUnavailable: boolean;
-		deepFilterLevels: {inputRms: number; outputRms: number; contextTime: number} | null;
 		processingMode: string;
 	};
 	screenShareSettings: {
@@ -98,6 +99,7 @@ export interface StatsForNerdsData {
 		shareDesktopAudio: boolean;
 		shareAppAudio: boolean;
 		muteStreamAudio: boolean;
+		loweredFrameRate?: number;
 	};
 	screenShareAudioCapture: {
 		nativeCapture: Record<string, unknown>;
@@ -142,6 +144,7 @@ export interface VoiceStatsForNerdsPresentation {
 	remoteScreenShare: VoiceEngineV2PerTrackStats | null;
 	remoteAudio: VoiceEngineV2PerTrackStats | null;
 	remoteScreenShareAudio: VoiceEngineV2PerTrackStats | null;
+	connectionStats: FluxerVoiceStatsBlock | null;
 	sparklines: StatsForNerdsData['sparklines'];
 }
 
@@ -174,6 +177,7 @@ export interface VoiceStatsForNerdsPresentationInput {
 	perTrackStats: ReadonlyArray<VoiceEngineV2PerTrackStats>;
 	statsTimeSeries: ReadonlyArray<VoiceEngineV2StatsSample>;
 	nativeStats: VoiceEngineV2Stats | null;
+	connectionStats: FluxerVoiceStatsBlock | null;
 	publisherTransport: VoiceEngineV2TransportInfo | null;
 	subscriberTransport: VoiceEngineV2TransportInfo | null;
 	localParticipant: ParticipantPublicationLookup | null | undefined;
@@ -381,6 +385,7 @@ export function buildVoiceStatsForNerdsPresentation(
 		perTrackStats,
 		statsTimeSeries,
 		nativeStats,
+		connectionStats,
 		publisherTransport,
 		subscriberTransport,
 		localParticipant,
@@ -444,6 +449,7 @@ export function buildVoiceStatsForNerdsPresentation(
 		remoteScreenShare: nativeProjection ? nativeProjection.remoteScreenShare : remoteScreenShare,
 		remoteAudio: nativeProjection ? nativeProjection.remoteAudio : remoteAudio,
 		remoteScreenShareAudio: nativeProjection ? nativeProjection.remoteScreenShareAudio : remoteScreenShareAudio,
+		connectionStats,
 		sparklines: buildVoiceStatsSparklines(statsTimeSeries),
 	};
 }

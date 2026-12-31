@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {
-	getMobileAppNagbarDismissedKey,
-	resolveMobileAppNagbarVariant,
-} from '@app/features/app/components/layout/app_layout/nagbars/MobileAppNagbarVariant';
 import {ACCOUNT_LIMITED_DESCRIPTOR} from '@app/features/channel/components/channel_header_components/developer_tools/OptionPresets';
 import type {Nagbar, NagbarToggleKey} from '@app/features/ui/state/Nagbar';
 import type {MessageDescriptor} from '@lingui/core';
@@ -18,11 +14,6 @@ const MOBILE_APP_NAGBAR_DESCRIPTOR = msg({
 	message: 'Mobile app nagbar',
 	comment:
 		'Developer / debug surface — keep terse and technical. Label in the developer Nagbar controls panel for the banner that points to the Fluxer app on the App Store and Google Play.',
-});
-const COMMUNITY_MEMBERSHIP_CTA_NAGBAR_DESCRIPTOR = msg({
-	message: 'Community membership CTA nagbar',
-	comment:
-		'Developer / debug surface — keep terse and technical. Label in the developer Nagbar controls panel for the community-membership CTA banner.',
 });
 const CORRUPTED_INSTALLATION_NAGBAR_DESCRIPTOR = msg({
 	message: 'Corrupted installation nagbar',
@@ -273,18 +264,9 @@ export const getNagbarControls = (): Array<NagbarControlDefinition> => [
 		label: MOBILE_APP_NAGBAR_DESCRIPTOR,
 		forceKey: 'forceMobileApp',
 		forceHideKey: 'forceHideMobileApp',
-		resetKeys: ['forceMobileApp', 'androidAppDismissed', 'iosAppDismissed'],
+		resetKeys: ['forceMobileApp', 'mobileAppDismissed'],
 		actualStatus: USING_ACTUAL_STATE,
-		dismissedKey: getMobileAppNagbarDismissedKey(resolveMobileAppNagbarVariant()),
-	}),
-	createNagbarControl({
-		key: 'forceGuildMembershipCta',
-		label: COMMUNITY_MEMBERSHIP_CTA_NAGBAR_DESCRIPTOR,
-		forceKey: 'forceGuildMembershipCta',
-		forceHideKey: 'forceHideGuildMembershipCta',
-		resetKeys: ['forceGuildMembershipCta', 'guildMembershipCtaDismissed'],
-		actualStatus: USING_ACTUAL_STATE,
-		dismissedKey: 'guildMembershipCtaDismissed',
+		dismissedKey: 'mobileAppDismissed',
 	}),
 	createNagbarControl({
 		key: 'forceCorruptedInstallation',

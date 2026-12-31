@@ -31,7 +31,7 @@ import {useDMMenuData} from '@app/features/ui/action_menu/items/DMMenuData';
 import {MuteDMMenuItem} from '@app/features/ui/action_menu/items/DMMenuItems';
 import {InviteToCommunityMenuItem} from '@app/features/ui/action_menu/items/InviteMenuItems';
 import {MentionUserMenuItem} from '@app/features/ui/action_menu/items/MentionUserMenuItem';
-import {MessageUserMenuItem} from '@app/features/ui/action_menu/items/MessageUserMenuItem';
+import {MessageUserMenuItem, OpenDMInNewTabMenuItem} from '@app/features/ui/action_menu/items/MessageUserMenuItem';
 import {
 	BlockUserMenuItem,
 	ChangeFriendNicknameMenuItem,
@@ -41,9 +41,10 @@ import {
 import {AddNoteMenuItem} from '@app/features/ui/action_menu/items/UserNoteMenuItems';
 import {UserProfileMenuItem} from '@app/features/ui/action_menu/items/UserProfileMenuItem';
 import {
-	EntranceSoundListenerSubmenu,
 	LocalMuteParticipantMenuItem,
+	ParticipantBalanceSlider,
 	ParticipantVolumeSlider,
+	SoundboardMuteMenuItem,
 } from '@app/features/ui/action_menu/items/VoiceParticipantMenuItems';
 import {MenuGroup} from '@app/features/ui/action_menu/MenuGroup';
 import {MenuItem} from '@app/features/ui/action_menu/MenuItem';
@@ -308,6 +309,11 @@ export const GroupDMMemberContextMenu: React.FC<GroupDMMemberContextMenuProps> =
 						onClose={onClose}
 						data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.message-user-menu-item"
 					/>
+					<OpenDMInNewTabMenuItem
+						user={user}
+						onClose={onClose}
+						data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.open-dm-in-new-tab-menu-item"
+					/>
 					{showStartVoiceCall && (
 						<StartVoiceCallMenuItem
 							user={user}
@@ -331,6 +337,10 @@ export const GroupDMMemberContextMenu: React.FC<GroupDMMemberContextMenuProps> =
 						<ParticipantVolumeSlider
 							userId={user.id}
 							data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.participant-volume-slider"
+						/>
+						<ParticipantBalanceSlider
+							userId={user.id}
+							data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.participant-balance-slider"
 						/>
 					</MenuGroup>
 				)}
@@ -401,9 +411,9 @@ export const GroupDMMemberContextMenu: React.FC<GroupDMMemberContextMenuProps> =
 							onClose={onClose}
 							data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.local-mute-participant-menu-item"
 						/>
-						<EntranceSoundListenerSubmenu
+						<SoundboardMuteMenuItem
 							userId={user.id}
-							data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.entrance-sound-submenu"
+							data-flx="ui.action-menu.group-dm-context-menu.group-dm-member-context-menu.soundboard-mute-menu-item"
 						/>
 					</MenuGroup>
 				)}

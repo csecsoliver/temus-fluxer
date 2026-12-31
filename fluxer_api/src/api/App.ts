@@ -4,9 +4,10 @@ import {createInitializer, createShutdown} from '@app/api/app/APILifecycle';
 import {registerControllers} from '@app/api/app/ControllerRegistry';
 import {configureMiddleware} from '@app/api/app/MiddlewarePipeline';
 import type {APIConfig} from '@app/api/config/APIConfig';
+import {recordRequestOutcome} from '@app/api/infrastructure/events/RequestOutcomeCounts';
 import {StorageFullError, StorageReadOnlyError} from '@app/api/infrastructure/IStorageService';
-import {recordRequestStatus} from '@app/api/middleware/RequestErrorTelemetry';
-import type {ServiceSingletonDependencies} from '@app/api/middleware/ServiceSingletons';
+import {BotLibraryMetricsMiddleware} from '@app/api/middleware/BotLibraryMetricsMiddleware';
+import {InternalPathMiddleware} from '@app/api/middleware/InternalPathMiddleware';
 import type {HonoApp, HonoEnv} from '@app/api/types/HonoEnv';
 import {AppErrorHandler, AppNotFoundHandler} from '@fluxer/errors/src/domains/core/ErrorHandlers';
 import {ServiceUnavailableError} from '@fluxer/errors/src/domains/core/ServiceUnavailableError';
@@ -20,7 +21,7 @@ import {KVClientError, KVClientErrorCode} from '@pkgs/kv_client/src/KVClientErro
 import type {Context} from 'hono';
 import {Hono} from 'hono';
 
-interface CreateAPIAppOptions extends ServiceSingletonDependencies {
+interface CreateAPIAppOptions {
 	config: APIConfig;
 	logger: LoggerInterface;
 	registerRoutes?: (routes: HonoApp) => void;
@@ -45,8 +46,8 @@ function TelemetryAwareAppErrorHandler(error: Error, ctx: Context<HonoEnv>): Res
 	const err = isUnavailableDependency(error) ? new ServiceUnavailableError({cause: error}) : error;
 	if (!(err instanceof IpBannedError)) {
 		const status = resolveErrorStatus(err);
-		if (status !== null && !ctx.get('user')) {
-			recordRequestStatus(ctx.req.raw, status);
+		if (status !== null) {
+			recordRequestOutcome(ctx, status);
 		}
 	}
 	return AppErrorHandler(err, ctx);
@@ -72,6 +73,7 @@ export async function createAPIApp(options: CreateAPIAppOptions): Promise<APIApp
 	const app = new Hono<HonoEnv>({strict: true});
 	const {middleware: metricsMiddleware, metricsHandler, renderMetrics} = createMetricsMiddleware('api');
 	app.use('*', metricsMiddleware);
+	app.use('*', BotLibraryMetricsMiddleware);
 	app.get('/_metrics', metricsHandler);
 	app.use(
 		'*',
@@ -80,13 +82,14 @@ export async function createAPIApp(options: CreateAPIAppOptions): Promise<APIApp
 			permissionsPolicy: LOCKED_DOWN_PERMISSIONS_POLICY,
 		}),
 	);
+	app.use('*', InternalPathMiddleware);
 	app.route('/v1', routes);
 	app.route('/', routes);
 	app.onError(TelemetryAwareAppErrorHandler);
 	app.notFound(AppNotFoundHandler);
 	return {
 		app,
-		initialize: createInitializer(config, logger, {operatorPassWallPublisher: options.operatorPassWallPublisher}),
+		initialize: createInitializer(config, logger),
 		shutdown: shutdownApiLifecycle,
 		renderMetrics,
 	};

@@ -18,6 +18,7 @@ The public description of one instance.
 | --- | --- | --- |
 | codename? | string | The protocol generation the instance speaks |
 | api_code_version | integer | The API code version, which goes up when clients need to change their behaviour |
+| version? | string | The release version of the server, such as `2026.1201.31153`, or `dev` for a local build |
 | endpoints | [instance endpoints](#instance-endpoints-object) object | Public service URLs |
 | captcha | [captcha configuration](#captcha-configuration-object) object | CAPTCHA configuration |
 | features | [instance features](#instance-features-object) object | Instance-wide feature switches |
@@ -42,6 +43,8 @@ The public description of one instance.
 
 <sup>2</sup> Guilds keep the feature behind a hidden badge, so a discoverable guild is still listed in discovery. When a guild has more than one of these badges, clients show the next badge that isn't hidden
 
+`voice_origins` also lists the origins of every [Fluxer voice server](/voice/#fluxer-voice): its `wss://` endpoint and its `https://` media origin.
+
 ## Guild badge object
 
 A custom badge that instance admins give to guilds. A guild lists the badges it has in `badge_ids`. Clients look up the IDs they don't know with [List guild badges](#list-guild-badges), skip the IDs it leaves out, and show the badges in ascending `position` order.
@@ -59,7 +62,7 @@ A custom badge that instance admins give to guilds. A guild lists the badges it 
 
 ### Loading badges
 
-A client can show guild badges without holding the whole catalogue.
+To show guild badges without holding the whole catalogue, a client can follow these steps:
 
 1. Keep the badges from `guild_badges` and the `custom_badges_version` of the discovery document.
 2. For each guild, look up the IDs in `badge_ids` that you don't know, in batches of up to 100, with `ids` and `version` set.
@@ -149,6 +152,8 @@ Instance-wide switches to check before you offer a feature.
 | self_hosted | boolean | Whether the instance is self-hosted |
 | presigned_attachment_uploads | boolean | Whether you can request presigned attachment upload URLs |
 | proxy_attachments_through_api? | boolean | Whether [attachment URLs point at the API](/http-api/messages/#attachment-urls-on-the-api), false when missing |
+| soundboard? | boolean | Whether the [soundboard](/http-api/soundboard/) is on, false when missing. While it's off, guilds use the older entrance sounds |
+| fluxer_voice? | boolean | Whether the instance has `enabled` on in its Fluxer voice configuration, false when missing |
 | emails_enabled | boolean | Whether the instance sends email |
 | phone_verification_enabled | boolean | Deprecated. Always false |
 | discovery_enabled? | boolean | Whether the Explore community directory is available, true when missing |
@@ -167,6 +172,8 @@ Instance-wide switches to check before you offer a feature.
 | verification_basis? | string | What an account needs to be verified, `confirmed_email` or `local_credential` |
 
 When `emails_enabled` is false, email verification, password recovery and IP authorisation don't work.
+
+While [applications to Explore](/http-api/discovery/) are paused, the object also has `discovery_applications_paused` set to true. It's missing otherwise.
 
 ### Instant account availability
 
@@ -204,7 +211,7 @@ On a `username` instance, email routes return 400 `EMAIL_UNAVAILABLE_ON_INSTANCE
 | none | Usernames are unique and have no tag, and every account that isn't a bot has the discriminator `0000` |
 | random | Every account gets a random tag that can be changed |
 
-## GIF provider object
+## <span id="response-gif"></span>GIF provider object
 
 ### Structure
 
@@ -224,6 +231,7 @@ Check `services.gif_enabled` before you show a GIF picker.
 | --- | --- | --- |
 | mode | string | The [registration mode](#registration-modes) |
 | admin_registration_urls_enabled | boolean | Whether [register an account](/http-api/authentication/#register-an-account) accepts an admin-issued `registration_url_code`, which works even while `mode` is `closed` |
+| pending_approval_message | ?string | Plain text to show while a new account waits for approval, or null for the default text |
 
 ### Registration modes
 
@@ -282,7 +290,7 @@ The rules you evaluate to work out the limits for an account or a guild.
 | rules | array[[limit rule](#limit-rule-object) object] | The rules to evaluate |
 | defaultsHash | string | A hash of the release's default limit values, which changes when a release changes them |
 
-Each rule lists the keys that differ from the release defaults, plus `max_guild_emojis`, `max_guild_stickers` and their aliases whenever the rule sets them. The document doesn't include the defaults, and your client needs its own copy of them. To resolve limits, follow these steps.
+Each rule lists the keys that differ from the release defaults, plus `max_guild_emojis`, `max_guild_stickers` and their aliases whenever the rule sets them. The document doesn't include the defaults, and your client needs its own copy of them. To resolve limits, follow these steps:
 
 1. Start with the default value of every [limit key](#limit-keys).
 2. Sort the rules by the number of traits and guild features in their filters, fewest first, keeping the published order for ties.
@@ -308,7 +316,7 @@ Use the resolved values to show limits in your UI. The API still checks every li
 | --- | --- | --- |
 | id | string | The rule ID |
 | filters? | [limit filters](#limit-filters-object) object | What selects the rule, omitted when it always matches |
-| overrides | map[string, integer] | Values keyed by [limit key](#limit-keys). Negative values are ignored |
+| overrides | map[string, integer] | Values keyed by [limit key](#limit-keys). Negative values are ignored. Every rule also has `max_bookmarks` and `max_favorite_memes` set to 1000000 for older clients. Neither is a limit any more |
 
 ### Example
 
@@ -342,29 +350,29 @@ A `feature_` key is `1` when the feature is available and `0` when it isn't. The
 | --- | --- |
 | avatar_max_size | Maximum avatar upload size in bytes, up to 104857600 (user) |
 | emoji_max_size | Maximum emoji upload size in bytes, up to 104857600 (guild) |
-| feature_animated_avatar | Animated avatar uploads (user) |
+| feature_animated_avatar | Animated avatar uploads, globally and per guild (user) |
 | feature_animated_banner | Animated banner uploads (user) |
 | feature_custom_discriminator | Choosing a custom discriminator, ignored with the `none` tag style (user) |
 | feature_custom_notification_sounds | Custom notification sounds (user) |
 | feature_early_access | Beta features (user) |
 | feature_global_expressions | Using expressions in every guild (user) |
 | feature_guild_create | Creating communities while the instance restricts it (user) |
-| feature_higher_video_quality | Screen shares up to 2160p at 120 FPS and cameras up to 1080p, even when the `max_screen_share_resolution`, `max_screen_share_frame_rate` and `max_camera_resolution` limits are lower (user) |
-| feature_per_guild_profiles | A different profile in each guild (user) |
+| feature_higher_video_quality | Screen shares up to 2160p at 120 FPS and 50 Mbps, and cameras up to 1080p at 60 FPS and 8 Mbps, even when the `max_screen_share_resolution`, `max_screen_share_frame_rate`, `max_screen_share_bitrate`, `max_camera_resolution`, `max_camera_frame_rate` and `max_camera_bitrate` limits are lower. It doesn't change `max_screen_share_audio_bitrate` (user) |
+| feature_per_guild_profiles | A different banner, bio and accent colour in each guild (user) |
 | feature_voice_entrance_sounds | A sound when joining voice (user) |
 | guild_visit_history_days_unverified | Days of history an unverified account sees while [visiting](/http-api/guilds/#visiting-guilds) a guild (user) |
 | max_attachment_file_size | Maximum size of each attachment in bytes (user and guild) |
 | max_attachments_per_message | Maximum attachments per message (user and guild) |
 | max_bio_length | Maximum characters in a bio, 320 by default and at most 1000 (user) |
-| max_bookmarks | Maximum bookmarked messages (user) |
 | max_bot_attachment_file_size | Maximum size of each attachment a bot uploads in bytes, 52428800 by default. A bot gets the lower of this and `max_attachment_file_size` (user and guild) |
+| max_camera_bitrate | Highest camera video bitrate in bits per second, 4000000 by default, 150000 to 8000000 (user) |
+| max_camera_frame_rate | Highest camera frame rate, 60 by default, 15 to 60 (user) |
 | max_camera_resolution | Tallest camera video in pixels, 720 or 1080 (user) |
 | max_channels_per_category | Maximum channels per category (guild) |
 | max_custom_backgrounds | Maximum custom profile backgrounds (user) |
 | max_embeds_per_message | Maximum embeds per message (user and guild) |
 | max_favorite_meme_tags | Maximum meme tags to track (user) |
-| max_favorite_memes | Maximum favourite memes (user) |
-| max_group_dm_recipients | Maximum members per group direct message (user) |
+| max_group_dm_recipients | Maximum members per group direct message, 100 by default (user) |
 | max_group_dms_per_user | Maximum group direct messages a user can own (user) |
 | max_guild_channels | Maximum channels per guild, counting forum and media channels but not threads (guild) |
 | max_guild_emojis | Maximum emojis per guild (guild) |
@@ -375,22 +383,32 @@ A `feature_` key is `1` when the feature is available and `0` when it isn't. The
 | max_guild_invites | Maximum active invites per guild (guild) |
 | max_guild_members | Maximum members per guild (guild) |
 | max_guild_roles | Maximum roles per guild (guild) |
+| max_guild_soundboard_sounds | Maximum soundboard sounds per guild (guild) |
+| max_guild_soundboard_sounds_more | Maximum soundboard sounds per guild with `MORE_SOUNDBOARD` (guild) |
 | max_guild_stickers | Maximum stickers per guild (guild) |
 | max_guild_stickers_more | Alias of `max_guild_stickers` for older clients (guild) |
 | max_guild_visits | Maximum guilds a user can [visit](/http-api/guilds/#visiting-guilds) at once, halved for unverified accounts (user) |
 | max_guilds | Maximum guilds a user can join (user) |
 | max_message_length | Maximum characters per message (user and guild) |
+| max_poll_answer_length | Maximum characters per poll answer (user and guild) |
+| max_poll_answers | Maximum answers per poll (user and guild) |
+| max_poll_duration_hours | Longest poll duration in hours (user and guild) |
+| max_poll_question_length | Maximum characters per poll question (user and guild) |
+| max_poll_votes_per_answer | Maximum votes per poll answer (guild) |
 | max_private_channels_per_user | Maximum direct message channels per user (user) |
 | max_reactions_per_message | Maximum distinct reactions per message (guild) |
 | max_relationships | Maximum friends and blocked users (user) |
+| max_screen_share_audio_bitrate | Highest screen share audio bitrate in bits per second, 128000 by default, 8000 to 512000 (user) |
 | max_screen_share_bitrate | Highest screen share bitrate in bits per second, 1000000 to 50000000 (user) |
 | max_screen_share_frame_rate | Highest screen share frame rate, 30 to 120, rounded down to 30, 60 or 120 (user) |
 | max_screen_share_resolution | Tallest screen share in pixels, 720 to 2160, rounded down to 720, 1080, 1440 or 2160, where 2160 also allows the source resolution (user) |
+| max_favorite_tags | Maximum tags on one [favorites](/http-api/favorites/) item (user) |
 | max_users_per_message_reaction | Maximum users per reaction on a message (guild) |
 | max_voice_message_duration | Maximum voice message length in seconds (user and guild) |
 | max_webhooks_per_channel | Maximum webhooks per channel (guild) |
 | max_webhooks_per_guild | Maximum webhooks per guild (guild) |
 | sticker_max_size | Maximum sticker upload size in bytes, up to 104857600 (guild) |
+| voice_qos_class | Priority on shared voice resources, from 0 for background to 4 for critical, 1 by default. Higher classes keep their quality first when a voice server runs short of bandwidth or session slots. A voice quality profile can also give a trait a class, and the higher of the two applies (user) |
 
 Threads and forums have fixed [thread](/http-api/threads/#thread-lifecycle), [thread member](/http-api/thread-members/) and [forum](/http-api/forums/#forum-channel-fields) limits.
 
@@ -422,7 +440,8 @@ What a client needs before anyone signs in.
 | favicon_dark_url | ?string | Favicon URL for a dark colour scheme, or null to use `favicon_url` |
 | theme_color | ?string | Brand colour as lowercase `#rrggbb`, or null |
 | status_page_url | ?string | Status page URL, or null |
-| status_page_instatus | boolean | Whether the status page is an Instatus page browsers can read. Clients show its incidents only when this is true |
+| status_page_instatus | boolean | Whether the status page serves an Instatus style `/summary.json` browsers can read. Older clients show its incidents only when this is true |
+| status_page_format | ?string | `fluxer` when the status page serves `/api/summary.json`, `instatus` when it only serves an Instatus style `/summary.json`, or null when clients only link to it |
 | status_page_incident_history_url | ?string | Status page incident history URL, or null |
 | premium_product_name | string | The name of the premium tier, `Premium` unless an admin sets one |
 | premium_info_url | ?string | URL of a page about the premium tier, or null |
@@ -493,11 +512,11 @@ What a client needs before anyone signs in.
 | --- | --- | --- |
 | country_code | string | The ISO 3166-1 alpha-2 country code |
 | region_code | ?string | The ISO 3166-2 subdivision code, or null for the whole country |
-| action | string | `restrict` when a date of birth typed in is not enough for mature content, or `block` to refuse access |
+| action | string | `restrict` when media in 18+ channels is blurred by default there. `block` is never sent and is kept for older apps |
 
 ## Geolocation object
 
-The approximate location of the request, the places where a date of birth typed in is not enough for mature content, and the places where mature content isn't available.
+The approximate location of the request and the places where 18+ media is blurred by default.
 
 ### Structure
 
@@ -507,8 +526,9 @@ The approximate location of the request, the places where a date of birth typed 
 | regionCode | ?string | The upper-case ISO 3166-2 subdivision code, or null |
 | latitude | ?string | The approximate latitude as a decimal string, or null |
 | longitude | ?string | The approximate longitude as a decimal string, or null |
-| ageRestrictedGeos | array[[geo entry](#geo-entry-object) object] | Places where a date of birth typed in is not enough for mature content |
-| ageBlockedGeos | array[[geo entry](#geo-entry-object) object] | Places where mature content isn't available |
+| ageRestrictedGeos | array[[geo entry](#geo-entry-object) object] | Always empty. Kept for older apps |
+| ageBlockedGeos | array[[geo entry](#geo-entry-object) object] | Always empty. Kept for older apps |
+| ageBlurGeos | array[[geo entry](#geo-entry-object) object] | Places where 18+ media is blurred by default for people who have not confirmed their age |
 
 When the location is unknown, all four location fields are null. Match `countryCode` and `regionCode` against the geo lists yourself.
 
@@ -634,7 +654,7 @@ Sets how people sign in on a new self-hosted instance and, for `email`, whether 
 | Field | Type | Description |
 | --- | --- | --- |
 | mode | string | The [account identity mode](#account-identity-modes) |
-| tag_style? | string | One of the [tag styles](#tag-styles), `none` by default and always `none` for `username` |
+| tag_style? | string | One of the [tag styles](#tag-styles), `none` by default |
 | setup_token? | ?string | The setup token (1-256 characters) |
 
 ### Response
@@ -642,7 +662,7 @@ Sets how people sign in on a new self-hosted instance and, for `email`, whether 
 | Status | Body | Condition |
 | --- | --- | --- |
 | 200 | [account identity](#account-identity-object) object | The sign-in method was saved |
-| 400 | [error response](/http-api/#error-response) | `TAG_STYLE_REQUIRES_EMAIL_SIGN_IN` for `random` with `username`, or the setup token is missing or wrong |
+| 400 | [error response](/http-api/#error-response) | The setup token is missing or wrong |
 | 409 | [error response](/http-api/#error-response) | `ACCOUNT_IDENTITY_LOCKED` when the sign-in method can no longer change |
 | 423 | [error response](/http-api/#error-response) | `GENERAL_ERROR` when another registration or setup call held the setup lock for 15 seconds. Retry after `Retry-After` |
 | 429 | [rate limit response](/topics/rate-limits/#rate-limit-response-object) | Too many requests, or too many wrong tokens from your IP address |

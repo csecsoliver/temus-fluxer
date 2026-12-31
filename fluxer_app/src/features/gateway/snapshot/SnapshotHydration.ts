@@ -7,7 +7,7 @@ import Channels from '@app/features/channel/state/Channels';
 import UserConnection from '@app/features/connection/state/UserConnection';
 import Emoji from '@app/features/emoji/state/Emoji';
 import Sticker from '@app/features/emoji/state/EmojiSticker';
-import FavoriteMemes from '@app/features/expressions/state/FavoriteMemes';
+import * as FavoriteItemCommands from '@app/features/favorites/commands/FavoriteItemCommands';
 import {
 	parseSnapshotEntity,
 	parseSnapshotGuildMemberKey,
@@ -52,6 +52,7 @@ import UserSettings from '@app/features/user/state/UserSettings';
 import Users from '@app/features/user/state/Users';
 import WebAuthnCredentials from '@app/features/user/state/WebAuthnCredentials';
 import RtcRegions from '@app/features/voice/state/RtcRegions';
+import StageChannels from '@app/features/voice/state/StageChannels';
 import {seedVoiceStatesFromReady} from '@app/features/voice/VoiceGatewayLifecycle';
 import {THREAD_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {RtcRegionResponse, Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
@@ -186,6 +187,7 @@ function parseSnapshot(entries: StateSnapshotEntries, selfUserId: string): Parse
 			joined_at: row.joined_at,
 			unavailable: false,
 			...(row.threads_active === true ? {threads: threadsByGuild.get(guildId) ?? []} : {}),
+			...(row.stage_instances !== undefined ? {stage_instances: row.stage_instances} : {}),
 		});
 	}
 	const guildEmojis: Array<{guildId: string; emojis: ReadonlyArray<WireGuildEmoji>}> = [];
@@ -218,9 +220,9 @@ function parseSnapshot(entries: StateSnapshotEntries, selfUserId: string): Parse
 function hydrateAccountMetadata(metadata: SnapshotAccountMetadataRow): void {
 	UserNote.loadNotes(metadata.notes);
 	UserPinnedDM.setPinnedDMs(metadata.pinnedDmIds);
-	FavoriteMemes.loadFavoriteMemes(metadata.favoriteMemes);
+	void FavoriteItemCommands.hydrateFromCache();
 	RtcRegions.setRegions(metadata.rtcRegions as Array<RtcRegionResponse>);
-	AuthSession.handleGatewayReady(metadata.authSessionIdHash);
+	AuthSession.handleGatewayReady(metadata.authSessionIdHash, metadata.staticClientSessionId);
 	WebAuthnCredentials.setCredentials(metadata.webAuthnCredentials);
 }
 
@@ -263,6 +265,7 @@ function applyParsedSnapshot(storageKey: string, parsed: ParsedSnapshot, selfUse
 		Emoji.hydrateFromSnapshot(parsed.guildEmojis);
 		Sticker.hydrateFromSnapshot(parsed.guildStickers);
 		Presence.hydrateFromSnapshot(parsed.presences, selfUserId);
+		StageChannels.handleSnapshotHydration(parsed.guilds);
 		seedVoiceStatesFromReady(
 			parsed.guilds.map((guild) => ({...guild, voice_states: parsed.voiceStates.get(guild.id) ?? []})),
 		);
@@ -340,7 +343,10 @@ export function hydrateVisibleSnapshot(
 	}
 	runInAction(() => {
 		UserPinnedDM.setPinnedDMs(parsed.accountMetadata.pinnedDmIds);
-		AuthSession.handleGatewayReady(parsed.accountMetadata.authSessionIdHash);
+		AuthSession.handleGatewayReady(
+			parsed.accountMetadata.authSessionIdHash,
+			parsed.accountMetadata.staticClientSessionId,
+		);
 		Users.hydrateFromSnapshot(storageKey, parsed.selfUser, parsed.users);
 		Relationships.hydrateFromSnapshot(parsed.relationships);
 		Guilds.hydrateFromSnapshot(parsed.guilds);
@@ -362,6 +368,7 @@ export function hydrateVisibleSnapshot(
 			new Map(Array.from(parsed.presences).filter(([id]) => visibleIds.has(id))),
 			selfUserId,
 		);
+		StageChannels.handleSnapshotHydration(parsed.guilds);
 		seedVoiceStatesFromReady(
 			parsed.guilds.map((guild) => ({...guild, voice_states: parsed.voiceStates.get(guild.id) ?? []})),
 		);
@@ -418,7 +425,7 @@ export function hydrateVisibleSnapshot(
 		yield;
 		UserNote.loadNotes(parsed.accountMetadata.notes);
 		yield;
-		FavoriteMemes.loadFavoriteMemes(parsed.accountMetadata.favoriteMemes);
+		void FavoriteItemCommands.hydrateFromCache();
 		yield;
 		RtcRegions.setRegions(parsed.accountMetadata.rtcRegions as Array<RtcRegionResponse>);
 		WebAuthnCredentials.setCredentials(parsed.accountMetadata.webAuthnCredentials);

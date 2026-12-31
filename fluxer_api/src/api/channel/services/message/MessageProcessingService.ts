@@ -5,6 +5,7 @@ import {mapChannelToResponse} from '@app/api/channel/ChannelMappers';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import type {MessageRequest, MessageUpdateRequest} from '@app/api/channel/MessageTypes';
 import {dispatchMessageUpdateBroadcast} from '@app/api/channel/services/message/MessageGatewayDispatch';
+import {isMessageEmpty} from '@app/api/channel/services/message/MessageHelpers';
 import type {MessageMentionService} from '@app/api/channel/services/message/MessageMentionService';
 import type {MessagePersistenceService} from '@app/api/channel/services/message/MessagePersistenceService';
 import {incrementDmMentionCounts} from '@app/api/channel/services/message/ReadStateHelpers';
@@ -14,12 +15,13 @@ import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
 import {Logger} from '@app/api/Logger';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import {Channel} from '@app/api/models/Channel';
-import type {Message} from '@app/api/models/Message';
+import {Message} from '@app/api/models/Message';
 import type {User} from '@app/api/models/User';
 import type {ReadStateService} from '@app/api/read_state/ReadStateService';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
-import {ChannelTypes, MessageFlags} from '@fluxer/constants/src/ChannelConstants';
+import {ChannelTypes, MessageFlags, MessageTypes} from '@fluxer/constants/src/ChannelConstants';
 import {CannotEditOtherUserMessageError} from '@fluxer/errors/src/domains/channel/CannotEditOtherUserMessageError';
+import {CannotSendEmptyMessageError} from '@fluxer/errors/src/domains/channel/CannotSendEmptyMessageError';
 import type {GuildResponse} from '@fluxer/schema/src/domains/guild/GuildResponseSchemas';
 import type {AllowedMentionsRequest} from '@fluxer/schema/src/domains/message/SharedMessageSchemas';
 
@@ -204,19 +206,17 @@ export class MessageProcessingService {
 	}
 
 	async repairMentionsOnRead(message: Message, sourceChannel?: Channel): Promise<Message> {
-		if ((message.flags & MessageFlags.IS_CROSSPOST) !== 0) {
+		if ((message.flags & MessageFlags.IS_CROSSPOST) !== 0 || message.type === MessageTypes.STAGE_START) {
 			return message;
 		}
 		if (
+			!message.content?.includes('<') &&
 			message.mentionedUserIds.size === 0 &&
 			message.mentionedRoleIds.size === 0 &&
 			message.mentionedChannelIds.size === 0 &&
 			!message.mentionEveryone
 		) {
-			const hasChannelMentionSyntax = (message.content ?? '').includes('<#');
-			if (!hasChannelMentionSyntax) {
-				return message;
-			}
+			return message;
 		}
 		const referencedMessage =
 			message.reference?.messageId && message.mentionedUserIds.size > 0
@@ -289,6 +289,13 @@ export class MessageProcessingService {
 			}
 			if (editResult.updatedAttachments !== undefined) {
 				updatedRowData.attachments = editResult.updatedAttachments;
+			}
+			if (
+				editResult.updatedAttachments !== undefined &&
+				message.messageSnapshots.length === 0 &&
+				isMessageEmpty(new Message(updatedRowData))
+			) {
+				throw new CannotSendEmptyMessageError();
 			}
 			const updatedMessage = await this.channelRepository.messages.upsertMessage(updatedRowData, message.toRow());
 			await dispatchMessageUpdateBroadcast({gatewayService: this.gatewayService, channel, message: updatedMessage});

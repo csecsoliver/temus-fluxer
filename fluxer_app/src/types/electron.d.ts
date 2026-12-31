@@ -58,9 +58,13 @@ import type {
 	VoiceBackgroundMediaCacheResult,
 	VoiceBackgroundMediaReadResult,
 } from '@fluxer/desktop_ipc/src/DesktopBridgeTypes';
+import type {DesktopTabsAPI} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
+import type {DesktopFavoritesCopiesAPI} from '@fluxer/desktop_ipc/src/FavoritesCopiesContract';
+import type {FluxerVoiceRendererAPI} from '@fluxer/desktop_ipc/src/FluxerVoiceContract';
 import type {NativeGatewayTransportAPI} from '@fluxer/desktop_ipc/src/GatewayTransportContract';
+import type {DesktopInstanceCertificateAPI} from '@fluxer/desktop_ipc/src/InstanceCertificateContract';
 import type {DesktopKnownInstanceStorageAPI} from '@fluxer/desktop_ipc/src/KnownInstanceContract';
-import type {DesktopLegacyHarvest} from '@fluxer/desktop_ipc/src/LegacyHarvestContract';
+import type {DesktopLegacyHarvest, DesktopLegacyHarvestStore} from '@fluxer/desktop_ipc/src/LegacyHarvestContract';
 import type {DesktopLocalAppUploadProgress} from '@fluxer/desktop_ipc/src/LocalAppRouteContract';
 import type {DesktopRuntimeConfigAPI} from '@fluxer/desktop_ipc/src/LocalAppRuntimeContract';
 import type {DesktopModuleAPI, DesktopUpdateAPI} from '@fluxer/desktop_ipc/src/ModuleContract';
@@ -95,13 +99,21 @@ export interface DesktopInfo {
 	chromeVersion: string;
 	nodeVersion: string;
 	waylandSession: boolean;
+	gamescopeSession: boolean;
 	portable: boolean;
 	flatpak: boolean;
 	flatpakAppId: string | null;
+	shellUpdates?: 'app' | 'download' | 'package-manager';
 	chromiumRuntime: ChromiumRuntimeInfo;
 }
 
 export type MonochromeTrayIconTone = 'auto' | 'white' | 'black';
+
+export interface LinuxAppMenuEntryState {
+	available: boolean;
+	enabled: boolean;
+	prompt: boolean;
+}
 
 export interface DesktopWindowBehaviorSettings {
 	showTrayIcon: boolean;
@@ -251,6 +263,7 @@ interface DesktopLegacyHarvestAPI {
 	read: () => Promise<DesktopLegacyHarvest | null>;
 	markReplanted: () => Promise<void>;
 	discard: () => Promise<void>;
+	readSingleWindow?: () => Promise<ReadonlyArray<DesktopLegacyHarvestStore> | null>;
 }
 
 export interface ElectronAPI {
@@ -297,6 +310,7 @@ export interface ElectronAPI {
 	cacheVoiceBackgroundMedia?(options: VoiceBackgroundMediaCacheRequest): Promise<VoiceBackgroundMediaCacheResult>;
 	readVoiceBackgroundMedia?(id: string): Promise<VoiceBackgroundMediaReadResult | null>;
 	deleteVoiceBackgroundMedia?(id: string): Promise<void>;
+	favoritesCopies?: DesktopFavoritesCopiesAPI;
 	getDesktopTroubleshootingSettings?(): Promise<DesktopTroubleshootingSettings>;
 	setDesktopDisableHardwareAcceleration?(
 		options: SetDesktopTroubleshootingDisableHardwareAccelerationOptions,
@@ -310,7 +324,7 @@ export interface ElectronAPI {
 	onTextareaContextMenu(callback: (params: TextareaContextMenuParams) => void): () => void;
 	onNotificationClick(callback: (id: string, url?: string | null, accountKey?: string | null) => void): () => void;
 	showNotification(payload: NotificationPayload): Promise<{id: string}>;
-	shouldPlayNotificationSound?(): Promise<boolean>;
+	shouldPlayNotificationSound?(purpose?: 'call-ring'): Promise<boolean>;
 	closeNotification(id: string): void;
 	closeNotifications(ids: Array<string>): void;
 	onSpellcheckStateChanged(callback: (state: SpellcheckState) => void): () => void;
@@ -323,6 +337,9 @@ export interface ElectronAPI {
 	autostartIsEnabled(): Promise<boolean>;
 	autostartIsInitialized(): Promise<boolean>;
 	autostartMarkInitialized(): Promise<void>;
+	linuxAppMenuEntryGet?(): Promise<LinuxAppMenuEntryState>;
+	linuxAppMenuEntrySet?(enabled: boolean): Promise<LinuxAppMenuEntryState>;
+	linuxAppMenuEntryDismissPrompt?(): Promise<void>;
 	globalKeyHookStart(): Promise<boolean>;
 	globalKeyHookStop(): Promise<void>;
 	globalKeyHookRegister?(options: GlobalKeyHookRegisterOptions): Promise<void>;
@@ -366,6 +383,10 @@ export interface ElectronAPI {
 	setDirectMessagesAvailable?(available: boolean): void;
 	acquireStreamingPriority?(): void;
 	releaseStreamingPriority?(): void;
+	acquireCallPriority?(): void;
+	releaseCallPriority?(): void;
+	acquireViewerDisplayAwake?(): void;
+	releaseViewerDisplayAwake?(): void;
 	getStreamingPriorityDiagnostics?(): Promise<StreamingPriorityDiagnostics>;
 	onTrayAction?(callback: (payload: TrayActionPayload) => void): () => void;
 	clipboardWriteText?(text: string): Promise<void>;
@@ -387,12 +408,14 @@ export interface ElectronAPI {
 	windowIsShown?(): Promise<boolean>;
 	onWindowShownChange?(callback: (shown: boolean) => void): () => void;
 	popoutSetAlwaysOnTop?(key: string, flag: boolean): Promise<boolean>;
+	popoutAlwaysOnTopSupported?: boolean;
 	popoutFocus?(key: string): Promise<boolean>;
 	cssEditorWindow?: true;
 	openVoiceDebugEventSinkPopout?(entries: Array<DesktopVoiceDebugEventSinkEntry>): Promise<void>;
 	appendVoiceDebugEventSinkEntries?(entries: Array<DesktopVoiceDebugEventSinkEntry>): void;
 	setVoiceDebugEventSinkStatsHtml?(html: string): void;
 	windowMinimize?(): void;
+	windowShow?(): void;
 	windowMaximize?(): void;
 	windowClose?(): void;
 	onDownloadsChanged?(callback: (entries: Array<DownloadEntryEvent>) => void): () => void;
@@ -403,6 +426,7 @@ export interface ElectronAPI {
 	downloadDismiss?(id: string): void;
 	downloadsClear?(): void;
 	passkeyIsSupported?(): Promise<boolean>;
+	passkeySupportsPhone?(): Promise<boolean>;
 	passkeyRegister?(
 		options: unknown,
 		requestContext?: {pin?: string; instanceKey?: string},
@@ -415,6 +439,7 @@ export interface ElectronAPI {
 	nativeAudio?: NativeAudioApi;
 	nativeScreenCapture?: NativeScreenCaptureApi;
 	capabilities?: DesktopCapabilityManifest;
+	tabs?: DesktopTabsAPI;
 	desktopAccounts?: DesktopAccountStorageAPI;
 	desktopStorage?: DesktopStorageAPI;
 	desktopKnownInstances?: DesktopKnownInstanceStorageAPI;
@@ -422,6 +447,7 @@ export interface ElectronAPI {
 	otherPlatformTemplate?: OtherPlatformTemplateAPI;
 	voiceEngine?: VoiceEngineV2BridgeHardwareEncoderApi;
 	desktopRuntimeConfig?: DesktopRuntimeConfigAPI;
+	desktopInstanceCertificates?: DesktopInstanceCertificateAPI;
 	desktopLegacyHarvest?: DesktopLegacyHarvestAPI;
 	desktopModules?: DesktopModuleAPI;
 	desktopUpdate?: DesktopUpdateAPI;
@@ -433,6 +459,7 @@ export interface ElectronAPI {
 	localApp?: DesktopLocalAppInfo;
 	nativeGatewayTransport?: NativeGatewayTransportAPI;
 	accountEngine?: AccountEngineRendererAPI;
+	fluxerVoice?: FluxerVoiceRendererAPI;
 	bootState?: DesktopBootStateAPI;
 	setZoomFactor(factor: number): void;
 }

@@ -31,6 +31,9 @@ fn identify(token: String, debounce: Bool) -> session.Identify {
       channel_threads: True,
       thread_promotion: True,
       guild_visits: False,
+      stage_channels: False,
+      favorites: False,
+      stage_voice_states: False,
     ),
   )
 }

@@ -20,6 +20,9 @@ fn identify(threads: Bool) -> session.Identify {
       channel_threads: threads,
       thread_promotion: False,
       guild_visits: False,
+      stage_channels: False,
+      favorites: False,
+      stage_voice_states: False,
     ),
     ignored_events: [],
     initial_guild_id: None,
@@ -27,6 +30,7 @@ fn identify(threads: Bool) -> session.Identify {
     mobile: False,
     latitude: None,
     longitude: None,
+    fluxer_voice_capable: False,
   )
 }
 
@@ -54,6 +58,7 @@ fn ready_field(found: seed.Seed, key: String) -> BitArray {
       collected: [],
       presences: [],
       timings: None,
+      static_client_session_id: None,
     ))
   let assert Ok(value) = raw_json.field(payload, key)
   raw_json.to_bits(value)

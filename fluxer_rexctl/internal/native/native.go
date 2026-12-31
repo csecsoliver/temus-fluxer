@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/deploy"
+	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/engine"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/envfile"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/host"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/instance"
@@ -27,6 +28,7 @@ import (
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/settings"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/setup"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/stack"
+	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/voice"
 )
 
 const (
@@ -49,7 +51,6 @@ const (
 
 	FirstName        = "fluxer"
 	VoiceMachineName = "voice"
-	voiceChildPrefix = "livekit-"
 	etcRoot          = "/etc/fluxer"
 	varRoot          = "/var/lib/fluxer"
 	loopbackEnv      = "FLUXER_LOOPBACK_ADDRESS"
@@ -79,6 +80,7 @@ type Stack struct {
 	Runtime string
 	Dial    func(ctx context.Context, target string) (net.Conn, error)
 	Host    func(ctx context.Context) (state string, restarts int)
+	ExecIn  func(ctx context.Context, service string, opts engine.ExecOptions, cmd ...string) error
 
 	replaced string
 }
@@ -187,7 +189,7 @@ var fluxerdEntries = []string{
 }
 
 func ReservedName(name string) bool {
-	return slices.Contains(fluxerdEntries, name) || strings.HasPrefix(name, voiceChildPrefix)
+	return slices.Contains(fluxerdEntries, name) || voice.IsChild(name)
 }
 
 func SettingsTaken(name string) bool {
@@ -220,7 +222,7 @@ func Nested(root string) []string {
 	}
 	var out []string
 	for _, e := range ents {
-		if !e.IsDir() || ReservedName(e.Name()) {
+		if !e.IsDir() || slices.Contains(fluxerdEntries, e.Name()) || strings.HasPrefix(e.Name(), voice.NativeChild("")) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(SettingsPath(e.Name()), envFileName)); err == nil {
@@ -339,6 +341,7 @@ func (s *Stack) BootUnit() host.BootUnit {
 		CertsDir: s.Inst.Path(instance.CertsDir),
 		Stopped:  s.StoppedMarker(),
 		Voice:    s.Inst.State.IsVoice(),
+		Drain:    s.Inst.State.IsVoice() && s.Inst.State.HasFluxerVoice(),
 	}
 }
 
@@ -351,6 +354,8 @@ var volumeDirs = map[string]string{
 	"objects-data":     "objects",
 	"edge-data":        "edge",
 }
+
+func VolumeDirName(volume string) string { return volumeDirs[volume] }
 
 func (s *Stack) DataDir(volume string) (string, bool) {
 	name, ok := volumeDirs[volume]
@@ -373,6 +378,7 @@ var pathKeys = []string{
 const (
 	ContainerData  = "/var/lib/fluxer"
 	ContainerFiles = ContainerData + "/host"
+	ContainerUID   = 65532
 	certsPrefix    = "/certs/"
 )
 
@@ -531,6 +537,7 @@ func (s *Stack) Files(set *stack.Set, oldSecrets map[string]string) (envData, se
 	if envData, err = envfile.MarshalRaw(env); err != nil {
 		return nil, nil, err
 	}
+	s.Inst.State.EnvKeys = slices.Sorted(maps.Keys(env))
 	for _, k := range fluxerdSecrets() {
 		if _, ok := secrets[k]; !ok && oldSecrets[k] != "" {
 			secrets[k] = oldSecrets[k]
@@ -549,6 +556,8 @@ func fluxerdSecrets() []string {
 	}
 	return keys
 }
+
+func WrittenByRexctl(env map[string]string) bool { return env[installMethodEnv] == installedByRexctl }
 
 func (s *Stack) ReadSecrets() (map[string]string, error) {
 	return envfile.LoadRaw(s.SecretsFile())
@@ -670,6 +679,13 @@ func (s *Stack) Prepare(ctx context.Context, set *stack.Set) error {
 func (s *Stack) Apply(ctx context.Context, set *stack.Set, warn func(msg, fix string), mode ApplyMode) (Applied, error) {
 	return s.apply(ctx, func() (Rendered, error) {
 		s.PinEdgeBind()
+		data, err := os.ReadFile(s.EnvFile())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return Rendered{}, err
+		}
+		if err := s.KeepAdded(set, s.EnvFile(), data, warn); err != nil {
+			return Rendered{}, err
+		}
 		return s.Render(set)
 	}, warn, mode)
 }

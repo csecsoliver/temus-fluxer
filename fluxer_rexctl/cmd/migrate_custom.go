@@ -15,9 +15,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/compose-spec/compose-go/v2/template"
 	"github.com/compose-spec/compose-go/v2/types"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/deploy"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/instance"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/settings"
 	"github.com/fluxerapp/fluxer/fluxer_rexctl/internal/stack"
@@ -43,6 +45,7 @@ type customReview struct {
 	portsLine  int
 	stockCaddy []byte
 	hosts      []string
+	unset      map[*yaml.Node][]string
 }
 
 func (r *customReview) add(line int, where, fix string) {
@@ -95,6 +98,7 @@ func (r *customReview) read(custom []byte) error {
 		if len(doc.Content) == 0 {
 			continue
 		}
+		r.expand(&doc)
 		root := doc.Content[0]
 		if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
 			continue
@@ -118,6 +122,92 @@ func (r *customReview) read(custom []byte) error {
 	}
 }
 
+func (r *customReview) expand(n *yaml.Node) {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		out, missing, err := r.substitute(n.Value)
+		switch {
+		case len(missing) > 0:
+			if r.unset == nil {
+				r.unset = map[*yaml.Node][]string{}
+			}
+			r.unset[n] = missing
+		case err == nil:
+			n.Value = out
+		}
+	case yaml.MappingNode:
+		for i := 1; i < len(n.Content); i += 2 {
+			r.expand(n.Content[i])
+		}
+	default:
+		for _, c := range n.Content {
+			r.expand(c)
+		}
+	}
+}
+
+func (r *customReview) substitute(s string) (string, []string, error) {
+	var env types.Mapping
+	if r.live != nil {
+		env = r.live.Environment
+	}
+	var missing []string
+	out, err := template.SubstituteWithOptions(s, func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	}, template.WithoutLogging, template.WithReplacementFunction(func(sub string, m template.Mapping, cfg *template.Config) (string, error) {
+		v, ok, err := template.DefaultReplacementAppliedFunc(sub, m, cfg)
+		if !ok && err == nil {
+			name := strings.Trim(strings.TrimPrefix(sub, "$"), "{}")
+			if !slices.Contains(missing, name) {
+				missing = append(missing, name)
+			}
+		}
+		return v, err
+	}))
+	return out, missing, err
+}
+
+func (r *customReview) unsetIn(n *yaml.Node) []string {
+	out := slices.Clone(r.unset[n])
+	for _, c := range n.Content {
+		for _, name := range r.unsetIn(c) {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func (r *customReview) unsetFix(names []string, literal string) string {
+	it := oneOrMany(len(names), "it", "them")
+	if r.handRun {
+		return "this line uses " + ui.JoinAnd(names) + ", and .env doesn't set " + it + ". Set " + it + " in .env to the value the old containers started with, or write " + literal + " here."
+	}
+	set := make([]string, len(names))
+	for i, n := range names {
+		set[i] = n + "=<value>"
+	}
+	return "this line uses " + ui.JoinAnd(names) + ", and rexctl has no value for " + it + ". Run rexctl config set " + strings.Join(set, " ") + " with the value the old containers started with, or write " + literal + " here."
+}
+
+func customOnlyVars(inst *instance.Instance) []string {
+	set, err := deploy.ReleaseSet(inst)
+	if err != nil {
+		return nil
+	}
+	custom, err := inst.Custom()
+	if err != nil || len(custom) == 0 {
+		return nil
+	}
+	fv, err := stack.ParseVars(instance.CustomCompose, custom)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(fv.All, func(v string) bool { return slices.Contains(set.Vars, v) })
+}
+
 func (r *customReview) volumePins(v *yaml.Node) {
 	if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
 		return
@@ -128,6 +218,10 @@ func (r *customReview) volumePins(v *yaml.Node) {
 	}
 	for i := 0; i+1 < len(v.Content); i += 2 {
 		k, def := v.Content[i], v.Content[i+1]
+		if names := r.unsetIn(def); len(names) > 0 {
+			r.add(k.Line, "volumes."+k.Value, r.unsetFix(names, "the full path"))
+			continue
+		}
 		var decoded any
 		if err := def.Decode(&decoded); err == nil && volumePin(k.Value, decoded, r.project) {
 			continue
@@ -168,11 +262,60 @@ func (r *customReview) services(v *yaml.Node) {
 				r.extraHosts(where, field)
 			case k.Value == "environment":
 				r.add(k.Line, where, "the new layout runs every part of Fluxer with one set of settings. Set these "+r.setVia()+", then remove them here.")
+			case k.Value == "image" || k.Value == "build":
+				r.add(k.Line, where, imageFix(name))
 			default:
 				r.add(k.Line, where, "the new layout has no separate "+name+" container for this. Set what it does "+r.setVia()+" if a setting covers it, then remove it.")
 			}
 		}
 	}
+}
+
+func (r *customReview) images(custom []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(custom))
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+			continue
+		}
+		root := doc.Content[0]
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value != "services" || root.Content[i+1].Kind != yaml.MappingNode {
+				continue
+			}
+			svcs := root.Content[i+1]
+			for j := 0; j+1 < len(svcs.Content); j += 2 {
+				name, body := svcs.Content[j].Value, svcs.Content[j+1]
+				if body.Kind != yaml.MappingNode {
+					continue
+				}
+				for k := 0; k+1 < len(body.Content); k += 2 {
+					if key := body.Content[k]; key.Value == "image" || key.Value == "build" {
+						r.add(key.Line, "services."+name+"."+key.Value, imageFix(name))
+					}
+				}
+			}
+		}
+	}
+}
+
+func imageFix(svc string) string {
+	if thirdParty(svc) {
+		return "the new layout has its own " + svc + " in the one image. Remove this line."
+	}
+	return "the new layout runs every part of Fluxer from one image. Remove this line and move with the stock image. Afterwards, build your change into the image and set " + settings.ImageRepository + ", as in docs.fluxer.com/operator/build-from-source/#run-your-own-build."
+}
+
+func thirdParty(svc string) bool {
+	_, ok := settings.ImageVars[strings.TrimSuffix(svc, "-init")]
+	return ok
 }
 
 func (r *customReview) serviceVolumes(svc, where string, v *yaml.Node) {
@@ -186,6 +329,10 @@ func (r *customReview) serviceVolumes(svc, where string, v *yaml.Node) {
 	}
 	objects := false
 	for _, item := range v.Content {
+		if names := r.unsetIn(item); len(names) > 0 {
+			r.add(item.Line, where, r.unsetFix(names, "the full path"))
+			continue
+		}
 		src, dst, ro, ok := volumeEntry(item)
 		if !ok {
 			r.add(item.Line, where, "rexctl can't read this mount. Write it as ./folder:/path in the container.")

@@ -2,14 +2,17 @@
 
 mod byte_range;
 mod fetch;
+mod probe;
 mod response;
+
+pub(in crate::server) use probe::fetch_external_probe;
 
 use crate::{
     byte_budget::BudgetedBytes,
     config::Config,
     constants::{self, AssetExtension},
     mime,
-    public_net_policy::external_url_for_log,
+    public_net_policy::{external_url_for_log, without_fragment},
     server::{
         download_stream::DownloadStreamPolicy,
         external::{
@@ -27,7 +30,7 @@ use crate::{
             content_type_is_trustworthy, image_extension_from_filename, is_svg_content_type,
             source_image_format,
         },
-        params::{bool_param, requests_transform, url_filename},
+        params::{bool_param, explicit_output_format, requests_transform, url_filename},
         response::{
             content_disposition_header,
             error::{text, text_with_source},
@@ -46,13 +49,50 @@ use axum::{
     response::Response,
 };
 use bytes::Bytes;
-use fluxer_common::external_media_path::{ExternalPathError, verify_signed_proxy_path};
+use fluxer_common::external_media_path::{ExternalPathError, verify_signed_proxy_path_with_ring};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 const EXTERNAL_SNIFF_PREFIX_BYTES: usize = 8192;
 const EXTERNAL_HINT_CACHE_ENTRIES: u64 = 4096;
+const EXTERNAL_FAILURE_CACHE_ENTRIES: u64 = 16_384;
+const EXTERNAL_FAILURE_TTL: Duration = Duration::from_secs(30);
 
 pub(in crate::server) type ExternalHintCache = moka::sync::Cache<String, ExternalHint>;
+pub(in crate::server) type ExternalFailureCache = moka::sync::Cache<String, RecentExternalFailure>;
+
+#[derive(Clone, Copy)]
+pub(in crate::server) enum RecentExternalFailure {
+    Upstream(StatusCode),
+    Unreachable,
+}
+
+impl RecentExternalFailure {
+    fn from_error(err: &ExternalFetchError) -> Option<Self> {
+        match err {
+            ExternalFetchError::UpstreamFailure(status)
+                if status.is_server_error() || *status == StatusCode::TOO_MANY_REQUESTS =>
+            {
+                Some(Self::Upstream(*status))
+            }
+            ExternalFetchError::FetchFailed => Some(Self::Unreachable),
+            _ => None,
+        }
+    }
+
+    fn into_error(self) -> ExternalFetchError {
+        match self {
+            Self::Upstream(status) => ExternalFetchError::UpstreamFailure(status),
+            Self::Unreachable => ExternalFetchError::FetchFailed,
+        }
+    }
+}
+
+pub(in crate::server) fn new_external_failure_cache() -> ExternalFailureCache {
+    moka::sync::Cache::builder()
+        .max_capacity(EXTERNAL_FAILURE_CACHE_ENTRIES)
+        .time_to_live(EXTERNAL_FAILURE_TTL)
+        .build()
+}
 
 #[derive(Clone)]
 pub(in crate::server) struct ExternalHint {
@@ -197,13 +237,14 @@ impl<'a> PreparedExternalRequest<'a> {
         let Some((sig, proxy_path)) = rest.split_once('/') else {
             return Err(Box::new(text(StatusCode::BAD_REQUEST, "Bad Request")));
         };
-        let url = match verify_signed_proxy_path(proxy_path, sig, app.cfg.secret_key.as_bytes()) {
-            Ok(url) => url,
-            Err(ExternalPathError::InvalidSignature) => {
-                return Err(Box::new(text(StatusCode::UNAUTHORIZED, "Unauthorized")));
-            }
-            Err(_) => return Err(Box::new(text(StatusCode::BAD_REQUEST, "Bad Request"))),
-        };
+        let url =
+            match verify_signed_proxy_path_with_ring(proxy_path, sig, &app.cfg.url_signing_keys) {
+                Ok(url) => without_fragment(&url).to_owned(),
+                Err(ExternalPathError::InvalidSignature) => {
+                    return Err(Box::new(text(StatusCode::UNAUTHORIZED, "Unauthorized")));
+                }
+                Err(_) => return Err(Box::new(text(StatusCode::BAD_REQUEST, "Bad Request"))),
+            };
         let url_ext_is_svg =
             image_extension_from_filename(&url_filename(&url)) == Some(AssetExtension::Svg);
         let wants_transform = url_ext_is_svg || requests_transform(params);
@@ -267,6 +308,13 @@ impl<'a> PreparedExternalRequest<'a> {
         )
     }
 
+    fn wants_video_poster(&self) -> bool {
+        self.wants_transform
+            && matches!(explicit_output_format(self.params), Ok(Some(_)))
+            && mime::extension_mime(&url_filename(&self.url)).and_then(mime::category)
+                == Some(mime::Category::Video)
+    }
+
     fn wants_head_passthrough(&self) -> bool {
         self.method == Method::HEAD && !self.wants_transform && self.forward_range.is_none()
     }
@@ -294,11 +342,49 @@ pub(in crate::server) async fn serve_external(
     {
         return response;
     }
+    if prepared.wants_video_poster()
+        && let Some(response) = serve_external_video_poster(&prepared).await
+    {
+        return response;
+    }
     let fetched = match prepared.fetch().await {
         Ok(fetched) => fetched,
         Err(response) => return *response,
     };
     serve_fetched_external(prepared, fetched).await
+}
+
+async fn serve_external_video_poster(prepared: &PreparedExternalRequest<'_>) -> Option<Response> {
+    let probed = match fetch_external_probe(prepared.app, &prepared.url).await {
+        Ok(probed) => probed,
+        Err(err) => return Some(external_fetch_error_response(&prepared.url, err)),
+    };
+    let prefix = &probed.data[..probed.data.len().min(EXTERNAL_SNIFF_PREFIX_BYTES)];
+    let content_type = mime::sniff(prefix).mime;
+    if mime::category(content_type) != Some(mime::Category::Video) {
+        return None;
+    }
+    let filename = url_filename(&probed.url);
+    prepared.app.media.external_hints().insert(
+        prepared.url.clone(),
+        external_hint(&probed.url, &filename, content_type, prefix),
+    );
+    Some(
+        serve_bytes_or_transform(
+            prepared.app.media.transforms(),
+            ServeBytesRequest {
+                method: prepared.method.clone(),
+                data: probed.data,
+                content_type: content_type.to_owned(),
+                cache_identity: &probed.url,
+                filename: &filename,
+                route: TransformRoute::External,
+                params: prepared.params,
+                headers: prepared.headers,
+            },
+        )
+        .await,
+    )
 }
 
 async fn external_head_passthrough(
@@ -315,7 +401,7 @@ fn external_head_response(head: ExternalHead, requested_download: bool) -> Optio
         return None;
     }
     let total_len = usize::try_from(head.content_length?).ok()?;
-    if total_len > constants::MAX_MEDIA_PROXY_BYTES {
+    if total_len > constants::MAX_EXTERNAL_STREAM_BYTES {
         return None;
     }
     let filename = url_filename(&head.url);

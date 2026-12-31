@@ -171,6 +171,31 @@ describe('thread promotion message path', () => {
 		expect((await get(owner.token, thread.id, reply.id)).content).toBe('reply');
 	});
 
+	it('copies a poll starter as text and leaves the poll and its votes with the original', async () => {
+		const owner = await createTestAccount(harness);
+		const guild = await createGuild(harness, owner.token, 'promotion-poll');
+		const parent = await createChannel(harness, owner.token, guild.id, 'parent');
+		await ensureSessionStarted(harness, owner.token);
+		const source = await threadsRequest<MessageResponse>(harness, owner.token)
+			.post(`/channels/${parent.id}/messages`)
+			.body({
+				poll: {
+					question: {text: 'Lunch?'},
+					answers: [{poll_media: {text: 'Soup', emoji: {name: '🍲'}}}, {poll_media: {text: 'Salad'}}],
+					duration: 24,
+				},
+			})
+			.expect(200)
+			.execute();
+		const thread = await start(owner.token, parent.id, source.id, 'topic');
+		await promote(owner.token, thread.id).expect(200).execute();
+
+		const copy = await get(owner.token, thread.id, thread.id);
+		expect(copy.content).toBe('Lunch?\n- 🍲 Soup\n- Salad');
+		expect(copy.poll ?? null).toBeNull();
+		expect((await get(owner.token, parent.id, source.id)).poll?.question.text).toBe('Lunch?');
+	});
+
 	it('retries a failed acknowledged gateway publication without re-copying the starter or deleting history', async () => {
 		const {owner, thread, source} = await setup();
 		const gateway = vi.spyOn(getGatewayService(), 'promoteThread').mockRejectedValueOnce(new Error('timeout'));

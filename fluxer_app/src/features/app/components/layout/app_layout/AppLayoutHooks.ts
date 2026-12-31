@@ -10,10 +10,6 @@ import {
 	useInstanceNoticeRefresh,
 	useVisibleInstanceNotice,
 } from '@app/features/app/components/layout/app_layout/nagbars/InstanceNoticeState';
-import {
-	getMobileAppNagbarDismissedKey,
-	resolveMobileAppNagbarVariant,
-} from '@app/features/app/components/layout/app_layout/nagbars/MobileAppNagbarVariant';
 import {isScheduledMaintenanceNagbarDismissed} from '@app/features/app/components/layout/app_layout/ScheduledMaintenanceDismissal';
 import Config from '@app/features/app/config/Config';
 import DomainMovedNotice from '@app/features/app/domain_migration/DomainMovedNotice';
@@ -36,16 +32,16 @@ import {
 	shouldShowPremiumFeatures,
 } from '@app/features/premium/utils/PremiumUtils';
 import StreamerMode from '@app/features/streamer_mode/state/StreamerMode';
-import WindowsFont, {WINDOWS_FONT_CHANGED_AT_MS} from '@app/features/theme/state/WindowsFont';
 import ThemeSettingsState from '@app/features/theme_settings/state/ThemeSettingsState';
 import Nagbar from '@app/features/ui/state/Nagbar';
 import {isUnclaimedNagbarSnoozed} from '@app/features/ui/state/UnclaimedNagbarSnooze';
-import {hasUnavailableElectronNativeContext, isDesktop, isNativeWindows} from '@app/features/ui/utils/NativeUtils';
+import {hasUnavailableElectronNativeContext, isDesktop} from '@app/features/ui/utils/NativeUtils';
 import {isStandalonePwa} from '@app/features/ui/utils/PwaUtils';
 import StatusPage from '@app/features/user/state/StatusPage';
 import UserSettings from '@app/features/user/state/UserSettings';
 import Users from '@app/features/user/state/Users';
 import {needsEmailConfirmation} from '@app/features/user/utils/AccountGates';
+import {activeFluxerVoiceQualityNotice} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceRoomRegistry';
 import VoiceRuntime, {useVoiceRuntimeVersion} from '@app/features/voice/engine/VoiceRuntime';
 import {selectVoiceEngineV2AppConnectionWithFallback} from '@app/features/voice/engine/v2/VoiceEngineV2AppSelectors';
 import CallState from '@app/features/voice/state/CallState';
@@ -211,8 +207,7 @@ export const useNagbarConditions = (): NagbarConditions => {
 		if (nagbarState.forceHideMobileApp) return false;
 		if (nagbarState.forceMobileApp) return true;
 		if (hasBrokenElectronNativeContext) return false;
-		const dismissedKey = getMobileAppNagbarDismissedKey(resolveMobileAppNagbarVariant());
-		return syncedDismissalsLoaded && !nagbarState[dismissedKey];
+		return syncedDismissalsLoaded && !nagbarState.mobileAppDismissed;
 	})();
 	const canShowVisionaryMfa = (() => {
 		if (isSelfHosted) return false;
@@ -220,14 +215,6 @@ export const useNagbarConditions = (): NagbarConditions => {
 		if (nagbarState.forceVisionaryMfa) return true;
 		if (!user) return false;
 		return user.premiumType === UserPremiumTypes.LIFETIME && !user.mfaEnabled && !nagbarState.visionaryMfaDismissed;
-	})();
-	const canShowGuildMembershipCta = (() => {
-		if (nagbarState.forceHideGuildMembershipCta) return false;
-		if (nagbarState.forceGuildMembershipCta) return true;
-		if (!user) return false;
-		if (isSelfHosted) return false;
-		if (user.accountTier !== 'verified') return false;
-		return !nagbarState.guildMembershipCtaDismissed;
 	})();
 	useInstanceNoticeRefresh();
 	const canShowInstanceNotice = useVisibleInstanceNotice() !== null;
@@ -286,13 +273,8 @@ export const useNagbarConditions = (): NagbarConditions => {
 		);
 	})();
 	const canShowSoftwareEncoder = SoftwareEncoderWarning.showWarning;
+	const canShowVoiceQuality = activeFluxerVoiceQualityNotice() !== null;
 	const canShowStreamerMode = StreamerMode.shouldShowNagbar;
-	const canShowWindowsFont =
-		isNativeWindows() &&
-		user != null &&
-		user.createdAt.getTime() < WINDOWS_FONT_CHANGED_AT_MS &&
-		!WindowsFont.useFluxerSans &&
-		!WindowsFont.nagbarDismissed;
 	let canShowDomainMoved: boolean;
 	if (nagbarState.forceHideDomainMoved) {
 		canShowDomainMoved = false;
@@ -391,14 +373,13 @@ export const useNagbarConditions = (): NagbarConditions => {
 		canShowGiftInventory,
 		canShowDesktopDownload,
 		canShowMobileApp,
-		canShowGuildMembershipCta,
 		canShowVisionaryMfa,
 		canShowVoiceSessionRestore,
 		needsTermsAcceptance,
 		canShowSoftwareEncoder,
+		canShowVoiceQuality,
 		canShowStreamerMode,
 		canShowDomainMoved,
-		canShowWindowsFont,
 		canShowCustomCssOff: ThemeSettingsState.customCssOff,
 	};
 };
@@ -502,12 +483,6 @@ export const useActiveNagbars = (conditions: NagbarConditions): Array<NagbarStat
 				dismissible: true,
 			},
 			{
-				type: NagbarType.GUILD_MEMBERSHIP_CTA,
-				priority: 6,
-				visible: conditions.canShowGuildMembershipCta,
-				dismissible: true,
-			},
-			{
 				type: NagbarType.VISIONARY_MFA,
 				priority: 7,
 				visible: conditions.canShowVisionaryMfa,
@@ -538,6 +513,12 @@ export const useActiveNagbars = (conditions: NagbarConditions): Array<NagbarStat
 				dismissible: true,
 			},
 			{
+				type: NagbarType.VOICE_QUALITY,
+				priority: -1.5,
+				visible: conditions.canShowVoiceQuality,
+				dismissible: true,
+			},
+			{
 				type: NagbarType.STREAMER_MODE,
 				priority: -2.5,
 				visible: conditions.canShowStreamerMode,
@@ -547,12 +528,6 @@ export const useActiveNagbars = (conditions: NagbarConditions): Array<NagbarStat
 				type: NagbarType.DOMAIN_MOVED,
 				priority: 3,
 				visible: conditions.canShowDomainMoved,
-				dismissible: true,
-			},
-			{
-				type: NagbarType.WINDOWS_FONT,
-				priority: 4.5,
-				visible: conditions.canShowWindowsFont,
 				dismissible: true,
 			},
 			{

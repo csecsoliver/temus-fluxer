@@ -11,8 +11,9 @@ import Channels from '@app/features/channel/state/Channels';
 import UserConnection from '@app/features/connection/state/UserConnection';
 import Emoji from '@app/features/emoji/state/Emoji';
 import Sticker from '@app/features/emoji/state/EmojiSticker';
-import type {FavoriteMemeWire} from '@app/features/expressions/models/FavoriteMeme';
-import FavoriteMemes from '@app/features/expressions/state/FavoriteMemes';
+import * as BookmarkCommands from '@app/features/favorites/commands/BookmarkCommands';
+import * as FavoriteItemCommands from '@app/features/favorites/commands/FavoriteItemCommands';
+import FavoritesCopies from '@app/features/favorites/state/FavoritesCopies';
 import ForumPosts from '@app/features/forum/state/ForumPosts';
 import ForumReadState from '@app/features/forum/state/ForumReadState';
 import {scheduleAccountReadyWork} from '@app/features/gateway/events/AccountReadyWork';
@@ -29,9 +30,10 @@ import GuildVerification from '@app/features/guild/state/GuildVerification';
 import GuildMembers from '@app/features/member/state/GuildMembers';
 import MemberSearch from '@app/features/member/state/MemberSearch';
 import MemberSidebar from '@app/features/member/state/MemberSidebar';
+import MessagePollVotes from '@app/features/messaging/state/MessagePollVotes';
 import MessageReactions from '@app/features/messaging/state/MessageReactions';
 import Messages from '@app/features/messaging/state/MessagingMessages';
-import SavedMessages from '@app/features/messaging/state/SavedMessages';
+import SavedMessageState from '@app/features/messaging/state/SavedMessageState';
 import NavigationSideEffects from '@app/features/navigation/state/NavigationSideEffects';
 import MentionFeed from '@app/features/notification/state/MentionFeed';
 import Permission from '@app/features/permissions/state/Permission';
@@ -49,9 +51,13 @@ import UserPinnedDM from '@app/features/user/state/UserPinnedDM';
 import UserSettings from '@app/features/user/state/UserSettings';
 import Users from '@app/features/user/state/Users';
 import WebAuthnCredentials, {type WebAuthnCredential} from '@app/features/user/state/WebAuthnCredentials';
+import CallState from '@app/features/voice/state/CallState';
 import RtcRegions from '@app/features/voice/state/RtcRegions';
+import SoundboardSounds from '@app/features/voice/state/SoundboardSounds';
+import StageChannels from '@app/features/voice/state/StageChannels';
 import {seedVoiceStatesFromReady} from '@app/features/voice/VoiceGatewayLifecycle';
 import type {RtcRegionResponse, Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
+import type {FavoritesStateResponse} from '@fluxer/schema/src/domains/favorites/FavoritesSchemas';
 import type {
 	UserPrivate,
 	UserSettingsResponse,
@@ -72,15 +78,19 @@ export interface ReadyPayload {
 	longitude?: string;
 	pinned_dms?: Array<string>;
 	relationships?: Array<RelationshipWire>;
-	favorite_memes?: Array<FavoriteMemeWire>;
+	favorites?: FavoritesStateResponse | null;
 	users?: Array<WireUser>;
 	user_settings?: UserSettingsResponse;
 	user_guild_settings?: Array<GatewayGuildSettings>;
 	read_states?: Array<GatewayReadState>;
 	presences?: Array<PresenceRecord>;
 	auth_session_id_hash?: string;
+	static_client_session_id?: string;
 	rtc_regions?: Array<RtcRegionResponse>;
 	webauthn_credentials?: Array<WebAuthnCredential>;
+	stage_channels?: boolean;
+	stage_channels_everyone?: boolean;
+	stage_voice_states?: boolean;
 }
 
 class GatewayReadyIdentityMismatchError extends Error {
@@ -148,7 +158,8 @@ function handleReadyInternal(data: ReadyPayload, context: GatewayHandlerContext,
 	});
 	UserPinnedDM.setPinnedDMs(data.pinned_dms ?? []);
 	Relationships.loadRelationships(data.relationships ?? []);
-	FavoriteMemes.loadFavoriteMemes(data.favorite_memes ?? []);
+	FavoriteItemCommands.handleReadyState(data.favorites);
+	FavoritesCopies.start();
 	RtcRegions.setRegions(data.rtc_regions ?? []);
 	Users.handleGatewayReady(accountKey, data.user, {keepRestoredUsers: Initialization.isStale});
 	Users.cacheUsers(data.users ?? []);
@@ -168,15 +179,21 @@ function handleReadyInternal(data: ReadyPayload, context: GatewayHandlerContext,
 	ForumPosts.handleGatewayReady();
 	ForumReadState.handleGatewayReady();
 	NavigationSideEffects.handleGatewayReady();
-	AuthSession.handleGatewayReady(data.auth_session_id_hash ?? null);
+	AuthSession.handleGatewayReady(data.auth_session_id_hash ?? null, data.static_client_session_id ?? null);
 	if (!Initialization.isStale) {
 		MessageReactions.handleGatewayReady();
+		MessagePollVotes.handleGatewayReady();
 	}
 	Sticker.handleGatewayReady(guilds);
 	Emoji.handleGatewayReady({guilds});
+	for (const guild of guilds) {
+		if (guild.unavailable) continue;
+		SoundboardSounds.handleGuildCreate(guild.id, guild.soundboard_sounds, guild.soundboard);
+	}
 	Permission.handleGatewayReady();
 	MemberSearch.handleGatewayReady();
-	SavedMessages.handleGatewayReady();
+	SavedMessageState.handleGatewayReady();
+	BookmarkCommands.handleGatewayReady();
 	MentionFeed.handleGatewayReady();
 	ChannelPins.handleGatewayReady();
 	UserConnection.handleGatewayReady();
@@ -188,7 +205,14 @@ function handleReadyInternal(data: ReadyPayload, context: GatewayHandlerContext,
 	});
 	GuildReadState.handleGatewayReady();
 	Presence.handleGatewayReady(data.user, guilds, data.presences);
+	StageChannels.handleGatewayReady(
+		data.stage_channels === true,
+		data.stage_channels_everyone === true,
+		data.stage_voice_states === true,
+		guilds,
+	);
 	seedVoiceStatesFromReady(guilds);
+	CallState.handleGatewayReady(data.user.id);
 	if (!context.setReady()) return;
 	Initialization.setReady();
 	Messages.handleGatewayReady();

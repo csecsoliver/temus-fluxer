@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import Config from '@app/features/app/config/Config';
+import type {RemoteTrackPublication, Room} from '@app/features/voice/call/CallModel';
 import {
 	summarizeVoiceSubscriptionDebug,
 	type VoiceSubscriptionDebugMediaStreamTrack,
@@ -10,10 +11,14 @@ import {
 	type VoiceSubscriptionDebugSummary,
 	type VoiceSubscriptionDebugTransceiver,
 } from '@app/features/voice/diagnostics/VoiceSubscriptionDebugSummary';
+import {isActiveRoomFluxerVoice} from '@app/features/voice/engine/fluxer_voice/FluxerVoiceRoomRegistry';
+import {
+	liveKitPublisherTransceivers,
+	liveKitSubscriberTransportPresent,
+} from '@app/features/voice/engine/livekit/LiveKitCallRoom';
 import MediaEngine from '@app/features/voice/engine/MediaEngineFacade';
 import type {VoiceMediaGraphSubscriptionCommand} from '@app/features/voice/engine/VoiceMediaGraph';
 import {voiceMediaGraphStore} from '@app/features/voice/engine/VoiceMediaGraphStore';
-import type {RemoteTrackPublication, Room} from 'livekit-client';
 
 interface VoiceSubscriptionDebugFailure {
 	key: string;
@@ -86,11 +91,7 @@ function describeMediaStreamTrack(
 }
 
 function describeTransceivers(room: Room | null): Array<VoiceSubscriptionDebugTransceiver> {
-	const publisher = room?.engine?.pcManager?.publisher;
-	if (!publisher) {
-		return [];
-	}
-	return publisher.getTransceivers().map((transceiver) => ({
+	return liveKitPublisherTransceivers(room).map((transceiver) => ({
 		mid: transceiver.mid,
 		direction: transceiver.direction,
 		currentDirection: transceiver.currentDirection,
@@ -184,7 +185,7 @@ export function collectVoiceSubscriptionDebugReport(): VoiceSubscriptionDebugRep
 			guildId: MediaEngine.guildId,
 			channelId: MediaEngine.channelId,
 			connectionId: MediaEngine.connectionId,
-			voiceServerEndpoint: MediaEngine.voiceServerEndpoint,
+			voiceServerEndpoint: isActiveRoomFluxerVoice() ? null : MediaEngine.voiceServerEndpoint,
 			roomState: room?.state ?? null,
 			localIdentity: room?.localParticipant.identity ?? null,
 		},
@@ -195,7 +196,7 @@ export function collectVoiceSubscriptionDebugReport(): VoiceSubscriptionDebugRep
 			pendingSubscriptionCommands.length,
 		),
 		publisherTransceivers: transceivers,
-		subscriberTransportPresent: room?.engine?.pcManager?.subscriber != null,
+		subscriberTransportPresent: liveKitSubscriberTransportPresent(room),
 		remoteParticipants,
 		subscriptions,
 		pendingSubscriptionCommands,

@@ -531,6 +531,7 @@ export class ThreadCreationService {
 			voice_connection_limit: null,
 			rtc_region: null,
 			rtc_p2p: null,
+			moderators_see_anonymous_votes: null,
 			last_message_id: null,
 			last_pin_timestamp: null,
 			permission_overwrites: null,
@@ -608,10 +609,13 @@ export class ThreadCreationService {
 		if (!starter) {
 			return null;
 		}
-		const referenced = starter.referenced_message;
-		if (referenced?.thread) {
-			const {member: _member, ...thread} = referenced.thread;
-			starter.referenced_message = {...referenced, thread};
+		if (starter.referenced_message) {
+			const {reactions: _reactions, ...referenced} = starter.referenced_message;
+			if (referenced.thread) {
+				const {member: _member, ...thread} = referenced.thread;
+				referenced.thread = thread;
+			}
+			starter.referenced_message = referenced;
 		}
 		return {event: 'MESSAGE_CREATE', data: {...starter, channel_type: view.channel.type}};
 	}
@@ -641,6 +645,7 @@ export class ThreadCreationService {
 			mention_channels: null,
 			attachments: null,
 			embeds: null,
+			poll: null,
 			sticker_items: null,
 			message_reference: {
 				channel_id: view.channel.id,

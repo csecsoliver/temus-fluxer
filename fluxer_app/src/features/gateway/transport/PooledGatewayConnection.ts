@@ -48,7 +48,9 @@ import {
 	type GatewayVoiceStateUpdateParams,
 } from '@app/features/gateway/transport/GatewaySocket';
 import {selectGuildActivationTarget} from '@app/features/gateway/transport/GuildActivationTarget';
+import {mainGatewayIdentify} from '@app/features/gateway/transport/MainGatewayIdentify';
 import Messages from '@app/features/messaging/state/MessagingMessages';
+import SavedMessageState from '@app/features/messaging/state/SavedMessageState';
 import Navigation from '@app/features/navigation/state/Navigation';
 import NavigationSideEffects from '@app/features/navigation/state/NavigationSideEffects';
 import SelectedGuild from '@app/features/navigation/state/SelectedGuild';
@@ -63,12 +65,24 @@ import ThreadSubscriptions from '@app/features/threads/state/ThreadSubscriptions
 import RollingTypingStore from '@app/features/typing/rolling/RollingTypingStore';
 import LayerManager from '@app/features/ui/state/LayerManager';
 import MobileLayout from '@app/features/ui/state/MobileLayout';
-import {reportGatewayErrorToVoice, teardownVoiceForFatalGatewayCrash} from '@app/features/voice/VoiceGatewayLifecycle';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
+import {
+	noteMainGatewayDisconnectToVoice,
+	reportGatewayErrorToVoice,
+	teardownVoiceForFatalGatewayCrash,
+} from '@app/features/voice/VoiceGatewayLifecycle';
 import {DEFAULT_API_VERSION} from '@fluxer/constants/src/AppConstants';
-import {GatewayCloseCodes, GatewayIdentifyFlags} from '@fluxer/constants/src/GatewayConstants';
+import {GatewayCloseCodes} from '@fluxer/constants/src/GatewayConstants';
 import {action, actionBound, makeAutoObservable, observableRef, runInAction} from 'mobx';
 
 const logger = new Logger('GatewayConnection');
+const LEGACY_FAVORITES_EVENTS = [
+	'FAVORITE_MEME_CREATE',
+	'FAVORITE_MEME_UPDATE',
+	'FAVORITE_MEME_DELETE',
+	'SAVED_MESSAGE_CREATE',
+	'SAVED_MESSAGE_DELETE',
+];
 
 function gatewayLogName(accountKey: string | null): string {
 	const account = accountKey === null ? null : SessionManager.getAccount(accountKey);
@@ -215,7 +229,7 @@ export class PooledGatewayConnection {
 			this.handleReadyTimeout(generation, accountKey, error);
 		});
 		this.guildSubscriptions = new GatewayGuildSubscriptionSynchronizer({
-			getSocket: () => this.socket,
+			getSocket: () => (this.demotionHandover.isActive ? null : this.socket),
 			isReady: () => this.isReady,
 			getSessionId: () => this.sessionId,
 			getSelectedGuildId: () => selectForegroundActivationGuildId(),
@@ -360,6 +374,7 @@ export class PooledGatewayConnection {
 		this.isConnecting = false;
 		this.isReady = false;
 		this.sessionId = null;
+		this.guildSubscriptions.resetSocketTracking();
 		if (owner !== null) {
 			try {
 				owner.socket.reset(false);
@@ -382,6 +397,7 @@ export class PooledGatewayConnection {
 			owner.socket.removeAllListeners(event);
 		}
 		this.resumeListeners.dispose();
+		this.guildSubscriptions.resetSocketTracking();
 		this.demotionHandover.begin({
 			accountKey,
 			expectedUserId: account.userId,
@@ -433,6 +449,7 @@ export class PooledGatewayConnection {
 				this.handleGatewayDispatch(restore.socket, replayDelivery, accountKey, isCurrent);
 			}
 		}
+		this.flushPendingGuildSync();
 	}
 
 	preparePromotedForegroundReplay(): void {
@@ -465,11 +482,9 @@ export class PooledGatewayConnection {
 		const presence = LocalPresence.getGatewayPresence();
 		const compression: CompressionType = 'zstd-stream';
 		logger.debug(`Using gateway compression: ${compression}`);
-		let identifyFlags = 0;
-		identifyFlags |= GatewayIdentifyFlags.DEBOUNCE_MESSAGE_REACTIONS;
-		identifyFlags |= GatewayIdentifyFlags.CHANNEL_THREADS;
-		identifyFlags |= GatewayIdentifyFlags.THREAD_PROMOTION;
-		identifyFlags |= GatewayIdentifyFlags.GUILD_VISITS;
+		const identifyFlags = mainGatewayIdentify(
+			accountKey === null ? null : (SessionManager.getAccount(accountKey)?.userId ?? null),
+		);
 		const initialGuildId = SelectedGuild.selectedGuildId ?? null;
 		this.guildSubscriptions.recordInitialGuild(initialGuildId);
 		const socket = new GatewaySocket(gatewayUrl, {
@@ -486,10 +501,12 @@ export class PooledGatewayConnection {
 			}),
 			compression,
 			identifyFlags,
+			ignoredEvents: LEGACY_FAVORITES_EVENTS,
 			initialGuildId,
 			isMobileLayout: () => MobileLayout.isMobileLayout(),
 			geo: () => ({latitude: GeoIP.latitude, longitude: GeoIP.longitude}),
 			showsRestoredView: () => Initialization.isStale,
+			flushesOwnVoiceState: isFluxerVoiceSwitchOn,
 			logName: gatewayLogName(accountKey),
 		});
 		this.installSocketWiring(socket, generation, accountKey);
@@ -515,6 +532,7 @@ export class PooledGatewayConnection {
 		socket.on(
 			'disconnect',
 			whenCurrent((event: {code: number}) => {
+				noteMainGatewayDisconnectToVoice();
 				if (event.code !== GatewayCloseCodes.AUTHENTICATION_FAILED) {
 					return;
 				}
@@ -579,6 +597,7 @@ export class PooledGatewayConnection {
 			this.connectionInterruption.restore();
 			return;
 		}
+		this.guildSubscriptions.resetSocketTracking();
 		if (newState === GatewayState.Disconnected) {
 			this.isReady = false;
 			this.rejectReadyWaiters(
@@ -589,7 +608,6 @@ export class PooledGatewayConnection {
 				),
 			);
 			SessionManager.handleConnectionFailed();
-			this.guildSubscriptions.resetSessionTracking();
 			this.connectionInterruption.disconnect();
 			return;
 		}
@@ -915,6 +933,7 @@ export class PooledGatewayConnection {
 	}
 
 	handleConnectionResumed(): void {
+		SavedMessageState.handleConnectionResumed();
 		this.completeLiveSession();
 	}
 

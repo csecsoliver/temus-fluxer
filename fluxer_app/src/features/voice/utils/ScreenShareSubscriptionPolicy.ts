@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {VideoQuality} from 'livekit-client';
+import {VideoQuality} from '@app/features/voice/call/CallModel';
+import {isFluxerVoiceSwitchOn} from '@app/features/voice/state/FluxerVoiceSwitch';
 
 export interface ScreenShareViewerDemandDimensions {
 	width: number;
@@ -54,12 +55,19 @@ export interface SyncWatchedScreenSharePublicationsOptions {
 const SCREEN_SHARE_VIEWER_DEMAND_DEAD_BAND_RATIO = 0.05;
 export const SCREEN_SHARE_VIEWER_DEMAND_DEBOUNCE_MS = 500;
 const SCREEN_SHARE_VIEWER_DEMAND_MAX_QUALITY = VideoQuality.HIGH;
+const SCREEN_SHARE_VIEWER_DEMAND_PIXEL_DENSITY_MAX = 2;
 
 const viewerDemandByTrackSid = new Map<string, Map<string, ScreenShareViewerDemandDimensions>>();
 
-function resolveScreenShareViewerDemandPixelDensity(devicePixelRatio: number): number {
+function resolveLiveKitScreenShareViewerDemandPixelDensity(devicePixelRatio: number): number {
 	if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) return 1;
 	return devicePixelRatio > 2 ? 2 : 1;
+}
+
+function resolveScreenShareViewerDemandPixelDensity(devicePixelRatio: number): number {
+	if (!isFluxerVoiceSwitchOn()) return resolveLiveKitScreenShareViewerDemandPixelDensity(devicePixelRatio);
+	if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 1) return 1;
+	return Math.min(devicePixelRatio, SCREEN_SHARE_VIEWER_DEMAND_PIXEL_DENSITY_MAX);
 }
 
 export function measureScreenShareViewerDemand(

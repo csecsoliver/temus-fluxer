@@ -33,6 +33,7 @@ pub type HeadKey {
     roles: List(Role),
     emojis: RawJson,
     stickers: RawJson,
+    soundboard_sounds: Option(RawJson),
     masked: Bool,
   )
 }
@@ -40,6 +41,11 @@ pub type HeadKey {
 type CreateHead {
   CreateHead(key: HeadKey, bytes: BitArray)
 }
+
+const head_key_size = 7
+
+@external(erlang, "erlang", "tuple_size")
+fn tuple_size(value: a) -> Int
 
 type MaskedChannel {
   MaskedChannel(source: RawJson, masked: RawJson)
@@ -113,6 +119,9 @@ pub fn rehome(sessions: Sessions, watch: fn(Pid) -> Monitor) -> Sessions {
     }),
     visitors: table.rehome(sessions.visitors, watch),
     broadcaster: None,
+    heads: list.filter(sessions.heads, fn(cached) {
+      tuple_size(cached.key) == head_key_size
+    }),
     group_revision: -1,
     index: index.build(entries),
   )
@@ -446,6 +455,10 @@ pub fn set_broadcaster(
   Sessions(..sessions, broadcaster:)
 }
 
+pub fn for_peer(sessions: Sessions) -> Sessions {
+  Sessions(..sessions, heads: [])
+}
+
 pub fn head(sessions: Sessions, key: HeadKey) -> Option(BitArray) {
   list.find(sessions.heads, fn(cached) { cached.key == key })
   |> option.from_result
@@ -586,6 +599,15 @@ pub fn roles_changed(sessions: Sessions, user: Int) -> Sessions {
 
 pub fn forget_roles(sessions: Sessions) -> Sessions {
   Sessions(..sessions, index: index.forget_roles(sessions.index))
+}
+
+pub fn role_holders(
+  sessions: Sessions,
+  roles: Set(Int),
+  read: fn(Int) -> List(Int),
+) -> #(Sessions, Set(Int)) {
+  let #(next, users) = index.role_holders(sessions.index, roles, read)
+  #(Sessions(..sessions, index: next), users)
 }
 
 pub fn passive_picks(

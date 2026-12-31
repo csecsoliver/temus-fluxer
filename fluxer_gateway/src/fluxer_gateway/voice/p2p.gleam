@@ -119,24 +119,6 @@ pub fn participant_cap(max: Option(Int)) -> Int {
   }
 }
 
-pub fn reports_rejection(reason: GatewayError) -> Bool {
-  case reason {
-    error.VoicePermissionDenied
-    | error.VoiceModeratorMissingConnect
-    | error.VoiceMemberTimedOut
-    | error.VoiceChannelFull
-    | error.VoiceConnectionLimitReached
-    | error.VoiceUnclaimedAccount
-    | error.VoiceAccountVerificationRequired
-    | error.VoiceCameraUserLimit
-    | error.VoiceE2eeRequired
-    | error.VoiceTokenFailed
-    | error.VoiceP2pConsentRequired
-    | error.VoiceP2pUnavailable -> True
-    _ -> False
-  }
-}
-
 pub fn token_fields(
   decision: Decision,
   country_code: Option(String),
@@ -154,6 +136,46 @@ pub fn token_fields(
       }
     }
     _ -> []
+  }
+}
+
+pub fn direct_consent(
+  agreed agreed: Bool,
+  fluxer_voice fluxer_voice: Bool,
+  enabled enabled: Bool,
+) -> Option(Bool) {
+  case enabled && fluxer_voice {
+    True -> Some(agreed)
+    False -> None
+  }
+}
+
+pub fn direct_fields(
+  consent: Option(Bool),
+  decision: Decision,
+) -> List(#(String, Json)) {
+  case consent, decision {
+    _, P2p(..) -> []
+    Some(agreed), _ -> [#("p2p_consent", json.bool(agreed))]
+    None, _ -> []
+  }
+}
+
+pub fn consent_fields(
+  decision: Decision,
+  enabled: Bool,
+) -> List(#(String, Json)) {
+  case decision, enabled {
+    P2p(..), True -> [#("p2p_consent", json.bool(True))]
+    _, _ -> []
+  }
+}
+
+pub fn v2_mesh_decision(agreed agreed: Bool, others others: Int) -> Decision {
+  case agreed, others {
+    False, _ -> Sfu
+    True, 0 -> P2p(Initiator, 1)
+    True, _ -> P2p(Joiner, others + 1)
   }
 }
 

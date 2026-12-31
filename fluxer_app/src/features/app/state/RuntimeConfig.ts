@@ -20,6 +20,7 @@ import InstanceSnapshotStore, {
 	runtimeInstanceKey,
 } from '@app/features/app/state/InstanceSnapshotStore';
 import {requireRuntimeConfigSnapshot} from '@app/features/app/state/RuntimeConfigSnapshot';
+import {getServedDocumentBranding} from '@app/features/app/state/ServedDocumentBranding';
 import {
 	accountIdentityOf,
 	tagStyleOf,
@@ -70,6 +71,7 @@ import type {
 } from '@fluxer/instance_bootstrap/src/Types';
 import type {LimitConfigSnapshot} from '@fluxer/limits/src/LimitTypes';
 import type {InstanceConfigResponse} from '@fluxer/schema/src/domains/admin/AdminSchemas';
+import type {StatusPageFormat} from '@fluxer/schema/src/domains/instance/InstanceSchemas';
 import {makeAutoObservable, observableRef} from 'mobx';
 
 const logger = new Logger('RuntimeConfig');
@@ -721,12 +723,13 @@ class RuntimeConfig {
 
 	applyAdminInstanceConfig(config: InstanceConfigResponse): void {
 		const current = this.requireActiveSnapshot();
+		const statusPageUnchanged =
+			current.appPublic.branding.status_page_url === config.app_public.branding.status_page_url;
 		const appPublic: InstanceAppPublic = {
 			branding: {
 				...config.app_public.branding,
-				status_page_instatus:
-					current.appPublic.branding.status_page_instatus &&
-					current.appPublic.branding.status_page_url === config.app_public.branding.status_page_url,
+				status_page_instatus: statusPageUnchanged && current.appPublic.branding.status_page_instatus,
+				status_page_format: statusPageUnchanged ? current.appPublic.branding.status_page_format : null,
 			},
 			setup: {
 				configured: config.app_public.setup.configured,
@@ -750,6 +753,7 @@ class RuntimeConfig {
 			registration: {
 				mode: config.registration.mode,
 				admin_registration_urls_enabled: config.registration.admin_registration_urls_enabled,
+				pending_approval_message: config.registration.pending_approval_message,
 			},
 			community: {
 				single_community: config.policy.single_community_enabled,
@@ -795,8 +799,8 @@ class RuntimeConfig {
 		return this.activeRuntime?.snapshot.appPublic.branding.status_page_url ?? '';
 	}
 
-	get statusPageInstatus(): boolean {
-		return this.activeRuntime?.snapshot.appPublic.branding.status_page_instatus ?? false;
+	get statusPageFormat(): StatusPageFormat | null {
+		return this.activeRuntime?.snapshot.appPublic.branding.status_page_format ?? null;
 	}
 
 	isSelfHosted(): boolean {
@@ -825,6 +829,10 @@ class RuntimeConfig {
 
 	get discoveryAvailable(): boolean {
 		return isDiscoveryAvailable(this);
+	}
+
+	get discoveryApplicationsPaused(): boolean {
+		return this.features.discovery_applications_paused === true;
 	}
 
 	get accountIdentity(): AccountIdentityMode {
@@ -878,7 +886,8 @@ class RuntimeConfig {
 	}
 
 	get productName(): string {
-		return this.appPublic.branding.product_name;
+		const snapshot = this.activeRuntime?.snapshot ?? this.retainedSnapshot;
+		return snapshot?.appPublic.branding.product_name ?? getServedDocumentBranding().productName;
 	}
 
 	get termsUrl(): string | null {
@@ -981,6 +990,11 @@ class RuntimeConfig {
 		const url = new URL(this.giftEndpoint);
 		const path = url.pathname === '/' ? '' : url.pathname;
 		return `${url.host}${path}`;
+	}
+
+	get movedWebAppHosts(): ReadonlyArray<string> {
+		const pairs = this.getSnapshotOrNull()?.domainMigration?.moved_web_origins ?? [];
+		return [...new Set(pairs.flatMap(({source, target}) => [new URL(source).host, new URL(target).host]))];
 	}
 
 	get localInstanceDomain(): string {

@@ -4,7 +4,7 @@ import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {noteText} from '@app/features/theme/fonts/ScriptFontLoader';
 import UserPinnedDM from '@app/features/user/state/UserPinnedDM';
 import Users from '@app/features/user/state/Users';
-import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
+import {ChannelTypes, isGuildVoiceLikeChannelType} from '@fluxer/constants/src/ChannelConstants';
 import {VOICE_CHANNEL_CONNECTION_LIMIT_DEFAULT} from '@fluxer/constants/src/LimitConstants';
 import {THREAD_CHANNEL_TYPES, THREAD_ONLY_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
 import type {ChannelOverwrite, Channel as WireChannel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
@@ -20,6 +20,12 @@ import type {
 } from '@fluxer/schema/src/domains/channel/ThreadSchemas';
 import type {UserPartial} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import * as SnowflakeUtils from '@fluxer/snowflake/src/SnowflakeUtils';
+
+function defaultVoiceConnectionLimit(type: number): number | null {
+	if (type === ChannelTypes.GUILD_VOICE) return VOICE_CHANNEL_CONNECTION_LIMIT_DEFAULT;
+	if (type === ChannelTypes.GUILD_STAGE_VOICE) return 1;
+	return null;
+}
 
 export class ChannelOverwriteRecord {
 	readonly id: string;
@@ -50,6 +56,7 @@ export class ChannelOverwriteRecord {
 
 interface ChannelRecordOptions {
 	instanceId?: string;
+	skipUserCache?: boolean;
 }
 
 export interface ThreadChannelFields {
@@ -170,6 +177,7 @@ export class Channel {
 	readonly voiceConnectionLimit: number | null;
 	readonly rtcRegion: string | null;
 	readonly rtcP2p: boolean;
+	readonly moderatorsSeeAnonymousVotes: boolean;
 	readonly lastMessageId: string | null;
 	readonly lastPinTimestamp: Date | null;
 	readonly permissionOverwrites: Readonly<Record<string, ChannelOverwriteRecord>>;
@@ -199,11 +207,10 @@ export class Channel {
 		this.parentId = channel.parent_id ?? null;
 		this.bitrate = channel.bitrate ?? null;
 		this.userLimit = channel.user_limit ?? null;
-		this.voiceConnectionLimit =
-			channel.voice_connection_limit ??
-			(this.type === ChannelTypes.GUILD_VOICE ? VOICE_CHANNEL_CONNECTION_LIMIT_DEFAULT : null);
+		this.voiceConnectionLimit = channel.voice_connection_limit ?? defaultVoiceConnectionLimit(this.type);
 		this.rtcRegion = channel.rtc_region ?? null;
 		this.rtcP2p = channel.rtc_p2p ?? false;
+		this.moderatorsSeeAnonymousVotes = channel.moderators_see_anonymous_votes ?? false;
 		this.lastMessageId = channel.last_message_id ?? null;
 		this.lastPinTimestamp = channel.last_pin_timestamp ? new Date(channel.last_pin_timestamp) : null;
 		this.nsfw = channel.nsfw ?? false;
@@ -215,7 +222,11 @@ export class Channel {
 		this.threadFields = pickThreadFields(channel);
 		this.threadPromotion = channel.thread_promotion ?? null;
 		this.threadPromotionSource = this.threadPromotion ? (channel.thread_promotion_source ?? null) : null;
-		if ((this.type === ChannelTypes.DM || this.type === ChannelTypes.GROUP_DM) && channel.recipients) {
+		if (
+			(this.type === ChannelTypes.DM || this.type === ChannelTypes.GROUP_DM) &&
+			channel.recipients &&
+			!options?.skipUserCache
+		) {
 			Users?.cacheUsers(Array.from(channel.recipients));
 		}
 		if (this.type === ChannelTypes.DM_PERSONAL_NOTES) {
@@ -269,8 +280,12 @@ export class Channel {
 		return this.type === ChannelTypes.GUILD_VOICE;
 	}
 
-	isMature(): boolean {
-		return this.nsfw;
+	isStage(): boolean {
+		return this.type === ChannelTypes.GUILD_STAGE_VOICE;
+	}
+
+	isVoiceLike(): boolean {
+		return isGuildVoiceLikeChannelType(this.type);
 	}
 
 	isThread(): boolean {
@@ -376,6 +391,7 @@ export class Channel {
 					updates.voice_connection_limit !== undefined ? updates.voice_connection_limit : this.voiceConnectionLimit,
 				rtc_region: updates.rtc_region !== undefined ? updates.rtc_region : this.rtcRegion,
 				rtc_p2p: updates.rtc_p2p ?? this.rtcP2p,
+				moderators_see_anonymous_votes: updates.moderators_see_anonymous_votes ?? this.moderatorsSeeAnonymousVotes,
 				last_message_id: updates.last_message_id !== undefined ? updates.last_message_id : this.lastMessageId,
 				last_pin_timestamp: updates.last_pin_timestamp ?? this.lastPinTimestamp?.toISOString() ?? undefined,
 				permission_overwrites: !this.isPrivate()
@@ -420,6 +436,7 @@ export class Channel {
 		if (this.voiceConnectionLimit !== other.voiceConnectionLimit) return false;
 		if (this.rtcRegion !== other.rtcRegion) return false;
 		if (this.rtcP2p !== other.rtcP2p) return false;
+		if (this.moderatorsSeeAnonymousVotes !== other.moderatorsSeeAnonymousVotes) return false;
 		if (this.lastMessageId !== other.lastMessageId) return false;
 		if (this.lastPinTimestamp?.getTime() !== other.lastPinTimestamp?.getTime()) return false;
 		if (this.nsfw !== other.nsfw) return false;
@@ -463,6 +480,7 @@ export class Channel {
 			voice_connection_limit: this.voiceConnectionLimit,
 			rtc_region: this.rtcRegion,
 			rtc_p2p: this.rtcP2p,
+			moderators_see_anonymous_votes: this.moderatorsSeeAnonymousVotes,
 			last_message_id: this.lastMessageId,
 			last_pin_timestamp: this.lastPinTimestamp?.toISOString() ?? undefined,
 			permission_overwrites: Object.values(this.permissionOverwrites).map((o) => o.toJSON()),

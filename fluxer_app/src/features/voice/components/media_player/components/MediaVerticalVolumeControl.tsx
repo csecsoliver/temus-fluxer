@@ -6,7 +6,7 @@ import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {Slider} from '@app/features/ui/components/Slider';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
 import {usePortalHost} from '@app/features/ui/overlay/PortalHostContext';
-import {appZoomLayoutPx} from '@app/features/ui/utils/AppZoomUtils';
+import {appZoomPx} from '@app/features/ui/utils/AppZoomUtils';
 import {formatRoundedPercentage} from '@app/features/ui/utils/PercentageFormatting';
 import {getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
 import {getVolumeIcon} from '@app/features/voice/components/media_player/components/MediaVolumeControl';
@@ -32,6 +32,7 @@ interface MediaVerticalVolumeControlProps {
 	position?: 'above' | 'below';
 	maxVolume?: number;
 	ariaLabel?: string;
+	mutedDisplay?: 'zero' | 'dimmed';
 }
 
 const POPOUT_GAP = 8;
@@ -46,6 +47,7 @@ export function MediaVerticalVolumeControl({
 	position = 'above',
 	maxVolume = 1,
 	ariaLabel,
+	mutedDisplay = 'zero',
 }: MediaVerticalVolumeControlProps) {
 	const {i18n} = useLingui();
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -85,19 +87,19 @@ export function MediaVerticalVolumeControl({
 		};
 	}, [portalHost]);
 	const Icon = getVolumeIcon(volume, isMuted);
-	const displayVolume = isMuted ? 0 : volume;
+	const displayVolume = isMuted && mutedDisplay === 'zero' ? 0 : volume;
 	const isOpen = isHovered || isDragging;
 	const updatePopoutPosition = useCallback(() => {
 		const button = buttonRef.current;
 		if (!button) return;
 		const rect = button.getBoundingClientRect();
-		const toLayoutPx = portalTarget === document.body ? appZoomLayoutPx : (value: number) => value;
+		const gap = appZoomPx(POPOUT_GAP, button.ownerDocument);
 		setPopoutPosition({
-			top: position === 'below' ? toLayoutPx(rect.bottom) : toLayoutPx(rect.top),
-			left: toLayoutPx(rect.left),
-			width: toLayoutPx(rect.width),
+			top: position === 'below' ? rect.bottom + gap : rect.top - gap,
+			left: rect.left,
+			width: rect.width,
 		});
-	}, [portalTarget, position]);
+	}, [position]);
 	useLayoutEffect(() => {
 		if (isOpen) {
 			updatePopoutPosition();
@@ -222,7 +224,7 @@ export function MediaVerticalVolumeControl({
 				className={styles.popout}
 				style={{
 					position: 'fixed',
-					top: position === 'below' ? popoutPosition.top + POPOUT_GAP : popoutPosition.top - POPOUT_GAP,
+					top: popoutPosition.top,
 					left: popoutPosition.left,
 					width: popoutPosition.width,
 					...(position === 'above' ? {transform: 'translateY(-100%)'} : {}),
@@ -246,7 +248,7 @@ export function MediaVerticalVolumeControl({
 						onValueChange={handleSliderValueChange}
 						onPointerInteractionChange={handleSliderInteractionChange}
 						stopEventPropagation
-						className={styles.volumeSlider}
+						className={clsx(styles.volumeSlider, isMuted && mutedDisplay === 'dimmed' && styles.volumeSliderDimmed)}
 						data-flx="voice.media-player.media-vertical-volume-control.volume-slider"
 					/>
 				</div>
@@ -258,7 +260,6 @@ export function MediaVerticalVolumeControl({
 			className={clsx(styles.container, className)}
 			role="group"
 			aria-label={ariaLabel ?? i18n._(VOLUME_CONTROL_DESCRIPTOR)}
-			title={ariaLabel}
 			data-flx="voice.media-player.media-vertical-volume-control.container"
 		>
 			{popoutElement}

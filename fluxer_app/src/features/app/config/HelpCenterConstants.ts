@@ -3,7 +3,14 @@
 export enum HelpCenterArticleSlug {
 	AttachmentExpiry = 'attachment-expiry',
 	ChangeDateOfBirth = 'change-date-of-birth',
+	Favorites = 'favorites',
+	MatureContent = 'mature-content',
+	NewVoiceSystem = 'new-voice-system',
 	TranslateFluxer = 'translate-fluxer',
-	UnlockMatureContent = 'unlock-mature-content',
+	VerificationAndExplore = 'verification-and-explore',
 	WhyDateOfBirth = 'why-date-of-birth',
+}
+
+export enum HelpCenterArticleAnchor {
+	NewVoiceSystemUdp = 'voice-needs-udp',
 }

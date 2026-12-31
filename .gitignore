@@ -4,6 +4,7 @@
 /config/env/local.env
 
 /.direnv/
+/.envrc
 /.fluxer/
 /.pnpm-store/
 
@@ -12,7 +13,6 @@
 **/.cache/
 **/.swc/
 **/__pycache__/
-**/_build/
 **/coverage/
 **/dist/
 !/tools/dist/
@@ -25,19 +25,22 @@
 /fluxer_app/pkgs/libfluxwebp/
 /fluxer_app/src/features/i18n/locales/*/messages.mjs
 /fluxer_app/pkgs/markdown_parser/
+/fluxer_voice/client/generated/
 /fluxer_app/src/features/theme/styles/generated/
 /fluxer_app/src/features/ui/components/SVGMasks.tsx
 /fluxer_app/src/features/ui/constants/AvatarStatusGeometry.ts
 /fluxer_gateway/build/
 /fluxer_gateway/bouncer/build/
 /fluxer_gateway/bouncer_proto/build/
+/fluxer_gateway/lint/build/
 /fluxer_gateway/priv/
 /fluxer_static/desktop/spellcheck/dictionaries/*/*
 !/fluxer_static/desktop/spellcheck/dictionaries/dictionary-et@2.0.0/LICENSE
 !/fluxer_static/desktop/spellcheck/dictionaries/dictionary-eu@4.0.0/LICENSE
 
-/packages/markdown_parser/rust/fuzz/artifacts/
-/packages/markdown_parser/rust/fuzz/corpus/
+/fluxer_common/js/fluxer-markdown-parser/rust/fuzz/artifacts/
+/fluxer_common/js/fluxer-markdown-parser/rust/fuzz/corpus/
+/fluxer_voice/dave/wasm/build/
 
 /app-dist-output/
 /artifacts/

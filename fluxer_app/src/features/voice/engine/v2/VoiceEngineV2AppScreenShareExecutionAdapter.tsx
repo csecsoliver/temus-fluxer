@@ -7,6 +7,18 @@ import {SoundType} from '@app/features/notification/utils/SoundUtils';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import * as SoundCommands from '@app/features/ui/commands/SoundCommands';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
+import {localTracksFor} from '@app/features/voice/call/CallLocalTracks';
+import {
+	type LocalAudioTrack,
+	type LocalParticipant,
+	type LocalTrackPublication,
+	type LocalVideoTrack,
+	type Room,
+	type ScreenShareCaptureOptions,
+	Track,
+	type TrackPublishOptions,
+	type VideoCodec,
+} from '@app/features/voice/call/CallModel';
 import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import {getStreamKey} from '@app/features/voice/components/StreamKeys';
 import ScreenShareCodecNegotiation from '@app/features/voice/engine/ScreenShareCodecNegotiation';
@@ -48,8 +60,10 @@ import {
 	type DeviceScreenShareCaptureOptions,
 	type DisplayScreenShareCaptureContext,
 	ensureCommittedScreenShareTarget,
+	getPreferredScreenShareCodec,
 	logger,
 	mergeScreenShareCaptureCleanupSnapshots,
+	type NativeScreenShareHandle,
 	releaseScreenShareCaptureCleanup,
 	getEffectivePublishOptions as resolveEffectivePublishOptions,
 	type ScreenShareCaptureCleanupSnapshot,
@@ -59,6 +73,7 @@ import {
 } from '@app/features/voice/engine/voice_screen_share_manager/shared';
 import ActiveScreenShareSource, {
 	type PublishedScreenShareSource,
+	type ScreenSharePortalSurface,
 } from '@app/features/voice/state/ActiveScreenShareSource';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
@@ -77,7 +92,12 @@ import {
 	captureNativeAudioTrackForWindowPid,
 	commitNativeAudioBridgeReplacement,
 	disarmNativeAudio,
+	getActiveWindowsDesktopAudioEndpoints,
+	type NativeAudioReconfigureResult,
+	NativeShareAudioSlot,
+	type NativeShareAudioTarget,
 	reconfigureLinuxNativeAudioRouting,
+	reconfigureWindowsDesktopAudioEndpoints,
 } from '@app/features/voice/utils/NativeAudioCaptureBridge';
 import {
 	recordScreenShareEncoderVerification,
@@ -95,20 +115,9 @@ import {
 import {ScreenShareRollbackIncompleteError} from '@app/features/voice/utils/ScreenShareRollbackIncompleteError';
 import {handleScreenShareError} from '@app/features/voice/utils/ScreenShareUtils';
 import type {NativeAudioStartOptions} from '@app/types/electron.d';
+import {type NativeScreenShare, nativeScreenShareOf} from '@fluxer/voice_client/room';
 import type {VoiceEngineV2ScreenOptions} from '@fluxer/voice_engine_v2/src/protocol/types';
 import {msg} from '@lingui/core/macro';
-import {
-	createLocalAudioTrack,
-	type LocalAudioTrack,
-	type LocalParticipant,
-	type LocalTrackPublication,
-	type LocalVideoTrack,
-	type Room,
-	type ScreenShareCaptureOptions,
-	Track,
-	type TrackPublishOptions,
-	type VideoCodec,
-} from 'livekit-client';
 
 export type {DeviceScreenShareCaptureOptions} from '@app/features/voice/engine/voice_screen_share_manager/shared';
 
@@ -150,6 +159,8 @@ export interface ScreenShareSourceSnapshot {
 	publishedSource: PublishedScreenShareSource | null;
 	sourceId: string | null;
 	isOwnWindow: boolean;
+	portalSurface: ScreenSharePortalSurface | null;
+	sourceName: string | null;
 	sourceDimensions: {width: number; height: number} | null;
 	target: ScreenShareTarget | null;
 }
@@ -362,6 +373,8 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 				publishedSource: ActiveScreenShareSource.getPublishedSource(),
 				sourceId: ActiveScreenShareSource.getSourceId(),
 				isOwnWindow: ActiveScreenShareSource.isOwnWindow(),
+				portalSurface: ActiveScreenShareSource.getPortalSurface(),
+				sourceName: ActiveScreenShareSource.getSourceName(),
 				sourceDimensions: ActiveScreenShareSource.getSourceDimensions(),
 				target: ActiveScreenShareSource.getTarget(),
 			},
@@ -473,7 +486,7 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		if (!this.isScreenShareTrackPublishedInternal(participant, track)) return;
 		await ScreenShareCodecNegotiation.publishLocalCapabilities(room, 'manual');
 		if (this.isScreenSharePending || !this.isScreenShareTrackPublishedInternal(participant, track)) return;
-		const codec = ScreenShareCodecNegotiation.selectScreenShareCodec(VoiceSettings.getPreferredScreenShareCodec());
+		const codec = getPreferredScreenShareCodec();
 		if (codec !== failedCodec && (await this.liveKitFlows.republishActiveShareWithCodec(room, track, codec))) return;
 		this.stopScreenShareAfterEncoderFailure(room, participant, track, failedCodec, 'stalled');
 	}
@@ -854,6 +867,68 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		return false;
 	}
 
+	getActiveNativeScreenShareAudio(room: Room | null): NativeShareAudioSlot | null {
+		const audio = this.activeNativeScreenShare(room)?.audioCapture;
+		return audio instanceof NativeShareAudioSlot ? audio : null;
+	}
+
+	async releaseNativeScreenShareAudio(room: Room | null): Promise<boolean> {
+		if (this.activeNativeScreenShare(room) === null) return false;
+		await this.getActiveNativeScreenShareAudio(room)?.release();
+		return true;
+	}
+
+	async reconfigureScreenShareWindowsAudioEndpoints(
+		room: Room | null,
+		endpoints: Array<string>,
+	): Promise<NativeAudioReconfigureResult> {
+		if (this.activeNativeScreenShare(room) === null) return reconfigureWindowsDesktopAudioEndpoints(endpoints);
+		return (await this.getActiveNativeScreenShareAudio(room)?.setWinEndpoints(endpoints)) ?? 'unsupported';
+	}
+
+	getScreenShareWindowsAudioEndpoints(room: Room | null): Array<string> | null {
+		if (this.activeNativeScreenShare(room) === null) return getActiveWindowsDesktopAudioEndpoints();
+		return this.getActiveNativeScreenShareAudio(room)?.winEndpoints ?? null;
+	}
+
+	private activeNativeScreenShare(room: Room | null): NativeScreenShare | null {
+		const track = room?.localParticipant?.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack;
+		return track ? nativeScreenShareOf(track) : null;
+	}
+
+	private async ensureNativeScreenShareAudio(
+		participant: LocalParticipant,
+		share: NativeScreenShare,
+		target: NativeShareAudioTarget,
+	): Promise<boolean> {
+		const attached = share.audioCapture;
+		if (attached instanceof NativeShareAudioSlot) {
+			if (!(await attached.retarget(target))) return false;
+			this.syncPersistedScreenShareAudioPreferenceInternal(participant);
+			return true;
+		}
+		if (attached !== null) return false;
+		const audio = new NativeShareAudioSlot();
+		if (!(await audio.retarget(target))) {
+			audio.stop();
+			return false;
+		}
+		const track = share.attachAudio(audio);
+		if (track === null) return false;
+		let adopted = false;
+		try {
+			adopted = await this.replaceActiveScreenShareAudioTrackInternal(participant, track);
+		} catch (error) {
+			logger.warn('Failed to publish the native screen-share audio track', {error});
+		}
+		if (!adopted) {
+			track.stop();
+			return false;
+		}
+		this.syncPersistedScreenShareAudioPreferenceInternal(participant);
+		return true;
+	}
+
 	async ensureLinuxScreenShareAudioPublication(
 		room: Room | null,
 		linuxRule?: NonNullable<NativeAudioStartOptions['linuxRule']>,
@@ -861,6 +936,10 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		const participant = room?.localParticipant;
 		if (!participant?.isScreenShareEnabled) return false;
 		if (!linuxRule) return false;
+		const nativeShare = this.activeNativeScreenShare(room);
+		if (nativeShare !== null) {
+			return this.ensureNativeScreenShareAudio(participant, nativeShare, {kind: 'linux', linuxRule});
+		}
 		const reconfigured = await reconfigureLinuxNativeAudioRouting(linuxRule);
 		if (reconfigured !== 'unsupported') {
 			this.syncPersistedScreenShareAudioPreferenceInternal(participant);
@@ -892,6 +971,17 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 	async ensureWindowScreenShareAudioPublication(room: Room | null, sourceId: string): Promise<boolean> {
 		const participant = room?.localParticipant;
 		if (!participant?.isScreenShareEnabled) return false;
+		const nativeShare = this.activeNativeScreenShare(room);
+		if (nativeShare !== null) {
+			return this.ensureNativeScreenShareAudio(participant, nativeShare, {
+				kind: 'window',
+				sourceId,
+				windowsAudio: {
+					all: VoiceSettings.getWindowsDesktopAudioAll(),
+					devices: VoiceSettings.getWindowsDesktopAudioDevices(),
+				},
+			});
+		}
 		const targetPid = await getElectronAPI()
 			?.nativeAudio?.resolveAudioRootPidForSource(sourceId)
 			.catch((error) => {
@@ -927,7 +1017,7 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		const participant = room?.localParticipant;
 		if (!participant?.isScreenShareEnabled) return false;
 		await ensureNativeMicrophonePermissionForDeviceShare('replace');
-		const micTrack = await createLocalAudioTrack({
+		const micTrack = await localTracksFor(participant).createLocalAudioTrack({
 			deviceId: audioDeviceId && audioDeviceId !== 'default' ? audioDeviceId : undefined,
 			echoCancellation: false,
 			noiseSuppression: false,
@@ -1047,6 +1137,21 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		}
 	}
 
+	async startNativeScreenShare(
+		room: Room | null,
+		share: NativeScreenShareHandle,
+		contentSource: ScreenShareContentSource,
+		publishOptions?: TrackPublishOptions,
+	): Promise<void> {
+		recordScreenShareStarted();
+		try {
+			await this.liveKitFlows.startNativeScreenShare(room, share, contentSource, publishOptions);
+		} catch (error) {
+			recordScreenShareStartError(error);
+			throw error;
+		}
+	}
+
 	async replaceActiveDisplayScreenShare(
 		room: Room | null,
 		options?: ScreenShareCaptureOptions,
@@ -1054,6 +1159,15 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		captureContext?: DisplayScreenShareCaptureContext,
 	): Promise<boolean> {
 		return this.liveKitFlows.replaceActiveDisplayShare(room, options, publishOptions, captureContext);
+	}
+
+	async replaceActiveNativeScreenShare(
+		room: Room | null,
+		share: NativeScreenShareHandle,
+		contentSource: ScreenShareContentSource,
+		publishOptions?: TrackPublishOptions,
+	): Promise<boolean> {
+		return this.liveKitFlows.replaceActiveNativeShare(room, share, contentSource, publishOptions);
 	}
 
 	async replaceActiveDeviceScreenShare(
@@ -1111,6 +1225,7 @@ class VoiceEngineV2AppScreenShareExecutionAdapter extends Store {
 		assert.ok(screenShareTrack);
 		assert.ok(resolution);
 		const mediaStreamTrack = screenShareTrack.mediaStreamTrack;
+		if (nativeScreenShareOf(mediaStreamTrack) !== null) return 'unchanged';
 		const currentConstraints = mediaStreamTrack.getConstraints();
 		const nextConstraints: MediaTrackConstraints = {...currentConstraints};
 		if (resolution.width > 0) nextConstraints.width = {ideal: resolution.width};

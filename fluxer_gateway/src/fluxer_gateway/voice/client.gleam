@@ -21,9 +21,9 @@ pub fn dm_voice_update(
   Nil
 }
 
-pub fn session_closed(session: SessionRef) -> Nil {
+pub fn session_closed(session: SessionRef, keep_calls keep_calls: Bool) -> Nil {
   case dm.lookup(session) {
-    Ok(subject) -> dm.close(subject, session)
+    Ok(subject) -> dm.close(subject, session, keep_calls:)
     Error(Nil) -> Nil
   }
 }
@@ -69,7 +69,10 @@ fn dm_update(
     e2ee_capable: update.e2ee_capable,
     bot: update.bot,
     p2p: update.p2p,
+    p2p_seq: update.p2p_seq,
     country_code: update.country_code,
+    fluxer_voice: update.fluxer_voice,
+    client_os: update.client_os,
     calls:,
   ))
 }

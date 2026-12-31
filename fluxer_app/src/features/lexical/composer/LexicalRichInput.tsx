@@ -27,6 +27,7 @@ interface LexicalRichInputProps {
 	placeholder: string;
 	disabled?: boolean;
 	channel?: Channel | null;
+	guildId?: string | null;
 	allowedTriggers?: Array<TriggerType>;
 	allowSpecialMentions?: boolean;
 	markdown?: boolean;
@@ -46,6 +47,7 @@ interface LexicalRichInputProps {
 	ariaInvalid?: React.AriaAttributes['aria-invalid'];
 	richInputRef?: React.Ref<LexicalRichInputHandle>;
 	onChange?: (display: string, segments: Array<MentionSegment>, wire: string) => void;
+	onHydrated?: (wire: string) => void;
 	onSubmit?: () => void;
 	submitOnEnter?: boolean;
 	onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
@@ -64,6 +66,7 @@ export const LexicalRichInput = ({
 	placeholder,
 	disabled = false,
 	channel = null,
+	guildId = null,
 	allowedTriggers,
 	allowSpecialMentions = true,
 	markdown = true,
@@ -83,6 +86,7 @@ export const LexicalRichInput = ({
 	ariaInvalid,
 	richInputRef,
 	onChange,
+	onHydrated,
 	onSubmit,
 	submitOnEnter,
 	onKeyDown,
@@ -199,7 +203,7 @@ export const LexicalRichInput = ({
 				emojiShortcodeResolver={emojiShortcodeResolver}
 				specialMentionsAllowed={specialMentionsAllowed}
 				channelId={channel == null ? undefined : channel.id}
-				guildId={channel == null ? undefined : channel.guildId}
+				guildId={channel == null ? (guildId ?? undefined) : channel.guildId}
 				submitOnEnter={submitOnEnter ?? singleLine}
 				autocompleteOptions={autocompleteOptions}
 				autocompleteType={autocompleteType}
@@ -210,6 +214,7 @@ export const LexicalRichInput = ({
 				autocompleteListboxId={listboxId}
 				onAutocompleteSelect={handleSelect}
 				onChange={emitChange}
+				onHydrated={onHydrated}
 				onCursorMove={onCursorMove}
 				onEnter={onSubmit == null ? undefined : handleEnter}
 				onArrowUp={ARROW_UP_UNHANDLED}

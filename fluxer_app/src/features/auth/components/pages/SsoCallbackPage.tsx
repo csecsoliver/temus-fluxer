@@ -6,7 +6,10 @@ import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import * as AuthenticationCommands from '@app/features/auth/commands/AuthenticationCommands';
 import styles from '@app/features/auth/components/pages/LoginPage.module.css';
 import {useAuthSingleUseRequest} from '@app/features/auth/flow/AuthSingleUseRequest';
+import {AuthActions, AuthProgressText, AuthStep} from '@app/features/auth/flow/AuthStep';
 import MfaScreen from '@app/features/auth/flow/MfaScreen';
+import {pendingApprovalMessage} from '@app/features/auth/flow/PendingApprovalMessage';
+import {QuietButton} from '@app/features/auth/flow/QuietButton';
 import {useAuthPresentation} from '@app/features/auth/flow/useAuthPresentation';
 import {
 	completeSsoLogin,
@@ -23,6 +26,7 @@ import {
 	type SsoPendingContext,
 } from '@app/features/auth/state/SsoPendingContext';
 import {safeRedirectTarget} from '@app/features/auth/utils/SafeRedirect';
+import {isolateBidi} from '@app/features/i18n/utils/BidiIsolate';
 import {
 	BACK_TO_SIGN_IN_DESCRIPTOR,
 	CONTINUE_DESCRIPTOR,
@@ -30,14 +34,14 @@ import {
 	TRY_AGAIN_DESCRIPTOR,
 } from '@app/features/i18n/utils/CommonMessageDescriptors';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
+import {getProtectedSessionStorage} from '@app/features/platform/state/ProtectedWebStorage';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {failureCode} from '@app/features/platform/utils/ResponseInspection';
+import {Button} from '@app/features/ui/button/Button';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
-import {Spinner} from '@app/features/ui/components/Spinner';
 import {navigateToExternalURL} from '@app/features/ui/utils/NativeUtils';
 import {useFluxerDocumentTitle} from '@app/features/window/hooks/useFluxerDocumentTitle';
 import * as FormUtils from '@app/lib/forms';
-import {flxElementClassName} from '@app/lib/react';
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
 import {SSO_MOBILE_CALLBACK_URI, SSO_MOBILE_STATE_PREFIX} from '@fluxer/constants/src/SsoConstants';
 import type {I18n, MessageDescriptor} from '@lingui/core';
@@ -62,12 +66,21 @@ const SSO_SIGN_IN_TIMED_OUT_PLEASE_TRY_AGAIN_DESCRIPTOR = msg({
 	comment: 'SSO callback page error shown when the SSO sign-in timed out before the callback arrived.',
 });
 const MISSING_SSO_CODE_OR_STATE_PLEASE_TRY_SIGNING_DESCRIPTOR = msg({
-	message: 'Missing SSO code. Sign in again.',
+	message: 'Your identity provider sent you back too early.',
 	comment: 'SSO callback page error shown when the SSO callback is missing code or state parameters.',
 });
 const FAILED_TO_COMPLETE_SSO_SIGN_IN_DESCRIPTOR = msg({
-	message: 'Failed to complete SSO sign-in',
-	comment: 'Short label in the authentication SSO callback page. Keep the tone plain and specific.',
+	message: "Your identity provider didn't finish signing you in.",
+	comment: 'Text under the heading on the SSO callback page when single sign-on could not be completed.',
+});
+const SSO_FAILED_WITH_PROVIDER_DESCRIPTOR = msg({
+	message: "Couldn't sign you in with {providerName}",
+	comment:
+		"Heading on the SSO callback page when single sign-on failed. providerName is the organisation's sign-in provider, shown as typed by the admin.",
+});
+const SSO_FAILED_DESCRIPTOR = msg({
+	message: "Single sign-on didn't finish",
+	comment: 'Heading on the SSO callback page when single sign-on failed and the provider has no name.',
 });
 const OPEN_PRODUCT_DESCRIPTOR = msg({
 	message: 'Open {productName}',
@@ -99,6 +112,7 @@ const CONNECTING_SSO_DESCRIPTOR = msg({
 	comment: 'Heading on the SSO callback page while connecting single sign-on from account settings.',
 });
 const SSO_TIMEOUT_MS = 30_000;
+const SSO_MOBILE_HANDOFF_KEY_PREFIX = 'sso_mobile_handoff:';
 const logger = new Logger('SsoCallbackPage');
 
 interface SsoCallbackParameters {
@@ -141,6 +155,29 @@ function resolveSsoRedirectTarget(
 		? runtimeSnapshot.community.single_community_guild_id
 		: null;
 	return target === Routes.ME && singleCommunityGuildId ? Routes.guildChannel(singleCommunityGuildId) : target;
+}
+
+function isFreshNavigation(): boolean {
+	const [entry] = performance.getEntriesByType('navigation') as Array<PerformanceNavigationTiming>;
+	return entry == null || entry.type === 'navigate';
+}
+
+function fnv1aHash(value: string): string {
+	let hash = 0x811c9dc5;
+	for (let index = 0; index < value.length; index++) {
+		hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193);
+	}
+	return (hash >>> 0).toString(16);
+}
+
+function claimMobileHandoff(callbackUrl: string): boolean {
+	const storage = getProtectedSessionStorage();
+	const key = `${SSO_MOBILE_HANDOFF_KEY_PREFIX}${fnv1aHash(callbackUrl)}`;
+	if (storage == null || storage.getItem(key) != null) {
+		return false;
+	}
+	storage.setItem(key, '1');
+	return true;
 }
 
 class SsoCallbackAttempt {
@@ -229,11 +266,17 @@ class SsoCallbackAttempt {
 			this.stopTimeout();
 			return;
 		}
+		const awaitingApproval = failureCode(error) === APIErrorCodes.REGISTRATION_PENDING_APPROVAL;
+		const runtimeSnapshot = this.dependencies.callbackContext?.runtimeSnapshot ?? null;
+		if (awaitingApproval && runtimeSnapshot != null) {
+			this.finishWithError(pendingApprovalMessage(this.dependencies.i18n, runtimeSnapshot), true);
+			return;
+		}
 		const message =
 			error != null && typeof error === 'object' && 'body' in error
 				? FormUtils.extractErrorMessage(this.dependencies.i18n, error)
 				: this.dependencies.i18n._(FAILED_TO_COMPLETE_SSO_SIGN_IN_DESCRIPTOR);
-		this.finishWithError(message, failureCode(error) === APIErrorCodes.REGISTRATION_PENDING_APPROVAL);
+		this.finishWithError(message, awaitingApproval);
 	}
 
 	private finishWithError(message: string, awaitingApproval = false): void {
@@ -314,14 +357,14 @@ const SsoCallbackPage = observer(function SsoCallbackPage() {
 		setError(null);
 		setIsProcessing(true);
 		try {
-			const runtimeSnapshot =
-				pendingContext == null ? null : (pendingContext.runtimeSnapshot ?? runtimeTarget.snapshot);
+			const runtimeSnapshot = pendingContext?.runtimeSnapshot ?? runtimeTarget.snapshot;
 			if (runtimeSnapshot == null) {
 				RouterUtils.replaceWith('/login');
 				return;
 			}
 			const {authorizationUrl} = await startSsoLogin({
 				redirectTo: pendingRedirectTo(pendingContext),
+				registrationUrlCode: pendingContext?.registrationUrlCode,
 				runtimeSnapshot,
 			});
 			await navigateToExternalURL(authorizationUrl);
@@ -350,7 +393,9 @@ const SsoCallbackPage = observer(function SsoCallbackPage() {
 	}, [handleBackToLogin]);
 	useAuthSingleUseRequest(`${code ?? ''}:${state ?? ''}`, (request) => {
 		if (mobileCallbackUrl != null) {
-			window.location.replace(mobileCallbackUrl);
+			if (isFreshNavigation() && claimMobileHandoff(mobileCallbackUrl)) {
+				window.location.replace(mobileCallbackUrl);
+			}
 			return;
 		}
 		const callbackContext = state == null || !isValidOAuthState(state) ? null : getSsoPendingContext(state);
@@ -373,31 +418,28 @@ const SsoCallbackPage = observer(function SsoCallbackPage() {
 	if (mobileCallbackUrl != null) {
 		const productName = RuntimeConfig.productName;
 		return (
-			<flx-auth-sso-callback-page
-				className={flxElementClassName(styles.loginContainer)}
-				data-flx="auth.sso-callback-page.login-container--mobile"
-			>
-				<h1 className={styles.title} data-flx="auth.sso-callback-page.title--mobile">
-					<Trans>Completing sign-in…</Trans>
-				</h1>
-				<p className={styles.ssoProcessingHint} data-flx="auth.sso-callback-page.sso-processing-hint--mobile">
+			<AuthStep
+				title={<Trans>Signing you in</Trans>}
+				subtitle={
 					<Trans comment="Shown on the web page after an SSO sign-in that started in the mobile app. productName is the app name.">
 						Continue in the {productName} app.
 					</Trans>
-				</p>
-				<flx-auth-sso-callback-page-actions
-					className={flxElementClassName(styles.ssoCallbackActions)}
-					data-flx="auth.sso-callback-page.sso-callback-actions--mobile"
-				>
-					<a
-						href={mobileCallbackUrl}
-						className={styles.ssoRetryButton}
-						data-flx="auth.sso-callback-page.sso-open-app-button"
-					>
-						{i18n._(OPEN_PRODUCT_DESCRIPTOR, {productName: RuntimeConfig.productName})}
-					</a>
-				</flx-auth-sso-callback-page-actions>
-			</flx-auth-sso-callback-page>
+				}
+				data-flx="auth.sso-callback-page.mobile"
+			>
+				<AuthActions
+					primary={
+						<a
+							href={mobileCallbackUrl}
+							className={styles.ssoOpenApp}
+							data-flx="auth.sso-callback-page.sso-open-app-button"
+						>
+							{i18n._(OPEN_PRODUCT_DESCRIPTOR, {productName: RuntimeConfig.productName})}
+						</a>
+					}
+					data-flx="auth.sso-callback-page.mobile-actions"
+				/>
+			</AuthStep>
 		);
 	}
 	if (mfa != null) {
@@ -413,98 +455,83 @@ const SsoCallbackPage = observer(function SsoCallbackPage() {
 	}
 	if (error != null && isLink) {
 		return (
-			<flx-auth-sso-callback-page
-				className={flxElementClassName(styles.loginContainer)}
-				data-flx="auth.sso-callback-page.login-container--link"
+			<AuthStep
+				title={i18n._(CONNECT_SSO_FAILED_DESCRIPTOR)}
+				subtitle={error.message}
+				subtitleRole="alert"
+				focusHeading
+				data-flx="auth.sso-callback-page.link-error"
 			>
-				<h1 className={styles.title} data-flx="auth.sso-callback-page.title--link">
-					{i18n._(CONNECT_SSO_FAILED_DESCRIPTOR)}
-				</h1>
-				<flx-auth-sso-callback-page-notice
-					aria-live="assertive"
-					className={flxElementClassName(styles.loginNotice)}
-					data-flx="auth.sso-callback-page.login-notice--link"
-				>
-					{error.message}
-				</flx-auth-sso-callback-page-notice>
-				<flx-auth-sso-callback-page-actions
-					className={flxElementClassName(styles.ssoCallbackActions)}
-					data-flx="auth.sso-callback-page.sso-callback-actions--link"
-				>
-					<button
-						type="button"
-						onClick={handleContinue}
-						className={styles.ssoBackButton}
-						data-flx="auth.sso-callback-page.sso-continue-button"
-					>
-						{i18n._(CONTINUE_DESCRIPTOR)}
-					</button>
-				</flx-auth-sso-callback-page-actions>
-			</flx-auth-sso-callback-page>
+				<AuthActions
+					primary={
+						<Button onClick={handleContinue} data-flx="auth.sso-callback-page.sso-continue-button">
+							{i18n._(CONTINUE_DESCRIPTOR)}
+						</Button>
+					}
+					data-flx="auth.sso-callback-page.link-error-actions"
+				/>
+			</AuthStep>
 		);
 	}
 	if (error != null) {
+		const canRetry = !error.awaitingApproval;
+		const ssoProviderName = (pendingContext?.runtimeSnapshot ?? runtimeTarget.snapshot)?.sso?.display_name ?? null;
+		const failedTitle =
+			ssoProviderName == null
+				? i18n._(SSO_FAILED_DESCRIPTOR)
+				: i18n._(SSO_FAILED_WITH_PROVIDER_DESCRIPTOR, {providerName: isolateBidi(ssoProviderName)});
+		const backToSignIn = (
+			<QuietButton onClick={handleBackToLogin} data-flx="auth.sso-callback-page.sso-back-button.back-to-login">
+				{i18n._(BACK_TO_SIGN_IN_DESCRIPTOR)}
+			</QuietButton>
+		);
 		return (
-			<flx-auth-sso-callback-page
-				className={flxElementClassName(styles.loginContainer)}
-				data-flx="auth.sso-callback-page.login-container"
-			>
-				<h1 className={styles.title} data-flx="auth.sso-callback-page.title">
-					{error.awaitingApproval ? (
+			<AuthStep
+				title={
+					error.awaitingApproval ? (
 						<Trans comment="Heading on the SSO callback page when the new account is waiting for an admin to approve it.">
 							Waiting for approval
 						</Trans>
 					) : (
-						<Trans>SSO sign-in failed</Trans>
-					)}
-				</h1>
-				<flx-auth-sso-callback-page-notice
-					aria-live="assertive"
-					className={flxElementClassName(styles.loginNotice)}
-					data-flx="auth.sso-callback-page.login-notice"
-				>
-					{error.message}
-				</flx-auth-sso-callback-page-notice>
-				<flx-auth-sso-callback-page-actions
-					className={flxElementClassName(styles.ssoCallbackActions)}
-					data-flx="auth.sso-callback-page.sso-callback-actions"
-				>
-					{error.awaitingApproval || pendingContext == null ? null : (
-						<button
-							type="button"
-							onClick={handleRetry}
-							className={styles.ssoRetryButton}
-							data-flx="auth.sso-callback-page.sso-retry-button"
-						>
-							{i18n._(TRY_AGAIN_DESCRIPTOR)}
-						</button>
-					)}
-					<button
-						type="button"
-						onClick={handleBackToLogin}
-						className={styles.ssoBackButton}
-						data-flx="auth.sso-callback-page.sso-back-button.back-to-login"
-					>
-						{i18n._(BACK_TO_SIGN_IN_DESCRIPTOR)}
-					</button>
-				</flx-auth-sso-callback-page-actions>
-			</flx-auth-sso-callback-page>
+						failedTitle
+					)
+				}
+				subtitle={error.message}
+				subtitleRole="alert"
+				focusHeading
+				data-flx="auth.sso-callback-page.error"
+			>
+				<AuthActions
+					primary={
+						canRetry ? (
+							<Button onClick={handleRetry} data-flx="auth.sso-callback-page.sso-retry-button">
+								{i18n._(TRY_AGAIN_DESCRIPTOR)}
+							</Button>
+						) : (
+							<Button onClick={handleBackToLogin} data-flx="auth.sso-callback-page.sso-back-button">
+								{i18n._(BACK_TO_SIGN_IN_DESCRIPTOR)}
+							</Button>
+						)
+					}
+					secondary={canRetry ? backToSignIn : null}
+					data-flx="auth.sso-callback-page.error-actions"
+				/>
+			</AuthStep>
 		);
 	}
 	return (
-		<flx-auth-sso-callback-page
-			className={flxElementClassName(styles.loginContainer)}
-			data-flx="auth.sso-callback-page.login-container--2"
-		>
-			<h1 className={styles.title} data-flx="auth.sso-callback-page.title--2">
-				{isLink ? i18n._(CONNECTING_SSO_DESCRIPTOR) : <Trans>Completing sign-in…</Trans>}
-			</h1>
-			{isProcessing && (
-				<p className={styles.ssoProcessingHint} role="status" data-flx="auth.sso-callback-page.sso-processing-hint">
-					<Spinner data-flx="auth.sso-callback-page.spinner" />
-				</p>
-			)}
-		</flx-auth-sso-callback-page>
+		<AuthStep
+			title={isLink ? i18n._(CONNECTING_SSO_DESCRIPTOR) : <Trans>Signing you in</Trans>}
+			subtitle={
+				isProcessing ? (
+					<AuthProgressText data-flx="auth.sso-callback-page.processing.live">
+						<Trans>This only takes a moment.</Trans>
+					</AuthProgressText>
+				) : null
+			}
+			subtitleRole="status"
+			data-flx="auth.sso-callback-page.processing"
+		/>
 	);
 });
 

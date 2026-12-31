@@ -97,7 +97,7 @@ export const ALREADY_HAVE_ACCOUNT_DESCRIPTOR = msg({
 	comment: 'Short prompt shown near links that open sign-in.',
 });
 export const BACK_TO_SIGN_IN_DESCRIPTOR = msg({
-	message: 'Back to sign-in',
+	message: 'Back to sign in',
 	comment: 'Navigation label that returns from recovery, MFA, or related authentication flows to sign-in.',
 });
 export const CANCEL_DESCRIPTOR = msg({
@@ -185,6 +185,10 @@ export const COPY_USER_ID_DESCRIPTOR = msg({
 	message: 'Copy user ID',
 	comment: 'Developer-mode action that copies a user snowflake/ID to the clipboard.',
 });
+export const OPEN_IN_ADMIN_PANEL_DESCRIPTOR = msg({
+	message: 'Open in admin panel',
+	comment: 'Action for instance admins that opens the selected user or community in the admin panel.',
+});
 export const OPEN_DM_DESCRIPTOR = msg({
 	message: 'Open DM',
 	comment: 'Action label that opens or switches to a direct-message channel with the selected user.',
@@ -243,6 +247,11 @@ export const VOICE_CHANNEL_DESCRIPTOR = msg({
 	message: 'Voice channel',
 	comment: 'Generic label for a voice channel type.',
 });
+export const STAGE_CHANNEL_DESCRIPTOR = msg({
+	message: 'Stage channel',
+	comment:
+		'Generic label for a stage channel type. A stage channel is a voice channel where a few speakers talk and everyone else listens.',
+});
 export const TEXT_CHANNEL_DESCRIPTOR = msg({
 	message: 'Text channel',
 	comment: 'Generic label for a text channel type.',
@@ -278,7 +287,21 @@ export const MEDIA_DESCRIPTOR = msg({
 });
 export const FAVORITES_DESCRIPTOR = msg({
 	message: 'Favorites',
-	comment: 'Generic section heading / category label for favorites.',
+	comment:
+		'Name of Favorites, the collection of images, GIFs, videos, stickers and links someone keeps. Used as a tab, a heading and a settings tab.',
+});
+export const FAVORITE_CHANNELS_DESCRIPTOR = msg({
+	message: 'Favorite channels',
+	comment: 'Name of the list of channels and DMs someone added to it, shown in the community list and its header.',
+});
+export const ADD_TO_FAVORITE_CHANNELS_DESCRIPTOR = msg({
+	message: 'Add to Favorite channels',
+	comment:
+		'Tooltip and menu item that adds the current channel or DM to the Favorite channels list in the community list.',
+});
+export const REMOVE_FROM_FAVORITE_CHANNELS_DESCRIPTOR = msg({
+	message: 'Remove from Favorite channels',
+	comment: 'Tooltip and menu item that removes the current channel or DM from the Favorite channels list.',
 });
 export const SETTINGS_DESCRIPTOR = msg({
 	message: 'Settings',
@@ -332,17 +355,22 @@ export const HIDE_MUTED_CHANNELS_DESCRIPTOR = msg({
 	message: 'Hide muted channels',
 	comment: 'Toggle label in community / sidebar settings that collapses muted channels from the channel list.',
 });
-export const ADD_TO_FAVORITES_DESCRIPTOR = msg({
-	message: 'Add to favorites',
-	comment: 'Action label that pins the current channel, DM, or attachment to the favorites list.',
-});
-export const REMOVE_FROM_FAVORITES_DESCRIPTOR = msg({
-	message: 'Remove from favorites',
-	comment: 'Action label that unpins the current channel, DM, or attachment from the favorites list.',
-});
 export const NOTIFICATION_SETTINGS_DESCRIPTOR = msg({
 	message: 'Notification settings',
 	comment: 'Submenu / section header that groups per-channel or per-community notification preferences.',
+});
+export const UNREAD_BADGES_DESCRIPTOR = msg({
+	message: 'Unread badges',
+	comment: 'Submenu label for choosing when a channel or community shows an unread badge. Keep it concise.',
+});
+export const DEFAULT_UNREAD_BADGES_OPTION_DESCRIPTOR = msg({
+	message: 'Default',
+	comment:
+		'Unread badges option for a community. Means inherit from the community notification level. Short standalone label.',
+});
+export const CATEGORY_DEFAULT_DESCRIPTOR = msg({
+	message: 'Category default',
+	comment: 'Notification level option indicating the channel inherits its parent category setting.',
 });
 export const COMMUNITY_NOTIFICATION_SETTINGS_DESCRIPTOR = msg({
 	message: 'Community notification settings',
@@ -362,6 +390,11 @@ export const NOTIFICATION_LEVEL_NOTHING_DESCRIPTOR = msg({
 	message: 'Nothing',
 	comment:
 		'Notification level option. Suppresses all pushes for the channel or community. Paired with "All messages" and "Only mentions".',
+});
+export const HIDDEN_SPOILER_DESCRIPTOR = msg({
+	message: 'spoiler',
+	comment:
+		'Word read aloud by screen readers and text to speech in place of hidden spoiler text. Lowercase because it appears inside a longer sentence.',
 });
 export const VIEW_PROFILE_DESCRIPTOR = msg({
 	message: 'View profile',
@@ -644,12 +677,12 @@ export const REPLY_DESCRIPTOR = msg({
 	comment: 'Generic action label that opens the reply composer for a message.',
 });
 export const REMOVED_FROM_FAVORITES_TOAST_DESCRIPTOR = msg({
-	message: 'Removed from favorites',
-	comment: 'Toast confirming an item was removed from the favorites list.',
+	message: 'Removed from Favorite channels',
+	comment: 'Toast confirming a channel, DM or group DM was removed from the Favorite channels list.',
 });
 export const ADDED_TO_FAVORITES_TOAST_DESCRIPTOR = msg({
-	message: 'Added to favorites',
-	comment: 'Toast confirming an item was added to the favorites list.',
+	message: 'Added to Favorite channels',
+	comment: 'Toast confirming a channel, DM or group DM was added to the Favorite channels list.',
 });
 export const ZOOM_OUT_DESCRIPTOR = msg({
 	message: 'Zoom out',
@@ -721,16 +754,16 @@ export const INVITES_DESCRIPTOR = msg({
 	comment: 'Generic section / tab label for the invites list.',
 });
 export const MUTE_FAVORITES_DESCRIPTOR = msg({
-	message: 'Mute favorites',
-	comment: 'Action label that mutes notifications for the favourites pseudo-guild.',
+	message: 'Mute Favorite channels',
+	comment: 'Action label that mutes notifications for every channel in the Favorite channels list.',
 });
 export const UNMUTE_FAVORITES_DESCRIPTOR = msg({
-	message: 'Unmute favorites',
-	comment: 'Action label that unmutes notifications for the favourites pseudo-guild.',
+	message: 'Unmute Favorite channels',
+	comment: 'Action label that unmutes notifications for every channel in the Favorite channels list.',
 });
 export const HIDE_FAVORITES_DESCRIPTOR = msg({
-	message: 'Hide favorites',
-	comment: 'Toggle / action label that collapses or hides the favorites section.',
+	message: 'Hide Favorite channels',
+	comment: 'Action label that hides the Favorite channels list and its buttons and menu items everywhere in the app.',
 });
 export const FAILED_TO_SEND_INVITE_DESCRIPTOR = msg({
 	message: "Couldn't send invite. Try again.",
@@ -811,14 +844,6 @@ export const APP_ZOOM_LEVEL_DESCRIPTOR = msg({
 export const ENABLE_NOTIFICATIONS_DESCRIPTOR = msg({
 	message: 'Enable notifications',
 	comment: 'Generic action label / toggle that turns on push or desktop notifications.',
-});
-export const CHANNEL_REMOVED_FROM_FAVORITES_DESCRIPTOR = msg({
-	message: 'Channel removed from favorites',
-	comment: 'Toast confirming a channel was removed from the favorites list.',
-});
-export const CHANNEL_ADDED_TO_FAVORITES_DESCRIPTOR = msg({
-	message: 'Channel added to favorites',
-	comment: 'Toast confirming a channel was added to the favorites list.',
 });
 export const GET_PREMIUM_DESCRIPTOR = msg({
 	message: 'Get {premiumProductName}',
@@ -929,15 +954,10 @@ export const RETRY_SEARCH_DESCRIPTOR = msg({
 	comment: 'Button that retries a failed thread search.',
 });
 
-export const AVAILABLE_DESCRIPTOR = msg({
-	message: 'Available',
-	comment: 'Screen reader text for a check mark in the Plutonium page comparison table.',
-});
-
 export const SAVE_PERCENT_DESCRIPTOR = msg({
 	message: 'Save {percent}%',
 	comment:
-		'Short caption next to a yearly price, in the gift purchase dialog and under the yearly Plutonium price, saying how much the yearly plan saves over paying monthly. Shown as written, never uppercased, so use normal sentence case. percent is a whole number such as 17.',
+		'Short caption next to a yearly price in the gift purchase dialog, saying how much the yearly plan saves over paying monthly. Shown as written, never uppercased, so use normal sentence case. percent is a whole number such as 17.',
 });
 export const INSTANCE_WITHOUT_HTTPS_DESCRIPTOR = msg({
 	message: "This instance doesn't use HTTPS",
@@ -959,4 +979,12 @@ export const FEATURE_NEEDS_HTTPS_DESCRIPTOR = msg({
 	message: "Browsers only allow this on sites that use HTTPS, and this instance doesn't use HTTPS.",
 	comment:
 		'Short note next to a setting or button that browsers turn off on a self-hosted instance opened over plain HTTP, such as notifications or passkeys. HTTPS is a technical term, keep it as is.',
+});
+export const CREATE_POLL_DESCRIPTOR = msg({
+	message: 'Create poll',
+	comment: 'Menu item that opens the form for creating a poll in the current channel.',
+});
+export const END_POLL_NOW_DESCRIPTOR = msg({
+	message: 'End poll now',
+	comment: 'Message menu item that closes your poll before its set end time.',
 });
