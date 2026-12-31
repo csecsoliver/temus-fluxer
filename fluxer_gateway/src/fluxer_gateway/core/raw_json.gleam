@@ -105,6 +105,23 @@ pub fn byte_size(raw: RawJson) -> Int {
   }
 }
 
+/// Replaces every occurrence of `pattern`. A payload without one comes back as
+/// it was, still packed if it was packed.
+pub fn replace_bytes(
+  raw: RawJson,
+  pattern: BitArray,
+  with replacement: BitArray,
+) -> RawJson {
+  let bytes = to_bits(raw)
+  let replaced =
+    binary_replace(bytes, pattern, replacement, [atom.create("global")])
+  case replaced == bytes, raw {
+    True, _ -> raw
+    False, RawJson(_) -> wrap(replaced)
+    False, Packed(..) -> pack(wrap(replaced), 1)
+  }
+}
+
 pub fn read(raw: RawJson, decoder: Decoder(a)) -> Result(a, Nil) {
   json.parse_bits(to_bits(raw), decoder) |> result.replace_error(Nil)
 }
@@ -259,6 +276,14 @@ fn copy(tree: BytesTree) -> BytesTree
 
 @external(erlang, "binary", "copy")
 fn copy_bits(bytes: BitArray) -> BitArray
+
+@external(erlang, "binary", "replace")
+fn binary_replace(
+  bytes: BitArray,
+  pattern: BitArray,
+  replacement: BitArray,
+  options: List(Atom),
+) -> BitArray
 
 @external(erlang, "zstd", "compress")
 fn zstd_compress(data: BytesTree, options: Dict(Atom, Int)) -> BytesTree

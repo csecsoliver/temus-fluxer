@@ -795,7 +795,7 @@ A visible presence changed. The payload is a [presence object](#presence-object)
 | custom_status | ?[custom status object](#custom-status-object) | The user's custom status, null when `offline` |
 | guild_id? | snowflake | Guild the presence came through |
 
-`status` reflects the statuses of the user's live sessions, including `blue` for an active blue presence. An invisible user, or one with no live session, shows as `offline`. A session that loses its connection stops counting after 5 seconds.
+`status` reflects the statuses of the user's live sessions, including `blue` for an active blue presence. A session that did not set `THREAD_PROMOTION` gets `online` in place of `blue`, here and in every other event, and its own `online` counts as `blue` while the user's saved status is `blue`. An invisible user, or one with no live session, shows as `offline`. A session that loses its connection stops counting after 5 seconds.
 
 #### Custom status object
 

@@ -12,6 +12,7 @@ import fluxer_gateway/core/stage_event
 import fluxer_gateway/core/thread_promotion
 import fluxer_gateway/core/user
 import fluxer_gateway/presence/status as presence_status
+import fluxer_gateway/session/blue_status
 import fluxer_gateway/session/links
 import fluxer_gateway/session/payload as body
 import fluxer_gateway/session/pending_presences.{type Held, Held}
@@ -161,7 +162,9 @@ fn track_user(state: State, facts: DispatchFacts) -> State {
   case facts.detail {
     UserSettings(status: Some(text)) ->
       case presence_status.settings_invisible(Some(text)) {
-        Some(invisible) -> State(..state, settings_invisible: invisible)
+        Some(invisible) ->
+          State(..state, settings_invisible: invisible)
+          |> track_blue(text == "blue")
         None -> state
       }
     UserUpdate(restricted: Some(restricted)) ->
@@ -177,6 +180,30 @@ fn track_user(state: State, facts: DispatchFacts) -> State {
       )
     _ -> state
   }
+}
+
+fn track_blue(state: State, prefers_blue: Bool) -> State {
+  let status =
+    blue_status.settings_changed(
+      state.flags,
+      state.prefers_blue,
+      prefers_blue,
+      state.status,
+    )
+  let resume_status =
+    blue_status.settings_changed(
+      state.flags,
+      state.prefers_blue,
+      prefers_blue,
+      state.resume_status,
+    )
+  let changed = status != state.status
+  let state = State(..state, prefers_blue:, status:, resume_status:)
+  case changed {
+    True -> presence_link.push_update(state, None)
+    False -> Nil
+  }
+  state
 }
 
 fn track_adult(state: State, event: String, payload: RawJson) -> State {

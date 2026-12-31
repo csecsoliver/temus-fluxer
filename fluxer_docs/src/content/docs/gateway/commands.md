@@ -128,7 +128,7 @@ Identify closes the connection on these faults.
 | 1 &lt;&lt; 4 | STAGE_CHANNELS | The client supports [stage channels](/voice/#client-support) |
 | 1 &lt;&lt; 5 | FAVORITES | The client reads [Favorites](/http-api/favorites/). Ready has `favorites`, and `favorite_memes` is empty. Put the three `FAVORITE_MEME_*` events in `ignored_events` |
 | 1 &lt;&lt; 6 | STAGE_VOICE_STATES | The session gets [every stage voice state](/gateway/event-filtering/#stage-voice-states), the audience included. Fluxer ignores it unless the instance has `enabled` on in its Fluxer voice configuration when the session identifies |
-| 1 &lt;&lt; 16 | THREAD_PROMOTION | The client can apply [Thread Promoted](/gateway/events/#thread-promoted) when a thread is promoted into a channel |
+| 1 &lt;&lt; 16 | THREAD_PROMOTION | The client can apply [Thread Promoted](/gateway/events/#thread-promoted) when a thread is promoted into a channel, and knows the `blue` status. Without it, every `blue` status reaches the session as `online` |
 
 Undefined bits are ignored.
 

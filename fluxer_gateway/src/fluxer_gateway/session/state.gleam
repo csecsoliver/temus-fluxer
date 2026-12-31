@@ -15,6 +15,7 @@ import fluxer_gateway/core/session.{
 }
 import fluxer_gateway/core/user.{type User}
 import fluxer_gateway/presence/client.{type PresenceLink}
+import fluxer_gateway/session/blue_status
 import fluxer_gateway/session/control.{type Control}
 import fluxer_gateway/session/links.{type Links}
 import fluxer_gateway/session/pending_presences.{type PendingPresences}
@@ -116,6 +117,7 @@ pub type State {
     mobile: Bool,
     custom_status: Option(RawJson),
     settings_invisible: Bool,
+    prefers_blue: Bool,
     socket: Socket,
     generation: Int,
     seq: Int,
@@ -212,6 +214,7 @@ pub fn deliver_scoped(
   payload: RawJson,
   scope: Option(replay_buffer.Scope),
 ) -> State {
+  let payload = blue_status.outbound(state.flags, event, payload)
   let seq = state.seq + 1
   send_frames(state, [DispatchFrame(seq, event, payload)])
   case skips_replay(event) {
@@ -229,6 +232,7 @@ pub fn deliver_unbuffered(
   event: String,
   payload: RawJson,
 ) -> State {
+  let payload = blue_status.outbound(state.flags, event, payload)
   let seq = state.seq + 1
   send_frames(state, [DispatchFrame(seq, event, payload)])
   State(..state, seq:)

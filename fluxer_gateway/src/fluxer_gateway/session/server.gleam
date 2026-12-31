@@ -22,6 +22,7 @@ import fluxer_gateway/guild/handoff/signal as guild_signal
 import fluxer_gateway/presence/handoff/signal as presence_signal
 import fluxer_gateway/presence/protocol
 import fluxer_gateway/session/arrival_log
+import fluxer_gateway/session/blue_status
 import fluxer_gateway/session/calls
 import fluxer_gateway/session/control.{type Control}
 import fluxer_gateway/session/departure
@@ -160,6 +161,11 @@ fn init(start: Start) -> actor.Initialised(State, Message, SessionRef) {
       mobile: seed.mobile,
       custom_status: seed.custom_status,
       settings_invisible: seed.settings_invisible,
+      prefers_blue: blue_status.preferred(
+        seed.status,
+        seed.resume_status,
+        seed.ready,
+      ),
       socket:,
       generation: 1,
       seq: seed.seq,
@@ -782,7 +788,9 @@ fn presence_update(state: State, data: Dynamic) -> State {
 
 fn apply_presence(state: State, change: PresenceChange) -> State {
   let previous_hold = st.push_hold(state)
-  let status = option.unwrap(change.status, state.status)
+  let status =
+    option.unwrap(change.status, state.status)
+    |> blue_status.inbound(state.flags, state.prefers_blue, _)
   let state =
     State(
       ..state,
